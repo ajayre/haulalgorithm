@@ -171,6 +171,8 @@ static public class GuidancePlanner
             this.Timing = Timing;
             this.Guidance = Guidance;
             this.Passes = Passes;
+            Unroutable = new List<UnroutableWork>();
+            FinishingCells = new List<FinishingCell>();
         }
 
         /// <summary>Gets the final connected forward-only lifecycle.</summary>
@@ -184,6 +186,20 @@ static public class GuidancePlanner
 
         /// <summary>Gets the final selected cut/fill sequences used by the lifecycle.</summary>
         public IReadOnlyList<LifecyclePlanner.PassPlan> Passes { get; }
+
+        /// <summary>
+        /// Gets cells that still have no route after a failed route was packed again.
+        /// </summary>
+        public List<UnroutableWork> Unroutable { get; }
+
+        /// <summary>Gets how many routes guidance could not build and sent back to the pool.</summary>
+        public Int32 FailedRouteCount { get; set; }
+
+        /// <summary>Gets how many of those routes the second pack put back on the plan.</summary>
+        public Int32 RepackedRouteCount { get; set; }
+
+        /// <summary>Gets cells handed to finishing instead of a scraper route.</summary>
+        public List<FinishingCell> FinishingCells { get; }
     }
 
     /// <summary>Builds the default production guidance and final-geometry timing.</summary>
@@ -225,6 +241,8 @@ static public class GuidancePlanner
         try
         {
             CancellationToken.ThrowIfCancellationRequested();
+            // Specks are merged or finished before the first sequence, so guidance does not draw them.
+            SettleSpecks(Route.OrderedPasses, Grid);
             Passes = BuildWholePlanPasses(
                 Route,
                 Grid,
@@ -233,6 +251,39 @@ static public class GuidancePlanner
                 Progress: Progress,
                 Diagnostic: ReportDiagnostic,
                 StopOnFailure: true);
+            // A route with no path is not kept. Its soil is packed once and sequenced again.
+            (Passes, Int32 FailedRoutes, Int32 RepackedRoutes, List<UnroutableWork> Unroutable, List<FinishingCell> Finishing) =
+                RepackFailedRoutes(
+                    Route,
+                    Passes,
+                    Grid,
+                    BladeM,
+                    Options.Guidance.AllowLeaveField,
+                    Progress,
+                    ReportDiagnostic,
+                    CancellationToken);
+            if (SettleSpecks(Route.OrderedPasses, Grid))
+            {
+                // The merge changed the route list. The plans above no longer match it.
+                Passes = BuildWholePlanPasses(
+                    Route,
+                    Grid,
+                    BladeM,
+                    true,
+                    Progress: Progress,
+                    Diagnostic: ReportDiagnostic,
+                    StopOnFailure: true);
+                (Passes, FailedRoutes, RepackedRoutes, Unroutable, Finishing) =
+                    RepackFailedRoutes(
+                        Route,
+                        Passes,
+                        Grid,
+                        BladeM,
+                        Options.Guidance.AllowLeaveField,
+                        Progress,
+                        ReportDiagnostic,
+                        CancellationToken);
+            }
             CancellationToken.ThrowIfCancellationRequested();
             Action<Int32, Int32>? LifecycleProgress = Progress == null
                 ? null
@@ -265,7 +316,12 @@ static public class GuidancePlanner
                 Lifecycle, new GuidanceTiming.Options(Options));
             GuidanceResult Guidance = BuildGuidanceResult(
                 Lifecycle, Timing, Route, Grid, Field, HeadingDeg, Options);
-            return new BuildResult(Lifecycle, Timing, Guidance, Passes);
+            BuildResult Built = new BuildResult(Lifecycle, Timing, Guidance, Passes);
+            Built.FailedRouteCount = FailedRoutes;
+            Built.RepackedRouteCount = RepackedRoutes;
+            Built.Unroutable.AddRange(Unroutable);
+            Built.FinishingCells.AddRange(Finishing);
+            return Built;
         }
         finally
         {
@@ -355,7 +411,14 @@ static public class GuidancePlanner
         List<LifecyclePlanner.PassPlan> Passes =
             new List<LifecyclePlanner.PassPlan>(Head.Passes);
         Passes.AddRange(Tail.Passes);
-        return new BuildResult(Lifecycle, Timing, Guidance, Passes);
+        BuildResult Merged = new BuildResult(Lifecycle, Timing, Guidance, Passes);
+        Merged.FailedRouteCount = Head.FailedRouteCount + Tail.FailedRouteCount;
+        Merged.RepackedRouteCount = Head.RepackedRouteCount + Tail.RepackedRouteCount;
+        Merged.Unroutable.AddRange(Head.Unroutable);
+        Merged.Unroutable.AddRange(Tail.Unroutable);
+        Merged.FinishingCells.AddRange(Head.FinishingCells);
+        Merged.FinishingCells.AddRange(Tail.FinishingCells);
+        return Merged;
     }
 
     /// <summary>
@@ -390,11 +453,16 @@ static public class GuidancePlanner
             Routed.Lifecycle, new GuidanceTiming.Options(Options));
         GuidanceResult Guidance = BuildGuidanceResult(
             Routed.Lifecycle, Timing, Route, Grid, Field, HeadingDeg, Options);
-        return (new BuildResult(
+        BuildResult Rerouted = new BuildResult(
             Routed.Lifecycle,
             Timing,
             Guidance,
-            Source.Passes), Routed);
+            Source.Passes);
+        Rerouted.FailedRouteCount = Source.FailedRouteCount;
+        Rerouted.RepackedRouteCount = Source.RepackedRouteCount;
+        Rerouted.Unroutable.AddRange(Source.Unroutable);
+        Rerouted.FinishingCells.AddRange(Source.FinishingCells);
+        return (Rerouted, Routed);
     }
 
     /// <summary>Adapts lifecycle geometry to the established waypoint export model.</summary>
@@ -761,6 +829,276 @@ static public class GuidancePlanner
     /// <summary>
     /// Builds isolated straight coverage and sequences for every ordered TheShop2 pass.
     /// </summary>
+    /// <summary>
+    /// Merges routes under one percent of the bowl into a route that passes nearby,
+    /// or hands them to the finishing pass when every cell is inside the land-plane band.
+    /// </summary>
+    /// <param name="Passes">Routes in drive order. Updated in place.</param>
+    /// <param name="Grid">Field grid.</param>
+    /// <returns>True when a route was merged or finished.</returns>
+    private static Boolean SettleSpecks
+        (
+        List<Pass> Passes,
+        Grid Grid
+        )
+    {
+        if (!(SmallLoadRules.BowlBcy > 0.0))
+        {
+            return false;
+        }
+
+        return SpeckSettler.Settle(
+            Passes,
+            Grid,
+            SmallLoadRules.BowlBcy,
+            SmallLoadRules.ReachMetres(SmallLoadRules.MultiPassReachFt, 0.0),
+            SmallLoadRules.LandPlaneMaxMoveM);
+    }
+
+    /// <summary>
+    /// Removes routes guidance could not build, packs their soil once, and
+    /// sequences that pack. A second failure is reported and not kept.
+    /// </summary>
+    /// <param name="Route">Route being built. Failed passes are removed and survivors appended.</param>
+    /// <param name="Passes">Pass plans aligned with the route before this call.</param>
+    /// <param name="Grid">Field grid.</param>
+    /// <param name="BladeM">Blade width in metres.</param>
+    /// <param name="LeaveFieldAllowed">True when a path may leave the field.</param>
+    /// <param name="Progress">Optional guidance progress sink.</param>
+    /// <param name="Diagnostic">Optional diagnostic sink.</param>
+    /// <param name="CancellationToken">Cancellation token.</param>
+    /// <returns>The plans that still have a path, how many routes failed, how many were packed back, and the cells still loose.</returns>
+    private static (
+        List<LifecyclePlanner.PassPlan> Plans,
+        Int32 FailedRoutes,
+        Int32 RepackedRoutes,
+        List<UnroutableWork> Unroutable,
+        List<FinishingCell> Finishing)
+        RepackFailedRoutes
+        (
+        Route Route,
+        List<LifecyclePlanner.PassPlan> Passes,
+        Grid Grid,
+        Double BladeM,
+        Boolean LeaveFieldAllowed,
+        Action<String, Int32, Int32>? Progress,
+        Action<String>? Diagnostic,
+        CancellationToken CancellationToken
+        )
+    {
+        List<UnroutableWork> Unroutable = new List<UnroutableWork>();
+        FailedRouteRepacker.Taken Taken = FailedRouteRepacker.TakeUnbuilt(
+            Route,
+            Passes,
+            LeaveFieldAllowed);
+        List<FinishingCell> Finishing = new List<FinishingCell>();
+        if (Taken.FailedCount == 0)
+        {
+            return (Passes, 0, 0, Unroutable, Finishing);
+        }
+
+        CancellationToken.ThrowIfCancellationRequested();
+        // The failed slots are gone. The list object stays, so the caller still holds it.
+        Route.OrderedPasses.Clear();
+        Route.OrderedPasses.AddRange(Taken.Passes);
+        Route.Order = Enumerable.Range(0, Taken.Passes.Count).ToList();
+
+        Double BowlBcy = SmallLoadRules.BowlBcy;
+        Double CutPer = Grid.AreaM2 * Constants.M3_TO_CY;
+        Double FillPer = CutPer * Grid.Compaction;
+        if (!(BowlBcy > 0.0))
+        {
+            // No bowl means the packer cannot build a trip. Report the soil and stop.
+            AddUnroutable(Unroutable, HaulLaneBuilder.WorkKind.Cut, Taken.Cut, Taken.CutReason, CutPer);
+            AddUnroutable(Unroutable, HaulLaneBuilder.WorkKind.Fill, Taken.Fill, Taken.FillReason, FillPer);
+            return (Taken.Plans, Taken.FailedCount, 0, Unroutable, Finishing);
+        }
+
+        Double ReachM = SmallLoadRules.ReachMetres(SmallLoadRules.MultiPassReachFt, 0.0);
+        LeftoverPacker.CellPackResult Packed = LeftoverPacker.PackCells(
+            Grid,
+            Taken.Cut,
+            Taken.Fill,
+            BowlBcy,
+            ReachM);
+        // Depth the first pack shaved off still has no blade-down run. Pack it once more.
+        if ((Packed.UnusedCut.Count > 0) || (Packed.UnusedFill.Count > 0))
+        {
+            LeftoverPacker.CellPackResult AgainPacked = LeftoverPacker.PackCells(
+                Grid,
+                Packed.UnusedCut,
+                Packed.UnusedFill,
+                BowlBcy,
+                ReachM);
+            Packed.Passes.AddRange(AgainPacked.Passes);
+            Packed = new LeftoverPacker.CellPackResult(
+                Packed.Passes,
+                Packed.AssignedCutBcy + AgainPacked.AssignedCutBcy,
+                AgainPacked.UnusedCut,
+                AgainPacked.UnusedFill);
+        }
+
+        // What the packer did not take is a long straight sweep, or finishing.
+        // It is not its own one-cell trip.
+        CleanupSweeps.Outcome Swept = CleanupSweeps.Build(
+            Grid,
+            Packed.UnusedCut,
+            Packed.UnusedFill,
+            CleanupSweeps.ApproachHeadingDeg(Route.OrderedPasses, Grid),
+            SmallLoadRules.TurningRadiusM,
+            BladeM,
+            SmallLoadRules.MaxCleanupSweeps,
+            BowlBcy);
+        Packed.Passes.AddRange(Swept.Passes);
+        Finishing.AddRange(Swept.Finishing);
+
+        Int32 Repacked = 0;
+        if (Packed.Passes.Count > 0)
+        {
+            Route Scratch = new Route(
+                Enumerable.Range(0, Packed.Passes.Count).ToList(),
+                Packed.Passes,
+                0.0);
+            List<LifecyclePlanner.PassPlan> Second = BuildWholePlanPasses(
+                Scratch,
+                Grid,
+                BladeM,
+                true,
+                Progress: Progress,
+                Diagnostic: Diagnostic,
+                StopOnFailure: true);
+            FailedRouteRepacker.Taken Again = FailedRouteRepacker.TakeUnbuilt(
+                Scratch,
+                Second,
+                LeaveFieldAllowed);
+            // A sweep the sequencer cannot drive is finishing work, not another short trip.
+            HandToFinishing(Finishing, HaulLaneBuilder.WorkKind.Cut, Again.Cut, CutPer);
+            HandToFinishing(Finishing, HaulLaneBuilder.WorkKind.Fill, Again.Fill, FillPer);
+            Route.OrderedPasses.AddRange(Again.Passes);
+            Taken.Plans.AddRange(Again.Plans);
+            Repacked = Again.Passes.Count;
+            Route.Order = Enumerable.Range(0, Route.OrderedPasses.Count).ToList();
+        }
+
+        Diagnostic?.Invoke(String.Format(
+            CultureInfo.InvariantCulture,
+            "failed_route_repack failed={0} rebuilt={1} unroutable_cells={2} finishing_cells={3}",
+            Taken.FailedCount,
+            Repacked,
+            Unroutable.Count,
+            Finishing.Count));
+        return (Taken.Plans, Taken.FailedCount, Repacked, Unroutable, Finishing);
+    }
+
+    /// <summary>
+    /// Records leftover depth as finishing work. These cells are not scraper routes.
+    /// </summary>
+    /// <param name="Output">Finishing list being filled.</param>
+    /// <param name="Kind">Cut or fill.</param>
+    /// <param name="Cells">Depth that could not be driven.</param>
+    /// <param name="BcyPerMetre">Bank cubic yards of one metre of depth.</param>
+    private static void HandToFinishing
+        (
+        List<FinishingCell> Output,
+        HaulLaneBuilder.WorkKind Kind,
+        IReadOnlyList<((Int32 Bx, Int32 By) Cell, Double DepthM)> Cells,
+        Double BcyPerMetre
+        )
+    {
+        if ((Cells == null) || (Cells.Count == 0))
+        {
+            return;
+        }
+
+        Dictionary<(Int32 Bx, Int32 By), Double> Depth =
+            new Dictionary<(Int32 Bx, Int32 By), Double>();
+        foreach (((Int32 Bx, Int32 By) Cell, Double DepthM) Entry in Cells)
+        {
+            if (!(Entry.DepthM > 0.0))
+            {
+                continue;
+            }
+
+            Depth.TryGetValue(Entry.Cell, out Double Have);
+            Depth[Entry.Cell] = Have + Entry.DepthM;
+        }
+
+        foreach (KeyValuePair<(Int32 Bx, Int32 By), Double> Entry in Depth)
+        {
+            Output.Add(new FinishingCell(
+                Entry.Key.Bx,
+                Entry.Key.By,
+                Kind,
+                Entry.Value,
+                Entry.Value * BcyPerMetre));
+        }
+    }
+
+    /// <summary>
+    /// Adds one report line per cell that still has depth.
+    /// </summary>
+    /// <param name="Output">Report being filled.</param>
+    /// <param name="Kind">Cut or fill.</param>
+    /// <param name="Cells">Depth that could not be routed.</param>
+    /// <param name="Reasons">Reason by cell. A missing cell is reported as other.</param>
+    /// <param name="BcyPerMetre">Bank cubic yards of one metre of depth.</param>
+    private static void AddUnroutable
+        (
+        List<UnroutableWork> Output,
+        HaulLaneBuilder.WorkKind Kind,
+        IReadOnlyList<((Int32 Bx, Int32 By) Cell, Double DepthM)> Cells,
+        Dictionary<(Int32 Bx, Int32 By), String> Reasons,
+        Double BcyPerMetre
+        )
+    {
+        if ((Cells == null) || (Cells.Count == 0))
+        {
+            return;
+        }
+
+        Dictionary<(Int32 Bx, Int32 By), Double> Depth =
+            new Dictionary<(Int32 Bx, Int32 By), Double>();
+        foreach (((Int32 Bx, Int32 By) Cell, Double DepthM) Entry in Cells)
+        {
+            if (Entry.DepthM <= 0.0)
+            {
+                continue;
+            }
+
+            Depth.TryGetValue(Entry.Cell, out Double Have);
+            Depth[Entry.Cell] = Have + Entry.DepthM;
+        }
+
+        foreach (KeyValuePair<(Int32 Bx, Int32 By), Double> Entry in Depth)
+        {
+            String Reason = RouteFailureReasons.OTHER;
+            if ((Reasons != null) && Reasons.TryGetValue(Entry.Key, out String Known) && !String.IsNullOrEmpty(Known))
+            {
+                Reason = Known;
+            }
+
+            Output.Add(new UnroutableWork(
+                Kind,
+                Entry.Key,
+                Entry.Value,
+                Entry.Value * BcyPerMetre,
+                Reason));
+        }
+    }
+
+    /// <summary>
+    /// Sequences every pass on the route. A pass that cannot be connected is
+    /// marked deferred and left empty so the caller can pack it again.
+    /// </summary>
+    /// <param name="Route">Route whose passes are sequenced.</param>
+    /// <param name="Grid">Field grid.</param>
+    /// <param name="BladeM">Blade width in metres.</param>
+    /// <param name="GradeReturn">True when each fill is followed by a grade return.</param>
+    /// <param name="PassLimit">Optional cap on how many passes are sequenced.</param>
+    /// <param name="Progress">Optional progress sink.</param>
+    /// <param name="Diagnostic">Optional diagnostic sink.</param>
+    /// <param name="StopOnFailure">Kept for callers. Sequencing defers a failed pass instead of aborting.</param>
+    /// <returns>One pass plan per sequenced pass.</returns>
     private static List<LifecyclePlanner.PassPlan> BuildWholePlanPasses
         (
         Route Route,
@@ -852,11 +1190,20 @@ static public class GuidancePlanner
                     : null;
                 RunSequencer.Result RibbonFill = SequenceRibbon(Fill.Runs, Grid, RibbonFillIn);
                 AimRibbonHaul(RibbonCut, RibbonFill);
-                Output.Add(new LifecyclePlanner.PassPlan(
+                LifecyclePlanner.PassPlan RibbonPlan = new LifecyclePlanner.PassPlan(
                     RibbonCut,
                     RibbonFill,
                     Cut.OmittedCells,
-                    Fill.OmittedCells));
+                    Fill.OmittedCells);
+                // A ribbon with nothing to drive is the same hole as a failed sequence.
+                if ((RibbonCut.Runs.Count == 0) && (RibbonFill.Runs.Count == 0))
+                {
+                    RibbonPlan.FailureReason = String.IsNullOrEmpty(RibbonFill.FailureReason)
+                        ? RibbonCut.FailureReason
+                        : RibbonFill.FailureReason;
+                }
+
+                Output.Add(RibbonPlan);
                 if (RibbonFill.Runs.Count > 0)
                 {
                     Current = RibbonFill.Runs[RibbonFill.Runs.Count - 1].ExitPose;
@@ -2094,14 +2441,16 @@ static public class GuidancePlanner
                     new List<CoveragePlanner.Run>(), Grid);
                 FillSequence = BuildSequence(
                     new List<CoveragePlanner.Run>(), Grid);
-                Output.Add(new LifecyclePlanner.PassPlan(
+                LifecyclePlanner.PassPlan DeferredPlan = new LifecyclePlanner.PassPlan(
                     CutSequence,
                     FillSequence,
                     Cut.OmittedCells,
                     Fill.OmittedCells,
                     DeferredCut,
                     DeferredFill,
-                    DeferredEntirePass: true));
+                    DeferredEntirePass: true);
+                DeferredPlan.FailureReason = Failures[PassIndex] ?? String.Empty;
+                Output.Add(DeferredPlan);
                 // Legacy StopOnFailure abort is replaced by end-of-job deferral.
             }
             else
@@ -2276,7 +2625,7 @@ static public class GuidancePlanner
             {
                 UnbalancedPasses += 1;
             }
-            Output[PassIndex] = new LifecyclePlanner.PassPlan(
+            LifecyclePlanner.PassPlan Recorded = new LifecyclePlanner.PassPlan(
                 Final.Cut,
                 Final.Fill,
                 Final.CutOmittedCells,
@@ -2286,6 +2635,9 @@ static public class GuidancePlanner
                 Final.DeferredEntirePass,
                 Cut.Unrecorded,
                 Fill.Unrecorded);
+            // The rebuild drops the reason unless it is copied onto the replacement.
+            Recorded.FailureReason = Final.FailureReason;
+            Output[PassIndex] = Recorded;
         }
         Diagnostic?.Invoke(String.Format(
             CultureInfo.InvariantCulture,
@@ -4173,9 +4525,17 @@ static public class GuidancePlanner
         Int32 MaximumAdditionalOmissions = Math.Min(6, EdgeCells.Count);
         ConnectorPlanner.Pose FillEntry =
             FillSequence.Runs[0].EntryPose;
-        Dictionary<(Int32 Bx, Int32 By), Int32> EdgeCellIndices = EdgeCells
-            .Select((Entry, Index) => (Entry.Cell, Index))
-            .ToDictionary(Item => Item.Cell, Item => Item.Index);
+        // A stacked lift lists the same cell twice. The omission index keeps the first.
+        Dictionary<(Int32 Bx, Int32 By), Int32> EdgeCellIndices =
+            new Dictionary<(Int32 Bx, Int32 By), Int32>();
+        for (Int32 Index = 0; Index < EdgeCells.Count; Index += 1)
+        {
+            (Int32 Bx, Int32 By) Cell = EdgeCells[Index].Cell;
+            if (!EdgeCellIndices.ContainsKey(Cell))
+            {
+                EdgeCellIndices.Add(Cell, Index);
+            }
+        }
         HashSet<String> CompactRunRemovalKeys = CompactEndpointEdgeRuns
             .Select(Run => Run.Cells
                 .Select(Entry => Entry.Cell)

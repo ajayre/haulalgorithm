@@ -496,8 +496,7 @@ namespace HaulBuilder
                         "BALANCE pass={0} cut={1:R} fill={2:R}",
                         PassIndex, CutBcy, FillBcy));
                 }
-                if (Pass.CutCells.Any(Entry => Entry.DepthM > MaximumDepthM + DEPTH_TOLERANCE_M)
-                    || Pass.FillCells.Any(Entry => Entry.DepthM > MaximumDepthM + DEPTH_TOLERANCE_M))
+                if (ExceedsPassDepth(Pass, MaximumDepthM))
                 {
                     Issues.Add(String.Format(
                         System.Globalization.CultureInfo.InvariantCulture,
@@ -576,6 +575,57 @@ namespace HaulBuilder
             {
                 throw new InvalidOperationException("Haul plan contains an invalid work depth.");
             }
+        }
+
+        /// <summary>
+        /// True when one cell entry is deeper than this pass may cut or fill.
+        /// A bulk cap, when set, applies only to cut that is more than half a foot above design.
+        /// </summary>
+        /// <param name="Pass">Pass being checked.</param>
+        /// <param name="MaximumDepthM">Grid depth cap in metres.</param>
+        /// <returns>True when the ledger should reject the pass.</returns>
+        private Boolean ExceedsPassDepth
+            (
+            Pass Pass,
+            Double MaximumDepthM
+            )
+        {
+            foreach (((Int32 Bx, Int32 By) Cell, Double DepthM) Entry in Pass.FillCells)
+            {
+                if (Entry.DepthM > MaximumDepthM + DEPTH_TOLERANCE_M)
+                {
+                    return true;
+                }
+            }
+
+            Double BulkM = 0.0;
+            if (SmallLoadRules.IsActive && (SmallLoadRules.BulkMaxDepthPerPassFt > 0.0))
+            {
+                BulkM = SmallLoadRules.BulkMaxDepthPerPassFt * Constants.FEET_TO_METERS;
+            }
+
+            Double DeepM = SmallLoadRules.DEEP_CUT_FT * Constants.FEET_TO_METERS;
+            foreach (((Int32 Bx, Int32 By) Cell, Double DepthM) Entry in Pass.CutCells)
+            {
+                Double Allowed = MaximumDepthM;
+                // Only the deep cells may take the thicker bite. Shallow cells stay on the grid cap.
+                if ((BulkM > Allowed)
+                    && (Entry.Cell.By >= 0)
+                    && (Entry.Cell.Bx >= 0)
+                    && (Entry.Cell.By < RequiredCutDepthM.GetLength(0))
+                    && (Entry.Cell.Bx < RequiredCutDepthM.GetLength(1))
+                    && (RequiredCutDepthM[Entry.Cell.By, Entry.Cell.Bx] > DeepM))
+                {
+                    Allowed = BulkM;
+                }
+
+                if (Entry.DepthM > Allowed + DEPTH_TOLERANCE_M)
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         /// <summary>

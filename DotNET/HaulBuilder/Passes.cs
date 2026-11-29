@@ -155,6 +155,18 @@ namespace HaulBuilder
         public HaulStage Stage { get; set; } = HaulStage.Flow;
 
         /// <summary>
+        /// Gets or sets which planner last placed this soil.
+        /// Unspecified means the check should read <see cref="Stage"/>.
+        /// </summary>
+        public RouteSoilSource SoilSource { get; set; } = RouteSoilSource.Unspecified;
+
+        /// <summary>
+        /// Gets or sets the 1-based route that owned this soil before it moved here.
+        /// Zero means this route planned the soil itself.
+        /// </summary>
+        public Int32 LastTouchedRoute { get; set; }
+
+        /// <summary>
         /// Gets or sets whether this trip is the finishing pass.
         /// Finishing trips are driven after sweep-up.
         /// </summary>

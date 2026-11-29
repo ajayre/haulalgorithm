@@ -167,6 +167,11 @@ namespace HaulBuilder
             /// </summary>
             public Boolean DeferredEntirePass { get; }
 
+            /// <summary>
+            /// Gets why sequencing could not build this route. Empty when the route was built.
+            /// </summary>
+            public String FailureReason { get; internal set; } = String.Empty;
+
             /// <summary>Gets the number of omitted cut allocations.</summary>
             public Int32 CutOmittedCellCount => CutOmittedCells.Count;
 
@@ -313,7 +318,7 @@ namespace HaulBuilder
                             Field);
                     }
                     ConnectorPlanner.Pose CutEntry =
-                        LifecycleCut.Runs[0].EntryPose;
+                        HeadingIntoRun(LifecycleCut.Runs[0]);
                     if (Current.HasValue)
                     {
                         if (!AppendTransit(
@@ -339,7 +344,8 @@ namespace HaulBuilder
                             new List<(Double X, Double Y)> { (CutEntry.X, CutEntry.Y) }));
                     }
                     AppendWorkSequence(Segments, LifecycleCut, Phase.LineupCut,
-                        Phase.Cut, Phase.ExitCut, Phase.Transit, ref ManualAssistCount);
+                        Phase.Cut, Phase.ExitCut, Phase.Transit,
+                        MinimumRadiusM, SampleSpacingM, Field, ref ManualAssistCount);
                     Current = LifecycleCut.Runs[
                         LifecycleCut.Runs.Count - 1].ExitPose;
                 }
@@ -356,7 +362,7 @@ namespace HaulBuilder
                             Field)
                         : Pass.Fill;
                     ConnectorPlanner.Pose FillEntry =
-                        LifecycleFill.Runs[0].EntryPose;
+                        HeadingIntoRun(LifecycleFill.Runs[0]);
                     if (Current.HasValue)
                     {
                         if (!AppendTransit(
@@ -376,7 +382,8 @@ namespace HaulBuilder
                         }
                     }
                     AppendWorkSequence(Segments, LifecycleFill, Phase.LineupFill,
-                        Phase.Fill, Phase.ExitFill, Phase.Transit, ref ManualAssistCount);
+                        Phase.Fill, Phase.ExitFill, Phase.Transit,
+                        MinimumRadiusM, SampleSpacingM, Field, ref ManualAssistCount);
                     Current = LifecycleFill.Runs[
                         LifecycleFill.Runs.Count - 1].ExitPose;
                 }
@@ -389,7 +396,7 @@ namespace HaulBuilder
                         MinimumRadiusM,
                         SampleSpacingM,
                         Field);
-                    ConnectorPlanner.Pose GradeEntry = GradeRuns[0].EntryPose;
+                    ConnectorPlanner.Pose GradeEntry = HeadingIntoRun(GradeRuns[0]);
                     if (Current.HasValue)
                     {
                         if (!AppendTransit(
@@ -489,7 +496,21 @@ namespace HaulBuilder
                 TotalDistance(Segments), String.Empty);
         }
 
-        /// <summary>Appends cut or fill runs and their already validated internal connectors.</summary>
+        /// <summary>
+        /// Appends cut or fill runs and the connectors between them.
+        /// A stored connector that does not leave on the path already drawn,
+        /// or does not arrive on the next run, is rebuilt so the join is drivable.
+        /// </summary>
+        /// <param name="Output">Lifecycle segments.</param>
+        /// <param name="Sequence">Runs and their stored connectors.</param>
+        /// <param name="LineupPhase">Phase of the straight entry.</param>
+        /// <param name="WorkPhase">Phase of the blade-down path.</param>
+        /// <param name="ExitPhase">Phase of the straight exit.</param>
+        /// <param name="TransitPhase">Phase of the connector.</param>
+        /// <param name="MinimumRadiusM">Turning-circle radius in metres.</param>
+        /// <param name="SampleSpacingM">Connector sample spacing in metres.</param>
+        /// <param name="Field">Field the connector may leave when that is allowed.</param>
+        /// <param name="ManualAssistCount">Operator alignments, updated when a rebuilt connector needs one.</param>
         private static void AppendWorkSequence
             (
             List<Segment> Output,
@@ -498,6 +519,9 @@ namespace HaulBuilder
             Phase WorkPhase,
             Phase ExitPhase,
             Phase TransitPhase,
+            Double MinimumRadiusM,
+            Double SampleSpacingM,
+            Grid Field,
             ref Int32 ManualAssistCount
             )
         {
@@ -505,18 +529,113 @@ namespace HaulBuilder
             {
                 if (Index > 0)
                 {
+                    // The stored jog was aimed at the nominal heading. The blade
+                    // actually arrives on the drawn path, which can be off that
+                    // heading, and a straight jog then kinks.
+                    ConnectorPlanner.Pose Leave = HeadingAlongArrival(
+                        Sequence.Runs[Index - 1].ExitPose,
+                        Output);
+                    ConnectorPlanner.Pose Arrive = HeadingIntoRun(Sequence.Runs[Index]);
                     TransitPlanner.Result Connector = Sequence.Connectors[Index - 1];
-                    AppendSequenceConnector(
-                        Output,
-                        ref ManualAssistCount,
-                        Connector,
-                        TransitPhase,
-                        WorkPhase,
-                        Sequence.Runs[Index - 1].EndCoverageShortfallM,
-                        Sequence.Runs[Index].StartCoverageShortfallM);
+                    Boolean Replanned = false;
+                    if (!ConnectorMatchesPoses(Connector, Leave, Arrive))
+                    {
+                        Replanned = AppendTransit(
+                            Output,
+                            ref ManualAssistCount,
+                            Leave,
+                            Arrive,
+                            TransitPhase,
+                            MinimumRadiusM,
+                            SampleSpacingM,
+                            Field,
+                            out String _);
+                    }
+                    if (!Replanned)
+                    {
+                        AppendSequenceConnector(
+                            Output,
+                            ref ManualAssistCount,
+                            Connector,
+                            TransitPhase,
+                            WorkPhase,
+                            Sequence.Runs[Index - 1].EndCoverageShortfallM,
+                            Sequence.Runs[Index].StartCoverageShortfallM);
+                    }
                 }
                 AppendPreparedRun(Output, Sequence.Runs[Index], LineupPhase, WorkPhase, ExitPhase);
             }
+        }
+
+        /// <summary>
+        /// True when a stored connector leaves on <paramref name="Leave"/> and
+        /// arrives on <paramref name="Arrive"/>, within the jog tolerance.
+        /// </summary>
+        /// <param name="Connector">Connector already planned for this gap.</param>
+        /// <param name="Leave">Heading the previous path actually departed on.</param>
+        /// <param name="Arrive">Heading the next run is drawn on.</param>
+        /// <returns>False when the connector would kink at either end.</returns>
+        private static Boolean ConnectorMatchesPoses
+            (
+            TransitPlanner.Result Connector,
+            ConnectorPlanner.Pose Leave,
+            ConnectorPlanner.Pose Arrive
+            )
+        {
+            if ((Connector.Points == null) || (Connector.Points.Count < 2))
+            {
+                return false;
+            }
+
+            Double LeaveChord = ChordCompass(Connector.Points, true);
+            Double ArriveChord = ChordCompass(Connector.Points, false);
+            return (HeadingDifferenceDeg(LeaveChord, Leave.HeadingDeg) <= 8.0)
+                && (HeadingDifferenceDeg(ArriveChord, Arrive.HeadingDeg) <= 8.0);
+        }
+
+        /// <summary>Compass heading of about the first or last half metre of a connector.</summary>
+        /// <param name="Points">Connector in drive order.</param>
+        /// <param name="FromStart">True reads the arrival end. False reads the departure end.</param>
+        /// <returns>Degrees, 0 north, clockwise.</returns>
+        private static Double ChordCompass
+            (
+            List<(Double X, Double Y)> Points,
+            Boolean FromStart
+            )
+        {
+            const Double LookM = 0.5;
+            if (FromStart)
+            {
+                Double Run = 0.0;
+                Int32 End = 1;
+                while ((End < Points.Count - 1) && (Run < LookM))
+                {
+                    Run += Distance(Points[End - 1], Points[End]);
+                    if (Run >= LookM)
+                    {
+                        break;
+                    }
+
+                    End += 1;
+                }
+
+                return BearingDeg(Points[0], Points[End]);
+            }
+
+            Double Back = 0.0;
+            Int32 Start = Points.Count - 2;
+            while ((Start > 0) && (Back < LookM))
+            {
+                Back += Distance(Points[Start], Points[Start + 1]);
+                if (Back >= LookM)
+                {
+                    break;
+                }
+
+                Start -= 1;
+            }
+
+            return BearingDeg(Points[Start], Points[Points.Count - 1]);
         }
 
         /// <summary>
@@ -2619,6 +2738,130 @@ namespace HaulBuilder
             return true;
         }
 
+        /// <summary>
+        /// Aims the connector at the heading the next run is actually drawn on.
+        /// A lineup uses the chord into the work; otherwise the work's first step.
+        /// </summary>
+        /// <param name="Run">The run the connector is about to enter.</param>
+        /// <returns>Entry position with the drawn heading.</returns>
+        private static ConnectorPlanner.Pose HeadingIntoRun(RunSequencer.SequencedRun Run)
+        {
+            ConnectorPlanner.Pose Pose = Run.EntryPose;
+            if (Run.EntryLineupM > 0.05)
+            {
+                Double LineDx = Run.Run.StartXy.X - Pose.X;
+                Double LineDy = Run.Run.StartXy.Y - Pose.Y;
+                if (((LineDx * LineDx) + (LineDy * LineDy)) > 1e-4)
+                {
+                    return new ConnectorPlanner.Pose(Pose.X, Pose.Y, CompassOf(LineDx, LineDy));
+                }
+            }
+
+            IReadOnlyList<(Double X, Double Y)> Points = Run.Run.DrivePoints;
+            if ((Points == null) || (Points.Count < 2))
+            {
+                return new ConnectorPlanner.Pose(
+                    Pose.X,
+                    Pose.Y,
+                    CompassOf(
+                        Run.Run.EndXy.X - Run.Run.StartXy.X,
+                        Run.Run.EndXy.Y - Run.Run.StartXy.Y));
+            }
+
+            const Double LookM = 0.5;
+            Double Forward = 0.0;
+            Int32 End = 0;
+            while ((End < Points.Count - 1) && (Forward < LookM))
+            {
+                Double StepX = Points[End + 1].X - Points[End].X;
+                Double StepY = Points[End + 1].Y - Points[End].Y;
+                Forward += Math.Sqrt((StepX * StepX) + (StepY * StepY));
+                End += 1;
+            }
+
+            return new ConnectorPlanner.Pose(
+                Pose.X,
+                Pose.Y,
+                CompassOf(Points[End].X - Points[0].X, Points[End].Y - Points[0].Y));
+        }
+
+        /// <summary>Compass heading of a step, 0 north, clockwise.</summary>
+        /// <param name="Dx">East component.</param>
+        /// <param name="Dy">North component.</param>
+        /// <returns>Degrees in 0..360.</returns>
+        private static Double CompassOf(Double Dx, Double Dy)
+        {
+            if (((Dx * Dx) + (Dy * Dy)) <= Constants.STRICT_NUMERIC_COMPARISON_TOLERANCE)
+            {
+                return 0.0;
+            }
+
+            Double Compass = (Math.Atan2(Dx, Dy) * Constants.DEGREES_PER_HALF_TURN / Math.PI)
+                + Constants.DEGREES_PER_TURN;
+            return Compass % Constants.DEGREES_PER_TURN;
+        }
+
+        /// <summary>
+        /// Keeps the connector's start position and takes its heading from the
+        /// path that already arrived there. A short stub is ignored.
+        /// </summary>
+        /// <param name="Pose">Pose the planner stored for this end.</param>
+        /// <param name="Segments">Segments already appended, in drive order.</param>
+        /// <returns>The pose the connector should leave on.</returns>
+        private static ConnectorPlanner.Pose HeadingAlongArrival
+            (
+            ConnectorPlanner.Pose Pose,
+            List<Segment> Segments
+            )
+        {
+            const Double LookM = 0.5;
+            for (Int32 Index = Segments.Count - 1; Index >= 0; Index -= 1)
+            {
+                List<(Double X, Double Y)> Points = Segments[Index].Points;
+                if ((Points == null) || (Points.Count < 2))
+                {
+                    continue;
+                }
+
+                Double Length = 0.0;
+                for (Int32 Point = 1; Point < Points.Count; Point += 1)
+                {
+                    Double Sx = Points[Point].X - Points[Point - 1].X;
+                    Double Sy = Points[Point].Y - Points[Point - 1].Y;
+                    Length += Math.Sqrt((Sx * Sx) + (Sy * Sy));
+                }
+
+                if (Length < 0.05)
+                {
+                    continue;
+                }
+
+                Double Back = 0.0;
+                Int32 Start = Points.Count - 1;
+                while ((Start > 0) && (Back < LookM))
+                {
+                    Double Sx = Points[Start].X - Points[Start - 1].X;
+                    Double Sy = Points[Start].Y - Points[Start - 1].Y;
+                    Back += Math.Sqrt((Sx * Sx) + (Sy * Sy));
+                    Start -= 1;
+                }
+
+                Double Dx = Points[Points.Count - 1].X - Points[Start].X;
+                Double Dy = Points[Points.Count - 1].Y - Points[Start].Y;
+                if (((Dx * Dx) + (Dy * Dy)) <= Constants.STRICT_NUMERIC_COMPARISON_TOLERANCE)
+                {
+                    continue;
+                }
+
+                Double Compass = (Math.Atan2(Dx, Dy) * Constants.DEGREES_PER_HALF_TURN / Math.PI)
+                    + Constants.DEGREES_PER_TURN;
+                Compass %= Constants.DEGREES_PER_TURN;
+                return new ConnectorPlanner.Pose(Pose.X, Pose.Y, Compass);
+            }
+
+            return Pose;
+        }
+
         /// <summary>Plans and appends one lifecycle transit.</summary>
         private static Boolean AppendTransit
             (
@@ -2633,6 +2876,9 @@ namespace HaulBuilder
             out String FailureReason
             )
         {
+            // The stored pose can face a different way than the path that just
+            // arrived. The connector has to leave on the path's heading.
+            Start = HeadingAlongArrival(Start, Output);
             TransitPlanner.Result Transit = TransitPlanner.Connect(
                 Start,
                 End,

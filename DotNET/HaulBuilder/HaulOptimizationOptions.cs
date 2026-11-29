@@ -89,6 +89,44 @@ namespace HaulBuilder
         /// </summary>
         public Double ClusterModeLoadFraction { get; set; } = 0.5;
 
+        /// <summary>
+        /// Gets or sets the load, as a fraction of the bowl, below which a flow
+        /// or thin-cut trip is topped up from the leftover pool before it hauls.
+        /// </summary>
+        public Double MinTripLoadPct { get; set; } = SmallLoadRules.DEFAULT_MIN_TRIP_LOAD_PCT;
+
+        /// <summary>
+        /// Gets or sets how far, in feet, a leftover fragment may sit from the
+        /// trip and still be added. Zero uses twice the turning diameter.
+        /// </summary>
+        public Double MultiPassReachFt { get; set; }
+
+        /// <summary>
+        /// Gets or sets the deepest cut, in feet, taken in one pass from a cell
+        /// more than half a foot above design. Zero keeps the grid depth cap.
+        /// </summary>
+        public Double BulkMaxDepthPerPassFt { get; set; }
+
+        /// <summary>
+        /// Gets or sets how many cut or fill fragments one packed trip may visit.
+        /// The default is 8.
+        /// </summary>
+        public Int32 MaxFragmentsPerTrip { get; set; } = SmallLoadRules.DEFAULT_MAX_FRAGMENTS_PER_TRIP;
+
+        /// <summary>
+        /// Gets or sets how many leftover headings are swept before the rest
+        /// goes to the finishing pass. Each sweep is a serpentine of straight
+        /// lines. The default is 2. Zero sends every leftover cell to finishing.
+        /// </summary>
+        public Int32 MaxCleanupSweeps { get; set; } = SmallLoadRules.DEFAULT_MAX_CLEANUP_SWEEPS;
+
+        /// <summary>
+        /// Gets or sets the deepest scrap, in millimetres, the land plane may take.
+        /// A route under one percent of the bowl whose every cell is within this of
+        /// target is handed to the finishing pass. The default is 25 mm. Zero uses that default.
+        /// </summary>
+        public Double LandPlaneMaxMoveMm { get; set; } = SmallLoadRules.DEFAULT_LAND_PLANE_MAX_MOVE_MM;
+
         /// <summary>Copies all resolved tuning values.</summary>
         internal HaulOptimizationOptions Clone() => new HaulOptimizationOptions
         {
@@ -110,6 +148,12 @@ namespace HaulBuilder
             OptimizeRouteOrderByDistance = OptimizeRouteOrderByDistance,
             ClusterModeAverageWindow = ClusterModeAverageWindow,
             ClusterModeLoadFraction = ClusterModeLoadFraction,
+            MinTripLoadPct = MinTripLoadPct,
+            MultiPassReachFt = MultiPassReachFt,
+            BulkMaxDepthPerPassFt = BulkMaxDepthPerPassFt,
+            MaxFragmentsPerTrip = MaxFragmentsPerTrip,
+            MaxCleanupSweeps = MaxCleanupSweeps,
+            LandPlaneMaxMoveMm = LandPlaneMaxMoveMm,
         };
     }
 }

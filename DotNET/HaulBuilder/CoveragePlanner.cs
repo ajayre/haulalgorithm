@@ -48,15 +48,19 @@ namespace HaulBuilder
         /// </summary>
         private const Int32 FLOW_SMOOTH_PASSES = 2;
         /// <summary>
-        /// A bend harder than this is opened into a short arc. Gentler
-        /// bends stay on the cells. The arc itself never steps harder
-        /// than <see cref="FLOW_MAX_TURN_DEG"/>.
+        /// A bend harder than this is opened into an arc. The figure is the
+        /// heading change a minimum-radius arc makes in the half-metre sample
+        /// the drivability check uses. A sharper polyline corner fails that
+        /// check even when the legs are long. The arc itself never steps
+        /// harder than <see cref="FLOW_MAX_TURN_DEG"/>.
         /// </summary>
-        private const Double FLOW_FILLET_DEG = 35.0;
+        private const Double FLOW_FILLET_DEG = 4.0;
         /// <summary>
         /// Sharpest single step of a blade-down arc, in degrees.
+        /// Matches <see cref="FLOW_FILLET_DEG"/> so a later resample cannot
+        /// drop the arc samples and put the kink back.
         /// </summary>
-        private const Double FLOW_MAX_TURN_DEG = 60.0;
+        private const Double FLOW_MAX_TURN_DEG = 4.0;
         /// <summary>
         /// Shortest piece that may be split off at a reversal.
         /// A shorter piece has no room for the turning circle, so the corner
@@ -582,23 +586,61 @@ namespace HaulBuilder
             // Starting again on it would redraw the kink.
             Int32 DrawFrom = (From == 0) ? From : From + 1;
             if (DrawFrom > To) return;
-            Int32 CellFrom = Stations[DrawFrom].FirstCell;
-            Int32 CellTo = Stations[To].LastCell;
-            if ((CellFrom < 0) || (CellTo > Cells.Count) || (CellFrom >= CellTo)) return;
-            List<((Int32 Bx, Int32 By) Cell, Double DepthM)> Slice =
-                Cells.GetRange(CellFrom, CellTo - CellFrom);
             List<(Double X, Double Y)> Spine = new List<(Double X, Double Y)>();
             for (Int32 Index = DrawFrom; Index <= To; Index += 1)
             {
                 Spine.Add((Stations[Index].X, Stations[Index].Y));
             }
-            // Round the spine, then replace any leftover corner with an arc
-            // the turning circle can actually drive.
-            Double SpacingM = Math.Max(0.5, Grid.GridSizeM * 0.5);
-            List<(Double X, Double Y)> Flowing = ResampleFlow(
-                FilletFlow(SmoothFlow(Spine, Edge), MinimumRadiusM, SpacingM, Edge),
-                SpacingM);
-            Runs.Add(MakeRibbonRun(Slice, Grid, HeadingDeg, Flowing));
+            // Smooth before the split. Pulling a point off the corner changes
+            // the legs, and a corner that fitted the raw stations may not fit after.
+            List<(Double X, Double Y)> Smoothed = SmoothFlow(Spine, Edge);
+            // A corner the turning circle cannot open stays a sharp vertex on
+            // one path, and the half-metre sample then fails. End the piece
+            // there so the connector drives the turn instead.
+            List<(Int32 Start, Int32 End)> Pieces = new List<(Int32 Start, Int32 End)>();
+            Int32 PieceStart = 0;
+            for (Int32 Index = 1; Index < Smoothed.Count - 1; Index += 1)
+            {
+                if (CornerFitsRadius(
+                    Smoothed[Index - 1],
+                    Smoothed[Index],
+                    Smoothed[Index + 1],
+                    MinimumRadiusM))
+                {
+                    continue;
+                }
+                Pieces.Add((PieceStart, Index));
+                PieceStart = Index + 1;
+            }
+            if (PieceStart <= Smoothed.Count - 1)
+            {
+                Pieces.Add((PieceStart, Smoothed.Count - 1));
+            }
+            // Half a metre, the drivability sample. A coarser step hides an
+            // arc as one corner and the check rejects a curve the pan can drive.
+            const Double SpacingM = 0.5;
+            foreach ((Int32 Start, Int32 End) Piece in Pieces)
+            {
+                if (Piece.Start > Piece.End) continue;
+                Int32 StationFrom = DrawFrom + Piece.Start;
+                Int32 StationTo = DrawFrom + Piece.End;
+                Int32 CellFrom = Stations[StationFrom].FirstCell;
+                Int32 CellTo = Stations[StationTo].LastCell;
+                if ((CellFrom < 0) || (CellTo > Cells.Count) || (CellFrom >= CellTo)) continue;
+                List<((Int32 Bx, Int32 By) Cell, Double DepthM)> Slice =
+                    Cells.GetRange(CellFrom, CellTo - CellFrom);
+                List<(Double X, Double Y)> PieceSpine =
+                    Smoothed.GetRange(Piece.Start, Piece.End - Piece.Start + 1);
+                // Fillet opens one vertex. A run of smaller jogs still turns
+                // faster than the circle across the half-metre sample, so
+                // pull those bends open until the sample passes.
+                List<(Double X, Double Y)> Flowing = OpenTightBends(
+                    ResampleFlow(
+                        FilletFlow(PieceSpine, MinimumRadiusM, SpacingM, Edge),
+                        SpacingM),
+                    MinimumRadiusM);
+                Runs.Add(MakeRibbonRun(Slice, Grid, HeadingDeg, Flowing));
+            }
         }
 
         /// <summary>Builds one run from a ribbon segment.</summary>
@@ -635,16 +677,12 @@ namespace HaulBuilder
                     Start.Y + Math.Cos(HeadingDeg * Math.PI / Constants.DEGREES_PER_HALF_TURN));
                 Points.Add(End);
             }
-            (Double X, Double Y) Tail = Points[Points.Count - 1];
-            (Double X, Double Y) Before = Points[Points.Count - 2];
-            Double StepX = Tail.X - Before.X;
-            Double StepY = Tail.Y - Before.Y;
-            if (((StepX * StepX) + (StepY * StepY))
-                > Constants.STRICT_NUMERIC_COMPARISON_TOLERANCE)
+            if (Points.Count >= 2)
             {
-                // The haul leaves the strip at this end, so the stored
-                // heading has to be the arrival heading, not the first step.
-                HeadingDeg = HeadingOf(StepX, StepY);
+                // A fillet's last sample can hook off the strip. The pose has to
+                // follow the path the blade actually drove, or the next connector
+                // leaves on that hook and the headings do not meet.
+                HeadingDeg = PathHeadingDeg(Points, FromEnd: true);
             }
             return new Run(
                 new List<((Int32 Bx, Int32 By) Cell, Double DepthM)>(Cells),
@@ -686,14 +724,16 @@ namespace HaulBuilder
                     Index += 1;
                     continue;
                 }
-                // The last drawn step can be a hook aimed off the strip. The
-                // two pieces still travel the same way, and the hole between
-                // them is the break in the cut. A fold that turns back stays
-                // two runs.
+                // Joining two pieces draws their meeting as one polyline corner.
+                // Anything sharper than the fillet limit fails the drivability
+                // sample, so that turn stays two runs and the connector drives it.
                 Double ArrivalDeg = PathHeadingDeg(Previous.DrivePoints, FromEnd: true);
                 Double DepartDeg = PathHeadingDeg(Next.DrivePoints, FromEnd: false);
+                Double ChordDeg = HeadingOf(Dx, Dy);
                 if ((GapM > 12.0)
-                    || (HeadingGapDeg(ArrivalDeg, DepartDeg) > 120.0))
+                    || (HeadingGapDeg(ArrivalDeg, DepartDeg) > FLOW_FILLET_DEG)
+                    || (HeadingGapDeg(ArrivalDeg, ChordDeg) > FLOW_FILLET_DEG)
+                    || (HeadingGapDeg(DepartDeg, ChordDeg) > FLOW_FILLET_DEG))
                 {
                     Index += 1;
                     continue;
@@ -1122,10 +1162,233 @@ namespace HaulBuilder
         }
 
         /// <summary>
+        /// Pulls a blade path open until a half-metre sample is no tighter
+        /// than the turning circle. Endpoints stay. A true arc at that radius
+        /// is left alone; only a bend the drivability check rejects moves.
+        /// </summary>
+        /// <param name="Points">Path in drive order.</param>
+        /// <param name="RadiusM">Turning-circle radius in metres.</param>
+        /// <returns>A path whose bends fit the circle.</returns>
+        private static List<(Double X, Double Y)> OpenTightBends
+            (
+            List<(Double X, Double Y)> Points,
+            Double RadiusM
+            )
+        {
+            if ((Points.Count < 3) || (RadiusM <= Constants.STRICT_NUMERIC_COMPARISON_TOLERANCE))
+            {
+                return new List<(Double X, Double Y)>(Points);
+            }
+            // Under the check's 2% allowance, so a sample that lands between
+            // ours still passes.
+            Double Limit = 0.98 / RadiusM;
+            const Double SampleM = 0.5;
+            List<(Double X, Double Y)> Current = DensifyFlow(Points, SampleM);
+            for (Int32 Pass = 0; Pass < 16; Pass += 1)
+            {
+                List<(Double X, Double Y)> Source =
+                    new List<(Double X, Double Y)>(Current);
+                Double[] Along = new Double[Source.Count];
+                for (Int32 Index = 1; Index < Source.Count; Index += 1)
+                {
+                    Along[Index] = Along[Index - 1] + FlowDistance(Source[Index - 1], Source[Index]);
+                }
+                Boolean Opened = false;
+                for (Int32 Index = 1; Index < Source.Count - 1; Index += 1)
+                {
+                    Int32 Back = Index;
+                    while ((Back > 0) && ((Along[Index] - Along[Back]) < SampleM))
+                    {
+                        Back -= 1;
+                    }
+                    Int32 Forward = Index;
+                    while ((Forward < Source.Count - 1)
+                        && ((Along[Forward] - Along[Index]) < SampleM))
+                    {
+                        Forward += 1;
+                    }
+                    Double BackDist = Along[Index] - Along[Back];
+                    Double ForwardDist = Along[Forward] - Along[Index];
+                    if ((BackDist < SampleM) || (ForwardDist < SampleM))
+                    {
+                        continue;
+                    }
+                    Double Turn = FlowTurnRad(
+                        Source[Back],
+                        Source[Index],
+                        Source[Forward]);
+                    Double Step = (BackDist + ForwardDist) * Constants.HALF_SCALE;
+                    if ((Turn / Step) <= Limit)
+                    {
+                        continue;
+                    }
+                    // The chord across the window is the straight the pan can
+                    // drive. Halfway keeps a series of bends from flipping.
+                    (Double X, Double Y) Chord = FlowChord(
+                        Source[Back],
+                        Source[Forward],
+                        Source[Index]);
+                    Current[Index] = (
+                        (Source[Index].X + Chord.X) * Constants.HALF_SCALE,
+                        (Source[Index].Y + Chord.Y) * Constants.HALF_SCALE);
+                    Opened = true;
+                }
+                if (!Opened)
+                {
+                    break;
+                }
+                Current = DensifyFlow(Current, SampleM);
+            }
+            return Current;
+        }
+
+        /// <summary>Copies a path with a point at least every <paramref name="SampleM"/>.</summary>
+        /// <param name="Points">Path in drive order.</param>
+        /// <param name="SampleM">Longest gap to leave between samples.</param>
+        /// <returns>The denser path. Ends are kept.</returns>
+        private static List<(Double X, Double Y)> DensifyFlow
+            (
+            List<(Double X, Double Y)> Points,
+            Double SampleM
+            )
+        {
+            List<(Double X, Double Y)> Output =
+                new List<(Double X, Double Y)> { Points[0] };
+            for (Int32 Index = 1; Index < Points.Count; Index += 1)
+            {
+                (Double X, Double Y) From = Points[Index - 1];
+                (Double X, Double Y) To = Points[Index];
+                Double Length = FlowDistance(From, To);
+                if (Length <= Constants.STRICT_NUMERIC_COMPARISON_TOLERANCE)
+                {
+                    continue;
+                }
+                Int32 Pieces = Math.Max(1, (Int32)Math.Ceiling(Length / SampleM));
+                for (Int32 Piece = 1; Piece <= Pieces; Piece += 1)
+                {
+                    Double Portion = (Double)Piece / Pieces;
+                    Output.Add((
+                        From.X + ((To.X - From.X) * Portion),
+                        From.Y + ((To.Y - From.Y) * Portion)));
+                }
+            }
+            return Output;
+        }
+
+        /// <summary>Heading change, in radians, from the incoming chord to the outgoing one.</summary>
+        /// <param name="Back">Start of the incoming chord.</param>
+        /// <param name="At">The corner.</param>
+        /// <param name="Forward">End of the outgoing chord.</param>
+        /// <returns>Radians from 0 to pi.</returns>
+        private static Double FlowTurnRad
+            (
+            (Double X, Double Y) Back,
+            (Double X, Double Y) At,
+            (Double X, Double Y) Forward
+            )
+        {
+            Double Ux = At.X - Back.X;
+            Double Uy = At.Y - Back.Y;
+            Double Vx = Forward.X - At.X;
+            Double Vy = Forward.Y - At.Y;
+            Double Cross = (Ux * Vy) - (Uy * Vx);
+            Double Dot = (Ux * Vx) + (Uy * Vy);
+            return Math.Abs(Math.Atan2(Cross, Dot));
+        }
+
+        /// <summary>Closest point on the chord from <paramref name="Back"/> to <paramref name="Forward"/>.</summary>
+        /// <param name="Back">Chord start.</param>
+        /// <param name="Forward">Chord end.</param>
+        /// <param name="At">Point to project.</param>
+        /// <returns>The projection, clamped to the chord.</returns>
+        private static (Double X, Double Y) FlowChord
+            (
+            (Double X, Double Y) Back,
+            (Double X, Double Y) Forward,
+            (Double X, Double Y) At
+            )
+        {
+            Double Dx = Forward.X - Back.X;
+            Double Dy = Forward.Y - Back.Y;
+            Double Length2 = (Dx * Dx) + (Dy * Dy);
+            if (Length2 <= Constants.STRICT_NUMERIC_COMPARISON_TOLERANCE)
+            {
+                return Back;
+            }
+            Double Portion = (((At.X - Back.X) * Dx) + ((At.Y - Back.Y) * Dy)) / Length2;
+            if (Portion < 0.0) Portion = 0.0;
+            if (Portion > 1.0) Portion = 1.0;
+            return (Back.X + (Dx * Portion), Back.Y + (Dy * Portion));
+        }
+
+        /// <summary>Distance between two path points.</summary>
+        /// <param name="From">Start.</param>
+        /// <param name="To">End.</param>
+        /// <returns>Metres.</returns>
+        private static Double FlowDistance
+            (
+            (Double X, Double Y) From,
+            (Double X, Double Y) To
+            )
+        {
+            Double Dx = To.X - From.X;
+            Double Dy = To.Y - From.Y;
+            return Math.Sqrt((Dx * Dx) + (Dy * Dy));
+        }
+
+        /// <summary>
+        /// True when this station can stay on one blade-down path.
+        /// A gentle bend needs no arc. A harder bend stays only when a
+        /// turning-circle fillet fits on the two legs; otherwise the piece
+        /// ends here and the connector takes the turn.
+        /// </summary>
+        /// <param name="Before">Station before the corner.</param>
+        /// <param name="At">The corner station.</param>
+        /// <param name="After">Station after the corner.</param>
+        /// <param name="RadiusM">Turning-circle radius in metres.</param>
+        /// <returns>False when the corner has to be a separate run.</returns>
+        private static Boolean CornerFitsRadius
+            (
+            (Double X, Double Y) Before,
+            (Double X, Double Y) At,
+            (Double X, Double Y) After,
+            Double RadiusM
+            )
+        {
+            Double TurnDeg = PointTurnDeg(Before, At, After);
+            if (TurnDeg < FLOW_FILLET_DEG)
+            {
+                return true;
+            }
+            if (RadiusM <= Constants.STRICT_NUMERIC_COMPARISON_TOLERANCE)
+            {
+                return false;
+            }
+            Double Ux = At.X - Before.X;
+            Double Uy = At.Y - Before.Y;
+            Double Vx = After.X - At.X;
+            Double Vy = After.Y - At.Y;
+            Double ULen = Math.Sqrt((Ux * Ux) + (Uy * Uy));
+            Double VLen = Math.Sqrt((Vx * Vx) + (Vy * Vy));
+            if ((ULen <= Constants.STRICT_NUMERIC_COMPARISON_TOLERANCE)
+                || (VLen <= Constants.STRICT_NUMERIC_COMPARISON_TOLERANCE))
+            {
+                return true;
+            }
+            Double Turn = TurnDeg * Math.PI / Constants.DEGREES_PER_HALF_TURN;
+            Double TanHalf = Math.Tan(Turn * 0.5);
+            // Same fraction FilletFlow keeps free so two corners can share a leg.
+            Double MaxTangent = 0.45 * Math.Min(ULen, VLen);
+            Double Tangent = RadiusM * TanHalf;
+            return Tangent <= MaxTangent;
+        }
+
+        /// <summary>
         /// Opens a corner sharper than <see cref="FLOW_FILLET_DEG"/> into an arc.
         /// The field edge may use the turning circle. A bend inside a cut or a
-        /// fill uses a wider radius, because a tight turn is slow. An arc that
-        /// would have to be tighter than that is left on the cells.
+        /// fill uses a wider radius, because a tight turn is slow. When that
+        /// arc does not fit, the turning circle is used. A corner even that
+        /// circle cannot open was already split off.
         /// </summary>
         /// <param name="Points">Spine in drive order.</param>
         /// <param name="RadiusM">Turning-circle radius in metres. The edge may use this.</param>
@@ -1180,7 +1443,8 @@ namespace HaulBuilder
                     continue;
                 }
                 // The edge may use the turning circle. Inside the work the
-                // bend is wider, because a tight turn is slow.
+                // bend is wider, because a tight turn is slow. When that wide
+                // arc does not fit, the turning circle itself is still legal.
                 Boolean OnEdge = (Edge != null) && Edge.IsFieldPointNearOuterEdge(B.X, B.Y);
                 Double Allowed = OnEdge
                     ? RadiusM
@@ -1189,14 +1453,21 @@ namespace HaulBuilder
                 Double MaxTangent = 0.45 * Math.Min(ULen, VLen);
                 if (Tangent > MaxTangent)
                 {
-                    // The allowed radius does not fit on these legs. A shorter
-                    // arc would be tighter than the pan may turn here.
+                    Allowed = RadiusM;
+                    Tangent = Allowed * TanHalf;
+                }
+                if (Tangent > MaxTangent)
+                {
+                    // Even the turning circle does not fit on these legs. A
+                    // shorter arc would be tighter than the pan may turn.
                     Output.Add(B);
                     continue;
                 }
                 Double UsedRadius = Allowed;
-                // A corner with no leg left is already a point. Skip it.
-                if (Tangent < 0.3)
+                // A corner with no leg left is already a point. A turn the
+                // drivability sample can see still needs its arc, so the floor
+                // is only a degenerate tangent, not a third of a metre.
+                if (Tangent < 0.05)
                 {
                     Output.Add(B);
                     continue;
@@ -1213,8 +1484,8 @@ namespace HaulBuilder
                 // The arc sweep is the heading change. Unwrapping the end
                 // angle can take the long way around the circle.
                 Double Sweep = Side * Turn;
-                // Each sample turns by less than the cap. A 60 degree sample
-                // is the sharpest bend the radius check still has to reject.
+                // Each sample turns by less than the cap. A coarser step is a
+                // polyline corner the half-metre drivability sample rejects.
                 Double MaxStep = (FLOW_MAX_TURN_DEG - 0.5) * Math.PI / Constants.DEGREES_PER_HALF_TURN;
                 Int32 Steps = Math.Max(
                     2,
@@ -1261,8 +1532,8 @@ namespace HaulBuilder
                 Acc += Length;
                 // Keep a point once the step is long enough to see the bend.
                 // Also keep it when skipping it would leave a corner sharper
-                // than 60 degrees. The fillet samples are often shorter than
-                // the spacing, and dropping them restores the kink.
+                // than the fillet limit. The fillet samples are often shorter
+                // than the spacing, and dropping them restores the kink.
                 Boolean KeepsTheCorner = (Index == (Points.Count - 1));
                 if (!KeepsTheCorner && (Index + 1 < Points.Count))
                 {

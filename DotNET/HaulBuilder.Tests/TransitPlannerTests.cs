@@ -147,6 +147,41 @@ namespace HaulBuilder.Tests
             return MinimumM;
         }
 
+        /// <summary>How far the connector's first step is from the start heading.</summary>
+        /// <param name="Points">Connector in drive order.</param>
+        /// <param name="HeadingDeg">Compass heading the machine already holds.</param>
+        /// <returns>Degrees from 0 to 180.</returns>
+        private static Double DepartureGapDeg
+            (
+            List<(Double X, Double Y)> Points,
+            Double HeadingDeg
+            )
+        {
+            Double Dx = Points[1].X - Points[0].X;
+            Double Dy = Points[1].Y - Points[0].Y;
+            Double Chord = (Math.Atan2(Dx, Dy) * 180.0 / Math.PI + 360.0) % 360.0;
+            return HeadingGapDeg(Chord, HeadingDeg);
+        }
+
+        /// <summary>Smallest angle between two compass headings.</summary>
+        /// <param name="First">First heading in degrees.</param>
+        /// <param name="Second">Second heading in degrees.</param>
+        /// <returns>Degrees from 0 to 180.</returns>
+        private static Double HeadingGapDeg
+            (
+            Double First,
+            Double Second
+            )
+        {
+            Double Gap = Math.Abs(First - Second) % 360.0;
+            if (Gap > 180.0)
+            {
+                Gap = 360.0 - Gap;
+            }
+
+            return Gap;
+        }
+
         /// <summary>Returns Euclidean distance between two points.</summary>
         private static Double Distance
             (
@@ -207,8 +242,8 @@ namespace HaulBuilder.Tests
         }
 
         /// <summary>
-        /// Verifies nearby aligned poses use the permitted short tracking correction
-        /// instead of an exact-pose loop many times longer than their separation.
+        /// Verifies a nearby pose whose chord is off the headings leaves on the
+        /// start heading. A straight jog there would be a heading jump.
         /// </summary>
         [Fact]
         public void Connect_NearbyAlignedPoses_UseShortAlignmentJog
@@ -224,10 +259,13 @@ namespace HaulBuilder.Tests
             TransitPlanner.Result Result = TransitPlanner.Connect(
                 Start, End, 3.4, 0.1, Grid, true, 8.0);
 
+            // The chord is about 13° off both headings. A straight jog would
+            // be a heading jump, so the connector has to leave on the start heading.
             Assert.True(Result.Success, Result.FailureReason);
             Assert.False(Result.OperatorAlignmentRequired);
-            Assert.Equal("AUTO_SHORT_ALIGNMENT_JOG", Result.Mode);
-            Assert.InRange(Result.LengthM, 1.0, 1.1);
+            Assert.True(
+                DepartureGapDeg(Result.Points, Start.HeadingDeg) <= 8.0,
+                Result.Mode);
             Assert.Equal((Start.X, Start.Y), Result.Points[0]);
             Assert.Equal((End.X, End.Y), Result.Points[Result.Points.Count - 1]);
             Assert.All(Result.Points,
@@ -235,8 +273,8 @@ namespace HaulBuilder.Tests
         }
 
         /// <summary>
-        /// Verifies a southbound corridor right-jog prefers the short alignment path
-        /// over a full-circle Dubins word (TheShop2 route-7 fill→fill class).
+        /// Verifies a southbound corridor whose chord is well off the headings
+        /// leaves on the heading already held. The straight jog is a heading jump.
         /// </summary>
         [Fact]
         public void Connect_CorridorRightJog_PrefersShortAlignmentJogOverFullCircle
@@ -268,22 +306,22 @@ namespace HaulBuilder.Tests
                     Exact.LengthM,
                     Exact.Word,
                     DirectM));
+            // The straight chord is about 28° off the southbound headings.
+            // That jog is a heading jump. The connector leaves on the heading
+            // the machine already holds, which is the longer turning-circle path.
             Assert.True(Result.Success, Result.FailureReason);
-            Assert.Equal("AUTO_SHORT_ALIGNMENT_JOG", Result.Mode);
-            Assert.InRange(Result.LengthM, DirectM - 0.05, DirectM + 0.05);
             Assert.True(
-                Result.LengthM < (0.5 * Exact.LengthM),
+                DepartureGapDeg(Result.Points, Start.HeadingDeg) <= 8.0,
                 String.Format(
                     System.Globalization.CultureInfo.InvariantCulture,
-                    "jog {0:F1} should beat exact {1:F1} word={2}",
-                    Result.LengthM,
-                    Exact.LengthM,
-                    Exact.Word));
+                    "mode {0} leaves {1:F1}° off the start heading",
+                    Result.Mode,
+                    DepartureGapDeg(Result.Points, Start.HeadingDeg)));
         }
 
         /// <summary>
-        /// Sweeps more than three thousand nearby pose combinations and verifies the
-        /// global connector quality gate never returns a disproportionate loop.
+        /// Sweeps nearby pose combinations. A jog inside the join tolerance stays
+        /// short. A larger miss has to leave on the start heading, and may loop.
         /// </summary>
         [Fact]
         public void Connect_ShortAlignedPoseSweep_NeverReturnsGrossLoop
@@ -327,18 +365,40 @@ namespace HaulBuilder.Tests
                                 4.0 * DistanceM,
                                 2.0 * RADIUS_M);
                             Assert.True(Result.Success, Result.FailureReason);
-                            Assert.True(
-                                Result.LengthM <= MaximumReasonableM + Constants.NUMERIC_COMPARISON_TOLERANCE,
-                                String.Format(
-                                    System.Globalization.CultureInfo.InvariantCulture,
-                                    "heading={0:F0} start_offset={1:F0} end_offset={2:F0} distance={3:F1} mode={4} length={5:F2} limit={6:F2}",
-                                    TravelHeadingDeg,
-                                    StartOffsetDeg,
-                                    EndOffsetDeg,
-                                    DistanceM,
-                                    Result.Mode,
-                                    Result.LengthM,
-                                    MaximumReasonableM));
+                            Double ChordDeg = (Math.Atan2(EndX - Start.X, EndY - Start.Y)
+                                * 180.0 / Math.PI + 360.0) % 360.0;
+                            Double StartGap = HeadingGapDeg(Start.HeadingDeg, ChordDeg);
+                            Double EndGap = HeadingGapDeg(End.HeadingDeg, ChordDeg);
+                            // A jog inside the join tolerance stays short. A larger
+                            // miss cannot be a straight kink, so the legal path may loop.
+                            if ((StartGap <= 8.0) && (EndGap <= 8.0))
+                            {
+                                Assert.True(
+                                    Result.LengthM <= MaximumReasonableM + Constants.NUMERIC_COMPARISON_TOLERANCE,
+                                    String.Format(
+                                        System.Globalization.CultureInfo.InvariantCulture,
+                                        "heading={0:F0} start_offset={1:F0} end_offset={2:F0} distance={3:F1} mode={4} length={5:F2} limit={6:F2}",
+                                        TravelHeadingDeg,
+                                        StartOffsetDeg,
+                                        EndOffsetDeg,
+                                        DistanceM,
+                                        Result.Mode,
+                                        Result.LengthM,
+                                        MaximumReasonableM));
+                            }
+                            else
+                            {
+                                Assert.True(
+                                    DepartureGapDeg(Result.Points, Start.HeadingDeg) <= 8.0,
+                                    String.Format(
+                                        System.Globalization.CultureInfo.InvariantCulture,
+                                        "heading={0:F0} start_offset={1:F0} end_offset={2:F0} distance={3:F1} mode={4} leaves off heading",
+                                        TravelHeadingDeg,
+                                        StartOffsetDeg,
+                                        EndOffsetDeg,
+                                        DistanceM,
+                                        Result.Mode));
+                            }
                             Cases += 1;
                         }
                     }

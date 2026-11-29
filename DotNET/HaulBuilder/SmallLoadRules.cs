@@ -1,0 +1,318 @@
+using System;
+using System.Threading;
+
+namespace HaulBuilder
+{
+    /// <summary>
+    /// Ambient rules for short loads. The engine sets them for the whole run.
+    /// A search that was not given a scope keeps the older ribbon behaviour.
+    /// </summary>
+    internal static class SmallLoadRules
+    {
+        /// <summary>A trip carries once the bowl holds this share of its capacity.</summary>
+        public const Double CARRY_LOAD_FRACTION = 0.90;
+
+        /// <summary>Flow and thin-cut trips under this share of the bowl are topped up.</summary>
+        public const Double DEFAULT_MIN_TRIP_LOAD_PCT = 0.15;
+
+        /// <summary>A cell this far above design may use the bulk depth cap.</summary>
+        public const Double DEEP_CUT_FT = 0.5;
+
+        /// <summary>Lane changes one cut may make before it hauls. Stops one load taking the field.</summary>
+        public const Int32 MAX_LANE_CHANGES = 12;
+
+        /// <summary>Extra lifts on the same strip. Each one has to beat a later trip.</summary>
+        public const Int32 MAX_RECUT_LIFTS = 4;
+
+        /// <summary>Seconds the same-strip loop must save before it is taken.</summary>
+        public const Double RECUT_FASTER_MARGIN_S = 0.5;
+
+        /// <summary>Most fragments one packed trip may visit.</summary>
+        public const Int32 DEFAULT_MAX_FRAGMENTS_PER_TRIP = 8;
+
+        /// <summary>How many leftover headings may be swept before the rest is finished.</summary>
+        public const Int32 DEFAULT_MAX_CLEANUP_SWEEPS = 2;
+
+        /// <summary>Rules for the haul run now executing on this flow.</summary>
+        private static readonly AsyncLocal<Snapshot> Ambient = new AsyncLocal<Snapshot>();
+
+        /// <summary>True when this run set a scope. Direct searches stay on the old rules.</summary>
+        internal static Boolean IsActive => Ambient.Value != null;
+
+        /// <summary>Bowl capacity in bank cubic yards. Zero when no scope is set.</summary>
+        internal static Double BowlBcy => Ambient.Value?.BowlBcy ?? 0.0;
+
+        /// <summary>
+        /// Reach in feet. Zero means twice the turning diameter, including when no scope is set.
+        /// </summary>
+        internal static Double MultiPassReachFt => Ambient.Value?.MultiPassReachFt ?? 0.0;
+
+        /// <summary>Bulk bite in feet. Zero keeps the grid depth cap.</summary>
+        internal static Double BulkMaxDepthPerPassFt => Ambient.Value?.BulkMaxDepthPerPassFt ?? 0.0;
+
+        /// <summary>Cut speed in metres per second.</summary>
+        internal static Double CutSpeedMps => Ambient.Value?.CutSpeedMps ?? DefaultCutMps;
+
+        /// <summary>Turn speed in metres per second.</summary>
+        internal static Double TurnSpeedMps => Ambient.Value?.TurnSpeedMps ?? DefaultTurnMps;
+
+        /// <summary>Loaded haul speed in metres per second.</summary>
+        internal static Double LoadedSpeedMps => Ambient.Value?.LoadedSpeedMps ?? DefaultLoadedMps;
+
+        /// <summary>Empty return speed in metres per second.</summary>
+        internal static Double ReturnSpeedMps => Ambient.Value?.ReturnSpeedMps ?? DefaultReturnMps;
+
+        /// <summary>Fill speed in metres per second.</summary>
+        internal static Double FillSpeedMps => Ambient.Value?.FillSpeedMps ?? DefaultFillMps;
+
+        /// <summary>Most fragments one packed trip may visit. Eight when no scope is set.</summary>
+        internal static Int32 MaxFragmentsPerTrip =>
+            Ambient.Value?.MaxFragmentsPerTrip ?? DEFAULT_MAX_FRAGMENTS_PER_TRIP;
+
+        /// <summary>Leftover headings swept before the rest goes to finishing. Two when no scope is set.</summary>
+        internal static Int32 MaxCleanupSweeps =>
+            Ambient.Value?.MaxCleanupSweeps ?? DEFAULT_MAX_CLEANUP_SWEEPS;
+
+        /// <summary>
+        /// Land-plane band in metres. Cells no farther than this from target can be
+        /// finished instead of hauled. Twenty-five millimetres when no scope is set.
+        /// </summary>
+        internal static Double LandPlaneMaxMoveM
+        {
+            get
+            {
+                Double Metres = Ambient.Value?.LandPlaneMaxMoveM ?? 0.0;
+                return Metres > 0.0 ? Metres : (DEFAULT_LAND_PLANE_MAX_MOVE_MM / 1000.0);
+            }
+        }
+
+        /// <summary>Tractor and scraper length in metres. The default equipment length when no scope is set.</summary>
+        internal static Double EquipmentLengthM
+        {
+            get
+            {
+                Double Metres = Ambient.Value?.EquipmentLengthM ?? 0.0;
+                return Metres > 0.0 ? Metres : DefaultEquipmentLengthM;
+            }
+        }
+
+        /// <summary>Minimum turning radius in metres. Half the default turning diameter when no scope is set.</summary>
+        internal static Double TurningRadiusM
+        {
+            get
+            {
+                Double Metres = Ambient.Value?.TurningRadiusM ?? 0.0;
+                return Metres > 0.0 ? Metres : DefaultTurningRadiusM;
+            }
+        }
+
+        /// <summary>Minimum blade-down run in metres. Zero when no scope is set, which keeps every run.</summary>
+        internal static Double MinimumWorkLengthM =>
+            Ambient.Value?.MinimumWorkLengthM ?? 0.0;
+
+        /// <summary>Default land-plane band, in millimetres.</summary>
+        internal const Double DEFAULT_LAND_PLANE_MAX_MOVE_MM = 25.0;
+
+        /// <summary>Equipment length used when a scope did not name one.</summary>
+        private static readonly Double DefaultEquipmentLengthM =
+            Constants.DEFAULT_EQUIPMENT_LENGTH_FT * Constants.FEET_TO_METERS;
+
+        /// <summary>Turning radius used when a scope did not name one.</summary>
+        private static readonly Double DefaultTurningRadiusM =
+            Constants.DEFAULT_TURNING_CIRCLE_FT * Constants.HALF_SCALE * Constants.FEET_TO_METERS;
+
+        /// <summary>Cut speed used when a scope did not name one.</summary>
+        private static readonly Double DefaultCutMps =
+            Constants.DEFAULT_CUT_SPEED_MPH * Constants.MPH_TO_MPS;
+
+        /// <summary>Turn speed used when a scope did not name one.</summary>
+        private static readonly Double DefaultTurnMps =
+            Constants.DEFAULT_TURN_SPEED_MPH * Constants.MPH_TO_MPS;
+
+        /// <summary>Loaded speed used when a scope did not name one.</summary>
+        private static readonly Double DefaultLoadedMps =
+            Constants.DEFAULT_LOADED_TRAVEL_SPEED_MPH * Constants.MPH_TO_MPS;
+
+        /// <summary>Return speed used when a scope did not name one.</summary>
+        private static readonly Double DefaultReturnMps =
+            Constants.DEFAULT_UNLOADED_TRAVEL_SPEED_MPH * Constants.MPH_TO_MPS;
+
+        /// <summary>Fill speed used when a scope did not name one.</summary>
+        private static readonly Double DefaultFillMps =
+            Constants.DEFAULT_FILL_SPEED_MPH * Constants.MPH_TO_MPS;
+
+        /// <summary>
+        /// Turns a reach setting into metres. A non-positive reach is twice the turning diameter.
+        /// </summary>
+        /// <param name="MultiPassReachFt">Reach in feet. Zero selects the default.</param>
+        /// <param name="TurningDiameterFt">Machine turning diameter in feet.</param>
+        /// <returns>Reach in metres.</returns>
+        internal static Double ReachMetres
+            (
+            Double MultiPassReachFt,
+            Double TurningDiameterFt
+            )
+        {
+            Double ReachFt = MultiPassReachFt;
+            if (!(ReachFt > 0.0))
+            {
+                // Zero is the documented default, not a reach of nothing.
+                Double Diameter = TurningDiameterFt > 0.0
+                    ? TurningDiameterFt
+                    : Constants.DEFAULT_TURNING_CIRCLE_FT;
+                ReachFt = 2.0 * Diameter;
+            }
+
+            return ReachFt * Constants.FEET_TO_METERS;
+        }
+
+        /// <summary>
+        /// Applies these rules until the returned scope is disposed.
+        /// Nested calls restore the previous rules.
+        /// </summary>
+        /// <param name="Options">Production options for this run.</param>
+        /// <returns>Scope that restores the previous rules.</returns>
+        internal static IDisposable Push
+            (
+            HaulBuilderOptions Options
+            )
+        {
+            Snapshot Previous = Ambient.Value;
+            Double Swell = Options.SwellFactor > 0.0 ? Options.SwellFactor : 1.0;
+            Ambient.Value = new Snapshot
+            {
+                BowlBcy = Options.ScraperCapacityLcy / Swell,
+                MultiPassReachFt = Options.Optimization.MultiPassReachFt,
+                BulkMaxDepthPerPassFt = Options.Optimization.BulkMaxDepthPerPassFt,
+                CutSpeedMps = MetresPerSecond(
+                    Options.CutSpeedMph,
+                    Constants.DEFAULT_CUT_SPEED_MPH),
+                TurnSpeedMps = MetresPerSecond(
+                    Options.TurnSpeedMph,
+                    Constants.DEFAULT_TURN_SPEED_MPH),
+                LoadedSpeedMps = MetresPerSecond(
+                    Options.LoadedTravelSpeedMph,
+                    Constants.DEFAULT_LOADED_TRAVEL_SPEED_MPH),
+                ReturnSpeedMps = MetresPerSecond(
+                    Options.UnloadedTravelSpeedMph,
+                    Constants.DEFAULT_UNLOADED_TRAVEL_SPEED_MPH),
+                FillSpeedMps = MetresPerSecond(
+                    Options.FillSpeedMph,
+                    Constants.DEFAULT_FILL_SPEED_MPH),
+                MaxFragmentsPerTrip = Options.Optimization.MaxFragmentsPerTrip < 1
+                    ? DEFAULT_MAX_FRAGMENTS_PER_TRIP
+                    : Options.Optimization.MaxFragmentsPerTrip,
+                MaxCleanupSweeps = Options.Optimization.MaxCleanupSweeps < 0
+                    ? DEFAULT_MAX_CLEANUP_SWEEPS
+                    : Options.Optimization.MaxCleanupSweeps,
+                LandPlaneMaxMoveM = Options.Optimization.LandPlaneMaxMoveMm > 0.0
+                    ? Options.Optimization.LandPlaneMaxMoveMm / 1000.0
+                    : (DEFAULT_LAND_PLANE_MAX_MOVE_MM / 1000.0),
+                EquipmentLengthM = Options.EquipmentLengthFt > 0.0
+                    ? Options.EquipmentLengthFt * Constants.FEET_TO_METERS
+                    : DefaultEquipmentLengthM,
+                TurningRadiusM = Options.MinimumTurningDiameterFt > 0.0
+                    ? Options.MinimumTurningDiameterFt * Constants.HALF_SCALE * Constants.FEET_TO_METERS
+                    : DefaultTurningRadiusM,
+                MinimumWorkLengthM = Math.Max(0.0, Options.ResolveMinimumWorkLengthM()),
+            };
+            return new RuleScope(Previous);
+        }
+
+        /// <summary>Miles per hour to metres per second, with a positive fallback.</summary>
+        /// <param name="MilesPerHour">Speed from the options. Non-positive is replaced.</param>
+        /// <param name="FallbackMph">Speed used when the option is not positive.</param>
+        /// <returns>Metres per second.</returns>
+        private static Double MetresPerSecond
+            (
+            Double MilesPerHour,
+            Double FallbackMph
+            )
+        {
+            Double Mph = MilesPerHour > 0.0 ? MilesPerHour : FallbackMph;
+            return Mph * Constants.MPH_TO_MPS;
+        }
+
+        /// <summary>Values one haul run reads.</summary>
+        private sealed class Snapshot
+        {
+            /// <summary>Bowl capacity in bank cubic yards.</summary>
+            public Double BowlBcy;
+
+            /// <summary>Reach in feet. Zero means twice the turning diameter.</summary>
+            public Double MultiPassReachFt;
+
+            /// <summary>Bulk bite in feet. Zero keeps the grid cap.</summary>
+            public Double BulkMaxDepthPerPassFt;
+
+            /// <summary>Cut speed in metres per second.</summary>
+            public Double CutSpeedMps;
+
+            /// <summary>Turn speed in metres per second.</summary>
+            public Double TurnSpeedMps;
+
+            /// <summary>Loaded haul speed in metres per second.</summary>
+            public Double LoadedSpeedMps;
+
+            /// <summary>Empty return speed in metres per second.</summary>
+            public Double ReturnSpeedMps;
+
+            /// <summary>Fill speed in metres per second.</summary>
+            public Double FillSpeedMps;
+
+            /// <summary>Most fragments one packed trip may visit.</summary>
+            public Int32 MaxFragmentsPerTrip;
+
+            /// <summary>Leftover headings swept before the rest goes to finishing.</summary>
+            public Int32 MaxCleanupSweeps;
+
+            /// <summary>Land-plane band in metres.</summary>
+            public Double LandPlaneMaxMoveM;
+
+            /// <summary>Tractor and scraper length in metres.</summary>
+            public Double EquipmentLengthM;
+
+            /// <summary>Minimum turning radius in metres.</summary>
+            public Double TurningRadiusM;
+
+            /// <summary>Minimum blade-down run in metres. Zero keeps every run.</summary>
+            public Double MinimumWorkLengthM;
+        }
+
+        /// <summary>Restores the previous small-load rules.</summary>
+        private sealed class RuleScope : IDisposable
+        {
+            /// <summary>Rules to restore.</summary>
+            private readonly Snapshot Previous;
+
+            /// <summary>True after the first dispose.</summary>
+            private Boolean Disposed;
+
+            /// <summary>
+            /// Initializes one restore scope.
+            /// </summary>
+            /// <param name="Previous">Rules that were active before this scope.</param>
+            public RuleScope
+                (
+                Snapshot Previous
+                )
+            {
+                this.Previous = Previous;
+            }
+
+            /// <summary>Restores the prior small-load rules.</summary>
+            public void Dispose
+                (
+                )
+            {
+                if (Disposed)
+                {
+                    return;
+                }
+
+                Ambient.Value = Previous;
+                Disposed = true;
+            }
+        }
+    }
+}

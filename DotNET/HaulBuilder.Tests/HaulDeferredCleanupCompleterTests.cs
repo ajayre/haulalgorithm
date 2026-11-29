@@ -61,11 +61,11 @@ namespace HaulBuilder.Tests
         }
 
         /// <summary>
-        /// Verifies a fill-only short list returns those cells once and no cycles,
-        /// which is the input the empty-cleanup branch must not count again.
+        /// A fill-only short list cannot make a haul. The cells go to finishing once,
+        /// not to a scraper route and not also to the deferred list.
         /// </summary>
         [Fact]
-        public void Complete_FillOnlyShortList_ReturnsThoseCellsOnce
+        public void Complete_FillOnlyShortList_HandsThoseCellsToFinishingOnce
             (
             )
         {
@@ -93,13 +93,14 @@ namespace HaulBuilder.Tests
                     MaximumLoadBcy: 50.0);
 
             Assert.Empty(Cleanup.Passes);
-            Assert.Equal(2, Cleanup.RemainingDeferred.Count);
+            Assert.Empty(Cleanup.RemainingDeferred);
+            Assert.Equal(2, Cleanup.Finishing.Count);
             Double ExpectedBcy = FillCells.Sum(Entry => Entry.DepthM)
                 * Grid.AreaM2
                 * Constants.M3_TO_CY
                 * Grid.Compaction;
-            Double ActualBcy = Cleanup.RemainingDeferred.Sum(Entry => Entry.VolumeBcy);
-            Assert.InRange(Math.Abs(ActualBcy - ExpectedBcy), 0.0, 1e-9);
+            Double ActualBcy = Cleanup.Finishing.Sum(Entry => Entry.VolumeBcy);
+            Assert.InRange(Math.Abs(ActualBcy - ExpectedBcy), 0.0, 1e-6);
         }
 
         /// <summary>

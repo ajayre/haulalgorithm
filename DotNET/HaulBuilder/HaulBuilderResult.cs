@@ -14,6 +14,11 @@ namespace HaulBuilder
         {
             // Containers are allocated eagerly so callers can append/inspect without null checks.
             Messages = new List<String>();
+            RouteBalanceIssues = new List<RouteSoilIssue>();
+            TinyLoadIssues = new List<RouteSoilIssue>();
+            Unroutable = new List<UnroutableWork>();
+            FinishingCells = new List<FinishingCell>();
+            DrivabilityIssues = new List<DrivabilityIssue>();
             ZoneSteps = new List<ZoneStep>();
             CutFillPairs = new List<CutFillPair>();
             GuidancePoints = new List<GuidancePoint>();
@@ -26,6 +31,50 @@ namespace HaulBuilder
         /// Gets informational or warning messages emitted during processing.
         /// </summary>
         public List<String> Messages { get; }
+
+        /// <summary>
+        /// Gets or sets routes whose cut and spread differ by more than 0.01 BCY.
+        /// Designer warns from these. An empty list means every route ended with an empty bowl.
+        /// </summary>
+        public List<RouteSoilIssue> RouteBalanceIssues { get; set; }
+
+        /// <summary>
+        /// Gets or sets routes whose cut is under one percent of the bowl.
+        /// These are warnings. They are not soil-balance failures.
+        /// </summary>
+        public List<RouteSoilIssue> TinyLoadIssues { get; set; }
+
+        /// <summary>
+        /// Gets or sets cells that still have no route after a failed route was packed again.
+        /// </summary>
+        public List<UnroutableWork> Unroutable { get; set; }
+
+        /// <summary>Gets or sets how many routes guidance could not build.</summary>
+        public Int32 FailedRouteCount { get; set; }
+
+        /// <summary>Gets or sets how many of those routes were packed back onto the plan.</summary>
+        public Int32 RepackedRouteCount { get; set; }
+
+        /// <summary>
+        /// Gets or sets bank cubic yards moved off scraper routes onto the finishing pass.
+        /// </summary>
+        public Double FinishingHandedBcy { get; set; }
+
+        /// <summary>
+        /// Gets or sets the deepest cell handed to finishing, in metres.
+        /// </summary>
+        public Double FinishingMaxDepthM { get; set; }
+
+        /// <summary>
+        /// Gets or sets each cell handed to finishing, with its depth and volume.
+        /// </summary>
+        public List<FinishingCell> FinishingCells { get; set; }
+
+        /// <summary>
+        /// Gets or sets routes whose guided path exceeds the turning radius
+        /// or joins with a heading jump. Designer warns from these.
+        /// </summary>
+        public List<DrivabilityIssue> DrivabilityIssues { get; set; }
 
         /// <summary>
         /// Gets or sets resolved engine options used for this run.

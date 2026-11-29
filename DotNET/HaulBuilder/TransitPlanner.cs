@@ -12,7 +12,12 @@ namespace HaulBuilder
     static public class TransitPlanner
     {
         private const Double AUTOMATIC_ALIGNMENT_TOLERANCE_DEG = 5.0;
-        private const Double SHORT_ALIGNMENT_JOG_TOLERANCE_DEG = 30.0;
+        /// <summary>
+        /// Largest heading gap a straight jog may take. Wider than this is a
+        /// kink the drivability check rejects, so the jog is refused and the
+        /// turning circle drives the bend instead.
+        /// </summary>
+        private const Double SHORT_ALIGNMENT_JOG_TOLERANCE_DEG = 8.0;
         private const Double MAX_MANUAL_HEADING_CORRECTION_DEG = 30.0;
         private const Int32 MAX_CONNECT_CACHE_ENTRIES_PER_FIELD = 200000;
         private static readonly Object AllowanceCacheLock = new Object();
@@ -357,6 +362,12 @@ namespace HaulBuilder
             List<(Double X, Double Y)> Gentle = GentleBend(
                 Start, End, MinimumRadiusM, SampleSpacingM, Field);
             Double GentleLengthM = Gentle.Count > 0 ? PolylineLength(Gentle) : Double.PositiveInfinity;
+            // A straight jog that misses the headings is a kink. An arc of at
+            // least the turning circle leaves on the arrival heading instead,
+            // and it stays short where a Dubins word would loop.
+            List<(Double X, Double Y)> Arc = TangentArc(
+                Start, End, MinimumRadiusM, SampleSpacingM);
+            Double ArcLengthM = Arc.Count > 0 ? PolylineLength(Arc) : Double.PositiveInfinity;
             List<(Double X, Double Y)> ShortJog = ShortAlignmentJog(
                 Start, End, SampleSpacingM, Field);
             Double ShortJogLengthM = ShortJog.Count > 0
@@ -366,6 +377,8 @@ namespace HaulBuilder
                 Start, End, MinimumRadiusM, SampleSpacingM, Field);
             // A permitted leave keeps the short curve. The in-field snake is the fallback.
             Boolean Leave = GuidanceOptions.LeaveFieldAllowed;
+            Boolean ArcAllowed = (Arc.Count > 0)
+                && (Leave || DensePolylineAllowed(Arc, Field, null));
             Boolean GentleAllowed = (Gentle.Count > 0)
                 && (Leave || DensePolylineAllowed(Gentle, Field, null));
             Boolean AutomaticAllowed = Automatic.Success
@@ -384,6 +397,17 @@ namespace HaulBuilder
                     0.0,
                     "AUTO_SHORT_ALIGNMENT_JOG", String.Empty,
                     PathLeavesField(ShortJog, Field));
+            }
+            if (ArcAllowed
+                && (!GentleAllowed || (ArcLengthM + Constants.NUMERIC_COMPARISON_TOLERANCE < GentleLengthM))
+                && (!AutomaticAllowed || (ArcLengthM + Constants.NUMERIC_COMPARISON_TOLERANCE < Automatic.LengthM)))
+            {
+                return new Result(true, false, Arc,
+                    ArcLengthM,
+                    new List<Leg> { new Leg(false, Arc) },
+                    0.0,
+                    "AUTO_TANGENT_ARC", String.Empty,
+                    PathLeavesField(Arc, Field));
             }
             if (GentleAllowed
                 && (!AutomaticAllowed || (GentleLengthM + Constants.NUMERIC_COMPARISON_TOLERANCE < Automatic.LengthM)))
@@ -985,6 +1009,107 @@ namespace HaulBuilder
                 AllowanceCache[Key] = Created;
                 return Created;
             }
+        }
+
+        /// <summary>
+        /// Arc of at least the turning circle that leaves on the start heading
+        /// and passes through the end point. Rejected when that arc would be
+        /// tighter than the circle, or it arrives more than the join tolerance
+        /// off the end heading.
+        /// </summary>
+        /// <param name="Start">Departure pose.</param>
+        /// <param name="End">Arrival pose. The arc is kept only when its tangent there agrees.</param>
+        /// <param name="MinimumRadiusM">Turning-circle radius in metres.</param>
+        /// <param name="SampleSpacingM">Distance between samples.</param>
+        /// <returns>The arc, or an empty list.</returns>
+        private static List<(Double X, Double Y)> TangentArc
+            (
+            ConnectorPlanner.Pose Start,
+            ConnectorPlanner.Pose End,
+            Double MinimumRadiusM,
+            Double SampleSpacingM
+            )
+        {
+            Double Dx = End.X - Start.X;
+            Double Dy = End.Y - Start.Y;
+            Double Dist2 = (Dx * Dx) + (Dy * Dy);
+            if ((Dist2 <= Constants.STRICT_NUMERIC_COMPARISON_TOLERANCE)
+                || (MinimumRadiusM <= Constants.STRICT_NUMERIC_COMPARISON_TOLERANCE))
+            {
+                return new List<(Double X, Double Y)>();
+            }
+
+            Double HeadingRad = Start.HeadingDeg * Math.PI / Constants.DEGREES_PER_HALF_TURN;
+            Double ForwardX = Math.Sin(HeadingRad);
+            Double ForwardY = Math.Cos(HeadingRad);
+            // Left of the heading, then right. A negative solved radius is the other side.
+            foreach (Double Side in new[] { 1.0, -1.0 })
+            {
+                Double NormalX = Side * -ForwardY;
+                Double NormalY = Side * ForwardX;
+                Double Denom = 2.0 * ((NormalX * Dx) + (NormalY * Dy));
+                if (Math.Abs(Denom) <= Constants.STRICT_NUMERIC_COMPARISON_TOLERANCE)
+                {
+                    continue;
+                }
+
+                Double Radius = Dist2 / Denom;
+                if (Radius < (MinimumRadiusM * 0.999))
+                {
+                    continue;
+                }
+
+                Double CenterX = Start.X + (NormalX * Radius);
+                Double CenterY = Start.Y + (NormalY * Radius);
+                Double StartAng = Math.Atan2(Start.Y - CenterY, Start.X - CenterX);
+                Double EndAng = Math.Atan2(End.Y - CenterY, End.X - CenterX);
+                Double Sweep = EndAng - StartAng;
+                // The minor arc. The sign has to match the side the center sits on.
+                if (Sweep > Math.PI) Sweep -= 2.0 * Math.PI;
+                if (Sweep < -Math.PI) Sweep += 2.0 * Math.PI;
+                if ((Side > 0.0) && (Sweep <= 0.0))
+                {
+                    continue;
+                }
+
+                if ((Side < 0.0) && (Sweep >= 0.0))
+                {
+                    continue;
+                }
+
+                // Tangent at the end. Counterclockwise is a left turn.
+                Double TangentX = -(End.Y - CenterY) / Radius;
+                Double TangentY = (End.X - CenterX) / Radius;
+                if (Side < 0.0)
+                {
+                    TangentX = -TangentX;
+                    TangentY = -TangentY;
+                }
+
+                Double ArriveDeg = (Math.Atan2(TangentX, TangentY)
+                    * Constants.DEGREES_PER_HALF_TURN / Math.PI)
+                    + Constants.DEGREES_PER_TURN;
+                ArriveDeg %= Constants.DEGREES_PER_TURN;
+                if (HeadingDifferenceDeg(ArriveDeg, End.HeadingDeg) > SHORT_ALIGNMENT_JOG_TOLERANCE_DEG)
+                {
+                    continue;
+                }
+
+                Double ArcM = Math.Abs(Sweep) * Radius;
+                Int32 Steps = Math.Max(2, (Int32)Math.Ceiling(ArcM / Math.Max(SampleSpacingM, 0.05)));
+                List<(Double X, Double Y)> Points = new List<(Double X, Double Y)>(Steps + 1);
+                for (Int32 Step = 0; Step <= Steps; Step += 1)
+                {
+                    Double Ang = StartAng + (Sweep * Step / Steps);
+                    Points.Add((
+                        CenterX + (Math.Cos(Ang) * Radius),
+                        CenterY + (Math.Sin(Ang) * Radius)));
+                }
+
+                return Points;
+            }
+
+            return new List<(Double X, Double Y)>();
         }
 
         /// <summary>

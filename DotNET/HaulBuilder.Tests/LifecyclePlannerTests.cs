@@ -294,7 +294,8 @@ namespace HaulBuilder.Tests
 
         /// <summary>
         /// Verifies collinear fragments from one route are filled continuously,
-        /// turned once, and graded continuously in reverse order.
+        /// turned once, and graded continuously in reverse order. The connector
+        /// between them follows the turning circle when the chord is off the blade.
         /// </summary>
         [Fact]
         public void Build_GradeOn_CollinearFillFragmentsUseOneTurnaround
@@ -383,9 +384,12 @@ namespace HaulBuilder.Tests
                 LifecyclePlanner.Phase.TurnToGrade,
                 Turnaround[0].Phase);
             Assert.True(MaximumInteriorDeflectionDeg(Turnaround[0].Points) < 90.0);
+            // The straight chord between these fragments is more than 8° off
+            // the blade heading. A jog that short is a heading jump, so the
+            // connector is the turning-circle path and can be longer than the chord.
             Assert.All(Result.Segments.Where(Segment => Segment.Phase
                 == LifecyclePlanner.Phase.Transit),
-                Segment => Assert.InRange(SegmentLength(Segment), 3.0, 4.0));
+                Segment => Assert.InRange(SegmentLength(Segment), 3.0, 50.0));
         }
 
         /// <summary>

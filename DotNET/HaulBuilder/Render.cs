@@ -364,13 +364,16 @@ namespace HaulBuilder
 
         /// <summary>
         /// Renders guidance track over a faded cut/fill map.
+        /// When passes are supplied, every cut cell on those routes is stroked,
+        /// including a fragment the track skipped for being short.
         /// </summary>
         static public Byte[] RenderGuidancePng
             (
             Grid Grid,
             IReadOnlyList<GuidancePoint> Points,
             Int32 PixelsPerBin = 50,
-            Double BladeWidthM = 2.271
+            Double BladeWidthM = 2.271,
+            IReadOnlyList<Pass>? Passes = null
             )
         {
             // Action-colored guidance confirms cut/fill/haul sequencing at blade scale.
@@ -396,6 +399,31 @@ namespace HaulBuilder
                     Math.Round(Y1, MidpointRounding.AwayFromZero),
                     Color,
                     Width);
+            }
+
+            // A cut shorter than a guidance run is still part of the route. Draw it.
+            if (Passes != null)
+            {
+                Rgba32 CutColor = GuidanceColor("CUT");
+                foreach (List<(Double X, Double Y)> Line in MissingCutFragmentPolylines(
+                    Points, Passes, Grid))
+                {
+                    for (Int32 Index = 1; Index < Line.Count; Index += 1)
+                    {
+                        (Double X0, Double Y0) = WorldToPixel(
+                            Grid, Line[Index - 1].X, Line[Index - 1].Y, Ppb);
+                        (Double X1, Double Y1) = WorldToPixel(
+                            Grid, Line[Index].X, Line[Index].Y, Ppb);
+                        DrawLine(
+                            Base,
+                            Math.Round(X0, MidpointRounding.AwayFromZero),
+                            Math.Round(Y0, MidpointRounding.AwayFromZero),
+                            Math.Round(X1, MidpointRounding.AwayFromZero),
+                            Math.Round(Y1, MidpointRounding.AwayFromZero),
+                            CutColor,
+                            BladePx);
+                    }
+                }
             }
 
             DrawExclusions(Base, Grid, Ppb);
@@ -2335,6 +2363,279 @@ namespace HaulBuilder
             if (Action == "MOVE") return new Rgba32(Constants.MAX_COLOR_CHANNEL, 140, 0, 120);
             if (Action == "MANUAL_MOVE") return new Rgba32(Constants.MAX_COLOR_CHANNEL, 80, 0, 220);
             return new Rgba32(120, 120, 120, 70);
+        }
+
+        /// <summary>
+        /// Polylines for cut cells the guidance track does not already cover.
+        /// A one-cell fragment is a stroke across that cell. These are drawn on the
+        /// picture and are not added to the operator waypoint list.
+        /// </summary>
+        /// <param name="Points">Guidance points in drive order.</param>
+        /// <param name="Passes">Routes whose cut cells must appear.</param>
+        /// <param name="Grid">Field grid for cell centres.</param>
+        /// <returns>One polyline per short fragment, in world metres.</returns>
+        static public List<List<(Double X, Double Y)>> MissingCutFragmentPolylines
+            (
+            IReadOnlyList<GuidancePoint> Points,
+            IReadOnlyList<Pass> Passes,
+            Grid Grid
+            )
+        {
+            if (Points == null)
+            {
+                throw new ArgumentNullException(nameof(Points));
+            }
+
+            if (Passes == null)
+            {
+                throw new ArgumentNullException(nameof(Passes));
+            }
+
+            if (Grid == null)
+            {
+                throw new ArgumentNullException(nameof(Grid));
+            }
+
+            if ((Passes.Count == 0) || (Grid.GridSizeM <= 0.0))
+            {
+                return new List<List<(Double X, Double Y)>>();
+            }
+
+            List<List<(Double X, Double Y)>> Lines = new List<List<(Double X, Double Y)>>();
+            List<List<GuidancePoint>> Strokes = CutStrokes(Points);
+            Double NearM = Grid.GridSizeM * 0.55;
+            Double HalfM = Grid.GridSizeM * Constants.HALF_SCALE;
+            for (Int32 PassIndex = 0; PassIndex < Passes.Count; PassIndex += 1)
+            {
+                Pass Pass = Passes[PassIndex];
+                List<(Int32 Bx, Int32 By)> Missing = new List<(Int32 Bx, Int32 By)>();
+                foreach (((Int32 Bx, Int32 By) Cell, Double DepthM) Entry in Pass.CutCells)
+                {
+                    if (Entry.DepthM <= 0.0)
+                    {
+                        continue;
+                    }
+
+                    (Double X, Double Y) Center = Grid.CellCenterXy(Entry.Cell.Bx, Entry.Cell.By);
+                    if (!NearCutStroke(Strokes, Center, NearM))
+                    {
+                        Missing.Add(Entry.Cell);
+                    }
+                }
+
+                if (Missing.Count == 0)
+                {
+                    continue;
+                }
+
+                // Touching cells are one fragment. A gap starts the next stroke.
+                List<List<(Int32 Bx, Int32 By)>> Fragments = ChainCutFragments(Missing);
+                foreach (List<(Int32 Bx, Int32 By)> Fragment in Fragments)
+                {
+                    List<(Double X, Double Y)> Line = new List<(Double X, Double Y)>();
+                    if (Fragment.Count == 1)
+                    {
+                        // One waypoint has no length, so the stroke crosses the cell.
+                        (Double X, Double Y) Center = Grid.CellCenterXy(
+                            Fragment[0].Bx, Fragment[0].By);
+                        Line.Add((Center.X - HalfM, Center.Y));
+                        Line.Add((Center.X + HalfM, Center.Y));
+                    }
+                    else
+                    {
+                        foreach ((Int32 Bx, Int32 By) Cell in Fragment)
+                        {
+                            Line.Add(Grid.CellCenterXy(Cell.Bx, Cell.By));
+                        }
+                    }
+
+                    if (Line.Count >= 2)
+                    {
+                        Lines.Add(Line);
+                    }
+                }
+            }
+
+            return Lines;
+        }
+
+        /// <summary>
+        /// Groups consecutive cut waypoints the same way the guidance picture strokes them.
+        /// </summary>
+        /// <param name="Points">Guidance points in drive order.</param>
+        /// <returns>Each inner list is one blade-down cut stroke.</returns>
+        private static List<List<GuidancePoint>> CutStrokes
+            (
+            IReadOnlyList<GuidancePoint> Points
+            )
+        {
+            List<List<GuidancePoint>> Strokes = new List<List<GuidancePoint>>();
+            List<GuidancePoint> Stroke = new List<GuidancePoint>();
+            Int32 Previous = -2;
+            for (Int32 Index = 0; Index < Points.Count; Index += 1)
+            {
+                if (Points[Index].Action != "CUT")
+                {
+                    if (Stroke.Count >= 2)
+                    {
+                        Strokes.Add(Stroke);
+                    }
+
+                    Stroke = new List<GuidancePoint>();
+                    continue;
+                }
+
+                if ((Stroke.Count > 0) && (Index != (Previous + 1)))
+                {
+                    if (Stroke.Count >= 2)
+                    {
+                        Strokes.Add(Stroke);
+                    }
+
+                    Stroke = new List<GuidancePoint>();
+                }
+
+                Stroke.Add(Points[Index]);
+                Previous = Index;
+            }
+
+            if (Stroke.Count >= 2)
+            {
+                Strokes.Add(Stroke);
+            }
+
+            return Strokes;
+        }
+
+        /// <summary>
+        /// True when a cell centre lies on a cut stroke already in the picture.
+        /// </summary>
+        /// <param name="Strokes">Cut strokes already drawn.</param>
+        /// <param name="Center">Cell centre, in metres.</param>
+        /// <param name="NearM">How close the centre must be to count as drawn.</param>
+        /// <returns>True when the fragment is already visible.</returns>
+        private static Boolean NearCutStroke
+            (
+            List<List<GuidancePoint>> Strokes,
+            (Double X, Double Y) Center,
+            Double NearM
+            )
+        {
+            foreach (List<GuidancePoint> Stroke in Strokes)
+            {
+                for (Int32 Index = 1; Index < Stroke.Count; Index += 1)
+                {
+                    Double GapM = DistanceToSegment(
+                        Center.X,
+                        Center.Y,
+                        Stroke[Index - 1].X,
+                        Stroke[Index - 1].Y,
+                        Stroke[Index].X,
+                        Stroke[Index].Y);
+                    if (GapM <= NearM)
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Distance from a point to a finite segment.
+        /// </summary>
+        /// <param name="Px">Point easting.</param>
+        /// <param name="Py">Point northing.</param>
+        /// <param name="Ax">Segment start easting.</param>
+        /// <param name="Ay">Segment start northing.</param>
+        /// <param name="Bx">Segment end easting.</param>
+        /// <param name="By">Segment end northing.</param>
+        /// <returns>Metres.</returns>
+        private static Double DistanceToSegment
+            (
+            Double Px,
+            Double Py,
+            Double Ax,
+            Double Ay,
+            Double Bx,
+            Double By
+            )
+        {
+            Double Dx = Bx - Ax;
+            Double Dy = By - Ay;
+            Double Length2 = (Dx * Dx) + (Dy * Dy);
+            if (Length2 <= 1e-12)
+            {
+                Double Ex = Px - Ax;
+                Double Ey = Py - Ay;
+                return Math.Sqrt((Ex * Ex) + (Ey * Ey));
+            }
+
+            Double Along = ((Px - Ax) * Dx + (Py - Ay) * Dy) / Length2;
+            if (Along < 0.0)
+            {
+                Along = 0.0;
+            }
+            else if (Along > 1.0)
+            {
+                Along = 1.0;
+            }
+
+            Double Qx = Ax + (Along * Dx);
+            Double Qy = Ay + (Along * Dy);
+            Double Rx = Px - Qx;
+            Double Ry = Py - Qy;
+            return Math.Sqrt((Rx * Rx) + (Ry * Ry));
+        }
+
+        /// <summary>
+        /// Orders missing cut cells into fragments. A step to a cell that does not touch starts a new one.
+        /// </summary>
+        /// <param name="Missing">Cut cells the picture skipped.</param>
+        /// <returns>Each inner list is one fragment in drive order.</returns>
+        private static List<List<(Int32 Bx, Int32 By)>> ChainCutFragments
+            (
+            List<(Int32 Bx, Int32 By)> Missing
+            )
+        {
+            List<(Int32 Bx, Int32 By)> Left = new List<(Int32 Bx, Int32 By)>(Missing);
+            List<List<(Int32 Bx, Int32 By)>> Fragments = new List<List<(Int32 Bx, Int32 By)>>();
+            while (Left.Count > 0)
+            {
+                List<(Int32 Bx, Int32 By)> Fragment = new List<(Int32 Bx, Int32 By)>();
+                Fragment.Add(Left[0]);
+                Left.RemoveAt(0);
+                Boolean Grew = true;
+                while (Grew && (Left.Count > 0))
+                {
+                    Grew = false;
+                    (Int32 Bx, Int32 By) Tip = Fragment[Fragment.Count - 1];
+                    Int32 Best = -1;
+                    for (Int32 Index = 0; Index < Left.Count; Index += 1)
+                    {
+                        Int32 Dx = Math.Abs(Left[Index].Bx - Tip.Bx);
+                        Int32 Dy = Math.Abs(Left[Index].By - Tip.By);
+                        // Side contact only. A corner is a separate fragment so the stroke stays straight.
+                        if ((Dx + Dy) == 1)
+                        {
+                            Best = Index;
+                            break;
+                        }
+                    }
+
+                    if (Best >= 0)
+                    {
+                        Fragment.Add(Left[Best]);
+                        Left.RemoveAt(Best);
+                        Grew = true;
+                    }
+                }
+
+                Fragments.Add(Fragment);
+            }
+
+            return Fragments;
         }
 
         /// <summary>

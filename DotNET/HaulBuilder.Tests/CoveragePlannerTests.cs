@@ -647,36 +647,42 @@ namespace HaulBuilder.Tests
                 }
             }
             CoveragePlanner.PlanResult Plan = CoveragePlanner.PlanRibbon(Cells, Grid, BLADE_WIDTH_M);
-            List<(Double X, Double Y)> Drive = new List<(Double X, Double Y)>();
+            System.Text.StringBuilder OffSouth = new System.Text.StringBuilder();
+            Double Path = 0.0;
             foreach (CoveragePlanner.Run Run in Plan.Runs)
             {
                 Assert.NotNull(Run.DrivePoints);
-                Drive.AddRange(Run.DrivePoints!);
+                IReadOnlyList<(Double X, Double Y)> Drive = Run.DrivePoints!;
+                // The lift between runs is not blade travel. Only the path
+                // the blade stays down on has to keep going down the strip.
+                Double TravelledM = 0.0;
+                for (Int32 Index = 1; Index < Drive.Count; Index += 1)
+                {
+                    Double Dx = Drive[Index].X - Drive[Index - 1].X;
+                    Double Dy = Drive[Index].Y - Drive[Index - 1].Y;
+                    Double StepM = Math.Sqrt((Dx * Dx) + (Dy * Dy));
+                    if (StepM < 1e-6) continue;
+                    TravelledM += StepM;
+                    Path += StepM;
+                    Double Heading = (Math.Atan2(Dx, Dy) * 180.0 / Math.PI + 360.0) % 360.0;
+                    Double FromSouth = Math.Abs(Heading - 180.0);
+                    if (FromSouth > 180.0) FromSouth = 360.0 - FromSouth;
+                    // The opening can cross the blade. After one blade width
+                    // the line goes down the strip.
+                    if ((TravelledM > BLADE_WIDTH_M) && (FromSouth > 35.0))
+                    {
+                        OffSouth.AppendFormat(
+                            System.Globalization.CultureInfo.InvariantCulture,
+                            " {0}:{1:F0}",
+                            Index,
+                            Heading);
+                    }
+                }
             }
-            Assert.True(Drive.Count >= 2);
-            Int32 OffSouth = 0;
-            for (Int32 Index = 1; Index < Drive.Count; Index += 1)
-            {
-                Double Dx = Drive[Index].X - Drive[Index - 1].X;
-                Double Dy = Drive[Index].Y - Drive[Index - 1].Y;
-                if (((Dx * Dx) + (Dy * Dy)) < 1e-6) continue;
-                Double Heading = (Math.Atan2(Dx, Dy) * 180.0 / Math.PI + 360.0) % 360.0;
-                Double FromSouth = Math.Abs(Heading - 180.0);
-                if (FromSouth > 180.0) FromSouth = 360.0 - FromSouth;
-                // The first step can cross the blade. Later steps go down the strip.
-                if ((Index > 1) && (FromSouth > 35.0)) OffSouth += 1;
-            }
-            Assert.Equal(0, OffSouth);
+            Assert.Equal(String.Empty, OffSouth.ToString());
             (Double X, Double Y) Start = Grid.CellCenterXy(15, 30);
             (Double X, Double Y) End = Grid.CellCenterXy(17, 18);
             Double Straight = Math.Abs(Start.Y - End.Y);
-            Double Path = 0.0;
-            for (Int32 Index = 1; Index < Drive.Count; Index += 1)
-            {
-                Double Dx = Drive[Index].X - Drive[Index - 1].X;
-                Double Dy = Drive[Index].Y - Drive[Index - 1].Y;
-                Path += Math.Sqrt((Dx * Dx) + (Dy * Dy));
-            }
             Assert.True(Path < (Straight * 1.6), Path.ToString(System.Globalization.CultureInfo.InvariantCulture));
         }
 

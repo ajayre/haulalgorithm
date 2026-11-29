@@ -50,6 +50,7 @@ namespace HaulBuilder
                 using (CoveragePlanner.PushMinimumWorkLength(
                     Opt.ResolveMinimumWorkLengthM()))
                 using (GuidanceOptions.PushAllowLeaveField(Opt.Guidance.AllowLeaveField))
+                using (SmallLoadRules.Push(Opt))
                 {
                     // The same permission covers route retreat and the Dubins connectors.
                     return RunCore(
@@ -298,10 +299,44 @@ namespace HaulBuilder
                     OptimizedPasses = MultiRouteExchange.Passes;
                     Result.HaulMultiRouteExchange = MultiRouteExchange;
                 }
+                // Bulk stages are done. A cell sitting on a run's line joins that
+                // run before the short trips are packed into their own loads.
+                Double LaneM = Opt.BladeWidthMm / Constants.MILLIMETERS_PER_METER;
+                IReadOnlyList<HaulDeferredWork> LooseBeforePack =
+                    Ledger.BuildDeferredWork(OptimizedPasses, "OPTIMIZER_UNASSIGNED");
+                Boolean DidExtend = BulkRunExtender.Extend(
+                    Grid,
+                    OptimizedPasses,
+                    LooseBeforePack,
+                    ScraperBcy,
+                    LaneM);
+                // Short flow, thin-cut, and cluster trips are one pool, packed out to a carry load.
+                Int32 PassCountBeforePack = OptimizedPasses.Count;
+                Double ReachM = SmallLoadRules.ReachMetres(
+                    Opt.Optimization.MultiPassReachFt,
+                    Opt.MinimumTurningDiameterFt);
+                List<Pass> PackedPasses = LeftoverPacker.PackPasses(
+                    OptimizedPasses,
+                    Grid,
+                    ScraperBcy,
+                    ReachM,
+                    Opt.Optimization.MinTripLoadPct);
+                Boolean DidPack = !Object.ReferenceEquals(PackedPasses, OptimizedPasses);
+                OptimizedPasses = PackedPasses;
+                if (DidPack)
+                {
+                    Result.Messages.Add(String.Format(
+                        CultureInfo.InvariantCulture,
+                        "Leftover packing built {0} loads from short flow, thin-cut, and cluster trips (was {1}).",
+                        OptimizedPasses.Count,
+                        PassCountBeforePack));
+                }
                 if ((PairRefinement != null)
                     || (EdgeCompletion != null)
                     || (RouteConsolidation != null)
-                    || (MultiRouteExchange != null))
+                    || (MultiRouteExchange != null)
+                    || DidPack
+                    || DidExtend)
                 {
                     IReadOnlyList<HaulDeferredWork> Deferred =
                         PreserveExistingDeferredReasons(
@@ -692,6 +727,8 @@ namespace HaulBuilder
                 FinishRoads(Result, Grid, Flow, Roads, Opt, PassResult, Route);
             }
 
+            // Balance before the clock so hours are for routes that end empty.
+            PublishRouteSoilBalance(Result, Grid);
             BuildTimingAndMetrics(Result, Grid, PassResult, Route, HeadingDeg, Opt);
             BuildAnimations(Result, Grid, Route, Opt);
             // Found order, not the drive tour. The routes are where hauling
@@ -709,6 +746,65 @@ namespace HaulBuilder
             }
 
             return Result;
+        }
+
+        /// <summary>
+        /// Empties every published route's bowl and warns where cut still does not match spread.
+        /// Tests throw. Designer keeps the plan and shows the warning.
+        /// </summary>
+        /// <param name="Result">Run that receives the warning list.</param>
+        /// <param name="Grid">Field grid for the bank-volume conversion.</param>
+        private static void PublishRouteSoilBalance
+            (
+            HaulBuilderResult Result,
+            Grid Grid
+            )
+        {
+            if ((Result.Route == null) || (Result.Route.OrderedPasses == null))
+            {
+                Result.RouteBalanceIssues = new List<RouteSoilIssue>();
+                return;
+            }
+
+            RouteSoilBalance.CloseBowls(Result.Route.OrderedPasses, Grid);
+            Result.Route.Order = Enumerable.Range(
+                0, Result.Route.OrderedPasses.Count).ToList();
+            if ((Result.PassResult != null)
+                && !ReferenceEquals(Result.PassResult.Passes, Result.Route.OrderedPasses))
+            {
+                Result.PassResult.Passes.Clear();
+                Result.PassResult.Passes.AddRange(Result.Route.OrderedPasses);
+            }
+
+            List<RouteSoilIssue> Issues = RouteSoilBalance.Check(
+                Result.Route.OrderedPasses, Grid);
+            Result.RouteBalanceIssues = Issues;
+            foreach (RouteSoilIssue Issue in Issues)
+            {
+                Result.Messages.Add(Issue.Warning);
+            }
+
+            Double BowlBcy = 0.0;
+            if ((Result.Options != null) && (Result.Options.SwellFactor > 0.0))
+            {
+                BowlBcy = Result.Options.ScraperCapacityLcy / Result.Options.SwellFactor;
+            }
+
+            List<RouteSoilIssue> Tiny = RouteSoilBalance.FindTinyLoads(
+                Result.Route.OrderedPasses,
+                Grid,
+                BowlBcy);
+            Result.TinyLoadIssues = Tiny;
+            foreach (RouteSoilIssue Issue in Tiny)
+            {
+                Result.Messages.Add(Issue.Warning);
+            }
+
+            if (RouteSoilBalance.ThrowOnImbalance && (Issues.Count > 0))
+            {
+                throw new InvalidOperationException(
+                    String.Join("; ", Issues.ConvertAll(Issue => Issue.Warning)));
+            }
         }
 
         /// <summary>Ensures guidance progress percentages never move backward.</summary>
@@ -1029,6 +1125,25 @@ namespace HaulBuilder
             Result.GuidancePoints.Clear();
             Result.GuidancePoints.AddRange(Guidance.Points);
             Result.LifecycleGuidance = Plan.Lifecycle;
+            Result.FailedRouteCount = Plan.FailedRouteCount;
+            Result.RepackedRouteCount = Plan.RepackedRouteCount;
+            Result.Unroutable = new List<UnroutableWork>(Plan.Unroutable);
+            PublishFinishing(Result, Grid, Plan.FinishingCells);
+            PublishDrivability(Result, Options);
+            if (Plan.FailedRouteCount > 0)
+            {
+                Result.Messages.Add(String.Format(
+                    CultureInfo.InvariantCulture,
+                    "Guidance could not build {0} route(s). Their soil was packed again into {1} route(s).",
+                    Plan.FailedRouteCount,
+                    Plan.RepackedRouteCount));
+            }
+
+            foreach (UnroutableWork Item in Plan.Unroutable)
+            {
+                Result.Messages.Add(Item.Line);
+            }
+
             Result.DetailedGuidanceTime = Plan.Timing;
 
             // Callers that read GuidancePoints do not need the multi-hundred-megabyte CSV.
@@ -1039,13 +1154,398 @@ namespace HaulBuilder
             if (Options.IncludeGuidancePng)
             {
                 Result.PngBytesByName["guidance"] = Render.RenderGuidancePng(
-                    Grid, Guidance.Points, Options.PixelsPerCell,
-                    Options.BladeWidthMm / Constants.MILLIMETERS_PER_METER);
+                    Grid,
+                    Guidance.Points,
+                    Options.PixelsPerCell,
+                    Options.BladeWidthMm / Constants.MILLIMETERS_PER_METER,
+                    Result.Route?.OrderedPasses);
             }
 
             BuildPairSamples(Result, Grid, Guidance.Points, Options);
             BuildRouteGuidanceImages(Result, Grid, Options);
             BuildRouteTriplets(Result, Grid, Options);
+        }
+
+        /// <summary>
+        /// The sweep passes that were built at the end of the cleanup list.
+        /// </summary>
+        /// <param name="Cleanup">Cleanup cycles.</param>
+        /// <returns>Those passes. Empty when there is no sweep.</returns>
+        private static HashSet<Pass> SweepTail
+            (
+            HaulDeferredCleanupCompleter.Result Cleanup
+            )
+        {
+            HashSet<Pass> Tail = new HashSet<Pass>();
+            Int32 Count = Math.Max(0, Math.Min(Cleanup.OrderedTailCount, Cleanup.Passes.Count));
+            for (Int32 Index = Cleanup.Passes.Count - Count; Index < Cleanup.Passes.Count; Index += 1)
+            {
+                Tail.Add(Cleanup.Passes[Index]);
+            }
+
+            return Tail;
+        }
+
+        /// <summary>
+        /// Puts the sweep passes back at the end, in the order they still appear.
+        /// Packed trips in front of them may be reordered. The sweeps may not.
+        /// </summary>
+        /// <param name="Cleanup">Cleanup cycles about to be routed.</param>
+        /// <param name="SweepPasses">Passes built as the serpentine tail.</param>
+        private static void PinSweepTail
+            (
+            HaulDeferredCleanupCompleter.Result Cleanup,
+            HashSet<Pass> SweepPasses
+            )
+        {
+            if ((SweepPasses == null) || (SweepPasses.Count == 0))
+            {
+                Cleanup.OrderedTailCount = 0;
+                return;
+            }
+
+            List<Pass> Head = new List<Pass>();
+            List<Pass> Tail = new List<Pass>();
+            foreach (Pass Pass in Cleanup.Passes)
+            {
+                if (SweepPasses.Contains(Pass))
+                {
+                    Tail.Add(Pass);
+                }
+                else
+                {
+                    Head.Add(Pass);
+                }
+            }
+
+            Cleanup.Passes.Clear();
+            Cleanup.Passes.AddRange(Head);
+            Cleanup.Passes.AddRange(Tail);
+            Cleanup.OrderedTailCount = Tail.Count;
+        }
+
+        /// <summary>
+        /// Orders cleanup passes. Packed trips may be reordered for travel.
+        /// The sweep tail stays in the serpentine order it was built in.
+        /// </summary>
+        /// <param name="Cleanup">Cleanup cycles, sweeps at the end.</param>
+        /// <param name="Options">Production options for the travel order.</param>
+        /// <returns>The cleanup route.</returns>
+        private static Route RouteCleanupPasses
+            (
+            HaulDeferredCleanupCompleter.Result Cleanup,
+            HaulBuilderOptions Options
+            )
+        {
+            Int32 Tail = Math.Max(0, Math.Min(Cleanup.OrderedTailCount, Cleanup.Passes.Count));
+            Int32 HeadCount = Cleanup.Passes.Count - Tail;
+            List<Pass> Ordered = new List<Pass>();
+            Double DeadheadM = 0.0;
+            if (HeadCount > 0)
+            {
+                List<Pass> Head = Cleanup.Passes.GetRange(0, HeadCount);
+                Route HeadRoute = Routing.SequencePasses(
+                    Head,
+                    1500,
+                    GradeReturn: true,
+                    DirectionAware: true,
+                    Options.UnloadedTravelSpeedMph,
+                    Options.TurnSpeedMph,
+                    Options.MinimumTurningDiameterFt,
+                    HaulBuilder.Obstacles.EMPTY_OBSTACLES,
+                    StartCandidateCount: 8,
+                    OrderByDistance: Options.Optimization.OptimizeRouteOrderByDistance);
+                Ordered.AddRange(HeadRoute.OrderedPasses);
+                DeadheadM += HeadRoute.TotalDeadheadM;
+            }
+
+            if (Tail > 0)
+            {
+                List<Pass> TailPasses = Cleanup.Passes.GetRange(HeadCount, Tail);
+                if (Ordered.Count > 0)
+                {
+                    DeadheadM += Hop(Ordered[Ordered.Count - 1], TailPasses[0]);
+                }
+
+                for (Int32 Index = 1; Index < TailPasses.Count; Index += 1)
+                {
+                    DeadheadM += Hop(TailPasses[Index - 1], TailPasses[Index]);
+                }
+
+                Ordered.AddRange(TailPasses);
+            }
+
+            return new Route(
+                Enumerable.Range(0, Ordered.Count).ToList(),
+                Ordered,
+                DeadheadM);
+        }
+
+        /// <summary>Straight distance from one trip's fill to the next trip's cut.</summary>
+        /// <param name="From">Trip that was just spread.</param>
+        /// <param name="To">Trip that cuts next.</param>
+        /// <returns>Metres.</returns>
+        private static Double Hop
+            (
+            Pass From,
+            Pass To
+            )
+        {
+            Double Dx = To.CutStartXy.X - From.FillEndXy.X;
+            Double Dy = To.CutStartXy.Y - From.FillEndXy.Y;
+            return Math.Sqrt((Dx * Dx) + (Dy * Dy));
+        }
+
+        /// <summary>
+        /// Removes deferred rows that were handed to finishing, so they are not counted twice.
+        /// </summary>
+        /// <param name="Deferred">Deferred list. Rows are removed in place.</param>
+        /// <param name="Finishing">Cells the finishing pass took.</param>
+        private static void DropFinishing
+            (
+            List<HaulDeferredWork> Deferred,
+            IReadOnlyList<FinishingCell> Finishing
+            )
+        {
+            if ((Deferred == null) || (Finishing == null) || (Finishing.Count == 0))
+            {
+                return;
+            }
+
+            HashSet<(HaulLaneBuilder.WorkKind Kind, Int32 Bx, Int32 By)> Taken =
+                new HashSet<(HaulLaneBuilder.WorkKind Kind, Int32 Bx, Int32 By)>();
+            foreach (FinishingCell Cell in Finishing)
+            {
+                Taken.Add((Cell.Kind, Cell.Bx, Cell.By));
+            }
+
+            Deferred.RemoveAll(Entry => Taken.Contains((Entry.Kind, Entry.Cell.Bx, Entry.Cell.By)));
+        }
+
+        /// <summary>
+        /// Records every cell handed to finishing, and the deepest of them.
+        /// </summary>
+        /// <param name="Result">Run that receives the list and the messages.</param>
+        /// <param name="Grid">Field grid for the bank-volume conversion.</param>
+        /// <param name="Extra">Cells handed over without a scraper route.</param>
+        private static void PublishFinishing
+            (
+            HaulBuilderResult Result,
+            Grid Grid,
+            IReadOnlyList<FinishingCell> Extra
+            )
+        {
+            List<FinishingCell> Cells = new List<FinishingCell>();
+            HashSet<(HaulLaneBuilder.WorkKind Kind, Int32 Bx, Int32 By)> Seen =
+                new HashSet<(HaulLaneBuilder.WorkKind Kind, Int32 Bx, Int32 By)>();
+            void Add(FinishingCell Cell)
+            {
+                if (!(Cell.DepthM > 0.0))
+                {
+                    return;
+                }
+
+                if (!Seen.Add((Cell.Kind, Cell.Bx, Cell.By)))
+                {
+                    return;
+                }
+
+                Cells.Add(Cell);
+            }
+
+            if (Extra != null)
+            {
+                foreach (FinishingCell Cell in Extra)
+                {
+                    Add(Cell);
+                }
+            }
+
+            if ((Result.Route != null) && (Grid != null))
+            {
+                Double CutPer = Grid.AreaM2 * Constants.M3_TO_CY;
+                Double FillPer = CutPer * Grid.Compaction;
+                foreach (Pass Pass in Result.Route.OrderedPasses)
+                {
+                    if (!Pass.Finishing)
+                    {
+                        continue;
+                    }
+
+                    foreach (((Int32 Bx, Int32 By) Cell, Double DepthM) Entry in Pass.CutCells)
+                    {
+                        Add(new FinishingCell(
+                            Entry.Cell.Bx,
+                            Entry.Cell.By,
+                            HaulLaneBuilder.WorkKind.Cut,
+                            Entry.DepthM,
+                            Entry.DepthM * CutPer));
+                    }
+
+                    foreach (((Int32 Bx, Int32 By) Cell, Double DepthM) Entry in Pass.FillCells)
+                    {
+                        Add(new FinishingCell(
+                            Entry.Cell.Bx,
+                            Entry.Cell.By,
+                            HaulLaneBuilder.WorkKind.Fill,
+                            Entry.DepthM,
+                            Entry.DepthM * FillPer));
+                    }
+                }
+            }
+
+            Cells.Sort((Left, Right) =>
+            {
+                Int32 By = Left.By.CompareTo(Right.By);
+                if (By != 0)
+                {
+                    return By;
+                }
+
+                Int32 Bx = Left.Bx.CompareTo(Right.Bx);
+                if (Bx != 0)
+                {
+                    return Bx;
+                }
+
+                return Left.Kind.CompareTo(Right.Kind);
+            });
+            Result.FinishingCells = Cells;
+            Double Total = 0.0;
+            Double MaxDepth = 0.0;
+            foreach (FinishingCell Cell in Cells)
+            {
+                Total += Cell.VolumeBcy;
+                if (Cell.DepthM > MaxDepth)
+                {
+                    MaxDepth = Cell.DepthM;
+                }
+            }
+
+            Result.FinishingHandedBcy = Total;
+            Result.FinishingMaxDepthM = MaxDepth;
+            if (!(Total > 0.0))
+            {
+                return;
+            }
+
+            Result.Messages.Add(String.Format(
+                CultureInfo.InvariantCulture,
+                "Handed {0:F3} BCY to the finishing pass. Deepest cell {1:F1} mm.",
+                Total,
+                MaxDepth * Constants.MILLIMETERS_PER_METER));
+            foreach (FinishingCell Cell in Cells)
+            {
+                Result.Messages.Add(String.Format(
+                    CultureInfo.InvariantCulture,
+                    "Finishing {0} cell ({1},{2}) {3:F3} BCY, depth {4:F1} mm.",
+                    Cell.Kind == HaulLaneBuilder.WorkKind.Cut ? "cut" : "fill",
+                    Cell.Bx,
+                    Cell.By,
+                    Cell.VolumeBcy,
+                    Cell.DepthM * Constants.MILLIMETERS_PER_METER));
+            }
+        }
+
+        /// <summary>
+        /// Samples every guided route. Tests throw. Designer keeps the plan and lists the routes.
+        /// </summary>
+        /// <param name="Result">Run that receives the warning list.</param>
+        /// <param name="Options">Production options. The turning diameter is the radius limit.</param>
+        private static void PublishDrivability
+            (
+            HaulBuilderResult Result,
+            HaulBuilderOptions Options
+            )
+        {
+            Double DiameterFt = (Options != null) && (Options.MinimumTurningDiameterFt > 0.0)
+                ? Options.MinimumTurningDiameterFt
+                : Constants.DEFAULT_TURNING_CIRCLE_FT;
+            Double RadiusM = DiameterFt * Constants.HALF_SCALE * Constants.FEET_TO_METERS;
+            List<DrivabilityIssue> Issues = DrivabilityCheck.Check(Result.LifecycleGuidance, RadiusM);
+            Result.DrivabilityIssues = Issues;
+            foreach (DrivabilityIssue Issue in Issues)
+            {
+                Result.Messages.Add(Issue.Warning);
+            }
+
+            if (DrivabilityCheck.ThrowOnViolation && (Issues.Count > 0))
+            {
+                throw new InvalidOperationException(
+                    String.Join("; ", Issues.ConvertAll(Issue => Issue.Warning)));
+            }
+        }
+
+        /// <summary>
+        /// Sequences a route whose specks have already been merged or handed to finishing.
+        /// The previous guidance described the routes before that merge.
+        /// </summary>
+        /// <param name="Result">Pipeline result. Receives the settled route.</param>
+        /// <param name="Passes">Routes after the speck settle, in drive order.</param>
+        /// <param name="Grid">Field grid.</param>
+        /// <param name="Field">AGD field model.</param>
+        /// <param name="HeadingDeg">Lane axis heading.</param>
+        /// <param name="Options">Production options.</param>
+        /// <param name="DeadheadM">Deadhead already counted on the main route.</param>
+        /// <param name="PlannerProgress">Optional guidance progress sink.</param>
+        /// <param name="CancellationToken">Cancellation token.</param>
+        /// <returns>Guidance for the settled route.</returns>
+        private static GuidancePlanner.BuildResult GuideSettledRoute
+            (
+            HaulBuilderResult Result,
+            List<Pass> Passes,
+            Grid Grid,
+            AgdField Field,
+            Double HeadingDeg,
+            HaulBuilderOptions Options,
+            Double DeadheadM,
+            Action<String, Int32, Int32>? PlannerProgress,
+            CancellationToken CancellationToken
+            )
+        {
+            Route Settled = new Route(
+                Enumerable.Range(0, Passes.Count).ToList(),
+                Passes,
+                DeadheadM);
+            GuidancePlanner.BuildResult Built = GuidancePlanner.Build(
+                Settled,
+                Grid,
+                Field,
+                HeadingDeg,
+                Options,
+                Progress: PlannerProgress,
+                Diagnostic: Message => Result.Messages.Add(Message),
+                CancellationToken: CancellationToken);
+            Result.Route = Settled;
+            if (Result.PassResult != null)
+            {
+                Result.PassResult = new PassResult(
+                    Settled.OrderedPasses,
+                    Result.PassResult.Rounds,
+                    Result.PassResult.UnmatchedCutBcy,
+                    Result.PassResult.UnmatchedFillBcy);
+            }
+
+            Int32 CleanupCount = 0;
+            Double CleanupBcy = 0.0;
+            foreach (Pass Pass in Settled.OrderedPasses)
+            {
+                if (Pass.Finishing
+                    || (Pass.SoilSource == RouteSoilSource.Cleanup)
+                    || (Pass.SoilSource == RouteSoilSource.Packing))
+                {
+                    CleanupCount += 1;
+                    CleanupBcy += Pass.LoadBcy;
+                }
+            }
+
+            Result.CleanupRouteCount = CleanupCount;
+            Result.CleanupRouteBcy = CleanupBcy;
+            Result.Messages.Add(String.Format(
+                CultureInfo.InvariantCulture,
+                "Speck routes joined earlier passes. Guidance was rebuilt for {0} route(s).",
+                Settled.OrderedPasses.Count));
+            return Built;
         }
 
         /// <summary>
@@ -1088,7 +1588,8 @@ namespace HaulBuilder
                     ScraperBcy,
                     HaulBuilder.Obstacles.EMPTY_OBSTACLES,
                     Options.ToleranceMm,
-                    Options.MinimumTurningDiameterFt);
+                    Options.MinimumTurningDiameterFt,
+                    CleanupSweeps.ApproachHeadingDeg(Route.OrderedPasses, Grid));
             // Intent: typed values, so a caller does not parse message text. With
             // no cleanup build, the main build is also the last build.
             Result.GuidanceSequenceFailureCount =
@@ -1105,7 +1606,10 @@ namespace HaulBuilder
             if (Cleanup.Passes.Count == 0)
             {
                 // RemainingDeferred already holds the short lists, so appending
-                // them again would count each cell twice.
+                // them again would count each cell twice. Finishing cells are
+                // reported on their own and are not also deferred.
+                DropFinishing(StillDeferred, Cleanup.Finishing);
+                Plan.FinishingCells.AddRange(Cleanup.Finishing);
                 RecordGuidanceDeferredWork(
                     Result,
                     Grid,
@@ -1116,23 +1620,104 @@ namespace HaulBuilder
                 return Plan;
             }
 
+            // Sweeps sit at the end, already in serpentine order. Later filtering
+            // must not hand them to the travel reorder.
+            HashSet<Pass> SweepPasses = SweepTail(Cleanup);
             Int32 HeadPassCount = Route.OrderedPasses.Count;
+            List<Pass> OneSided;
             List<Pass> StrippedMain = StripAllocatedCellsFromPasses(
                 Route.OrderedPasses,
                 Cleanup.CutCells,
                 Cleanup.FillCells,
-                Grid);
-            Route CleanupRoute = Routing.SequencePasses(
-                Cleanup.Passes,
-                1500,
-                GradeReturn: true,
-                DirectionAware: true,
-                Options.UnloadedTravelSpeedMph,
-                Options.TurnSpeedMph,
-                Options.MinimumTurningDiameterFt,
-                HaulBuilder.Obstacles.EMPTY_OBSTACLES,
-                StartCandidateCount: 8,
-                OrderByDistance: Options.Optimization.OptimizeRouteOrderByDistance);
+                Grid,
+                out OneSided);
+            // The side that stayed travels with the side cleanup already took.
+            RouteSoilBalance.GiveRemainder(Cleanup.Passes, OneSided, Grid);
+            if (Cleanup.Passes.Count == 0)
+            {
+                StrippedMain.AddRange(OneSided);
+            }
+
+            // Each route empties its bowl before the cleanup guidance is drawn.
+            RouteSoilBalance.CloseBowls(StrippedMain, Grid, Cleanup.FillCells);
+            RouteSoilBalance.CloseBowls(Cleanup.Passes, Grid);
+            // A cleanup speck may join a main route that already passes it. That
+            // changes the guided plan, so the whole route is sequenced again.
+            List<Pass> Draft = new List<Pass>(StrippedMain);
+            Draft.AddRange(Cleanup.Passes);
+            HashSet<Pass> MainRefs = new HashSet<Pass>(StrippedMain);
+            Double BowlBcy = Options.ScraperCapacityLcy / Math.Max(Options.SwellFactor, 1e-6);
+            Double ReachM = SmallLoadRules.ReachMetres(
+                Options.Optimization.MultiPassReachFt,
+                Options.MinimumTurningDiameterFt);
+            SpeckSettler.Settle(
+                Draft,
+                Grid,
+                BowlBcy,
+                ReachM,
+                SmallLoadRules.LandPlaneMaxMoveM);
+            Boolean MainChanged = false;
+            foreach (Pass MainPass in StrippedMain)
+            {
+                if (!Draft.Contains(MainPass))
+                {
+                    MainChanged = true;
+                    break;
+                }
+            }
+
+            if (MainChanged)
+            {
+                GuidancePlanner.BuildResult Settled = GuideSettledRoute(
+                    Result,
+                    Draft,
+                    Grid,
+                    Field,
+                    HeadingDeg,
+                    Options,
+                    Route.TotalDeadheadM,
+                    PlannerProgress,
+                    CancellationToken);
+                Settled.FinishingCells.AddRange(Cleanup.Finishing);
+                return Settled;
+            }
+
+            Cleanup.Passes.Clear();
+            foreach (Pass Pass in Draft)
+            {
+                if (!MainRefs.Contains(Pass))
+                {
+                    Cleanup.Passes.Add(Pass);
+                }
+            }
+
+            if (Cleanup.Passes.Count == 0)
+            {
+                DropFinishing(StillDeferred, Cleanup.Finishing);
+                Plan.FinishingCells.AddRange(Cleanup.Finishing);
+                RecordGuidanceDeferredWork(
+                    Result,
+                    Grid,
+                    Plan,
+                    StillDeferred,
+                    CleanupCycleCount: 0,
+                    AppendPlanShortLists: false);
+                return Plan;
+            }
+
+            PinSweepTail(Cleanup, SweepPasses);
+            Route CleanupRoute = RouteCleanupPasses(Cleanup, Options);
+            // The sweep tail stays in serpentine order. Guidance joins those passes with Dubins.
+            HaulBuilderOptions CleanupOptions = CloneOptions(Options);
+            GuidancePlanner.BuildResult CleanupPlan = GuidancePlanner.Build(
+                CleanupRoute,
+                Grid,
+                Field,
+                HeadingDeg,
+                CleanupOptions,
+                Progress: PlannerProgress,
+                Diagnostic: Message => Result.Messages.Add(Message),
+                CancellationToken: CancellationToken);
             List<Pass> CombinedPasses = StrippedMain
                 .Concat(CleanupRoute.OrderedPasses)
                 .ToList();
@@ -1159,18 +1744,6 @@ namespace HaulBuilder
                     Result.PassResult.UnmatchedFillBcy);
             }
 
-            // Intent: cleanup routes drive micro scraps, so disable the min-length gate.
-            HaulBuilderOptions CleanupOptions = CloneOptions(Options);
-            CleanupOptions.MinimumWorkLengthFt = 1e-6;
-            GuidancePlanner.BuildResult CleanupPlan = GuidancePlanner.Build(
-                CleanupRoute,
-                Grid,
-                Field,
-                HeadingDeg,
-                CleanupOptions,
-                Progress: PlannerProgress,
-                Diagnostic: Message => Result.Messages.Add(Message),
-                CancellationToken: CancellationToken);
             GuidancePlanner.BuildResult Merged = GuidancePlanner.Concatenate(
                 Plan,
                 CleanupPlan,
@@ -1192,6 +1765,8 @@ namespace HaulBuilder
             Result.UnsequenceablePassCount =
                 CleanupPlan.Passes.Count(PassPlan => PassPlan.DeferredEntirePass);
             StillDeferred.AddRange(BuildUnrecordedDeferred(Grid, CleanupPlan.Passes));
+            DropFinishing(StillDeferred, Cleanup.Finishing);
+            Merged.FinishingCells.AddRange(Cleanup.Finishing);
             RecordGuidanceDeferredWork(
                 Result,
                 Grid,
@@ -1237,19 +1812,24 @@ namespace HaulBuilder
 
         /// <summary>
         /// Removes deferred cell depths from main-job passes so cleanup cycles
-        /// uniquely own that material.
+        /// uniquely own that material. A side that would be left alone is returned
+        /// so it can move with the soil cleanup already took.
         /// </summary>
         /// <param name="Passes">Main-job passes.</param>
         /// <param name="CutCells">Cut depths to strip.</param>
         /// <param name="FillCells">Fill depths to strip.</param>
         /// <param name="Grid">Field grid for rebuilt endpoints.</param>
-        /// <returns>Passes with deferred depths removed; empty cycles dropped.</returns>
+        /// <param name="OneSided">
+        /// Routes that kept only cut or only fill. Empty when both sides survived or both were stripped.
+        /// </param>
+        /// <returns>Passes that still have both cut and fill.</returns>
         private static List<Pass> StripAllocatedCellsFromPasses
             (
             IReadOnlyList<Pass> Passes,
             IReadOnlyList<((Int32 Bx, Int32 By) Cell, Double DepthM)> CutCells,
             IReadOnlyList<((Int32 Bx, Int32 By) Cell, Double DepthM)> FillCells,
-            Grid Grid
+            Grid Grid,
+            out List<Pass> OneSided
             )
         {
             Dictionary<(Int32 Bx, Int32 By), Double> CutRemaining =
@@ -1258,29 +1838,74 @@ namespace HaulBuilder
                 AggregateDepthByCell(FillCells);
             Double CutBcyPerDepthM = Grid.AreaM2 * Constants.M3_TO_CY;
             List<Pass> Output = new List<Pass>();
-            foreach (Pass Pass in Passes)
+            OneSided = new List<Pass>();
+            for (Int32 Index = 0; Index < Passes.Count; Index += 1)
             {
+                Pass Pass = Passes[Index];
                 List<((Int32 Bx, Int32 By) Cell, Double DepthM)> NextCut =
                     SubtractDepths(Pass.CutCells, CutRemaining);
                 List<((Int32 Bx, Int32 By) Cell, Double DepthM)> NextFill =
                     SubtractDepths(Pass.FillCells, FillRemaining);
-                if ((NextCut.Count == 0) || (NextFill.Count == 0))
+                if ((NextCut.Count == 0) && (NextFill.Count == 0))
                 {
                     continue;
                 }
+
                 Double LoadBcy = NextCut.Sum(Entry => Entry.DepthM * CutBcyPerDepthM);
-                Pass Rebuilt = HaulBuilder.Passes.BuildPass(
+                Pass Rebuilt;
+                if ((NextCut.Count == 0) || (NextFill.Count == 0))
+                {
+                    // BuildPass needs both ends. A one-sided scrap is not a route yet.
+                    (Double X, Double Y) At = NextCut.Count > 0
+                        ? Grid.CellCenterXy(NextCut[0].Cell.Bx, NextCut[0].Cell.By)
+                        : Grid.CellCenterXy(NextFill[0].Cell.Bx, NextFill[0].Cell.By);
+                    Rebuilt = new Pass(
+                        NextCut, NextFill, LoadBcy, 0.0, At, At, At, At);
+                    CopyRouteIdentity(Pass, Rebuilt);
+                    // The route this scrap is leaving is the one that last touched it.
+                    if (Rebuilt.LastTouchedRoute <= 0)
+                    {
+                        Rebuilt.LastTouchedRoute = Index + 1;
+                    }
+
+                    OneSided.Add(Rebuilt);
+                    continue;
+                }
+
+                Rebuilt = HaulBuilder.Passes.BuildPass(
                     Grid,
                     NextCut,
                     NextFill,
                     LoadBcy,
                     HaulBuilder.Obstacles.EMPTY_OBSTACLES,
                     Ordered: true);
-                Rebuilt.CutHeadingDeg = Pass.CutHeadingDeg;
-                Rebuilt.FillHeadingDeg = Pass.FillHeadingDeg;
+                CopyRouteIdentity(Pass, Rebuilt);
                 Output.Add(Rebuilt);
             }
+
             return Output;
+        }
+
+        /// <summary>
+        /// Copies the labels a rebuilt route must keep so a later balance warning
+        /// still names the stage, the source, and the route that last held the soil.
+        /// </summary>
+        /// <param name="From">Route before the cells were stripped.</param>
+        /// <param name="To">Route built from the cells that stayed.</param>
+        private static void CopyRouteIdentity
+            (
+            Pass From,
+            Pass To
+            )
+        {
+            To.CutHeadingDeg = From.CutHeadingDeg;
+            To.FillHeadingDeg = From.FillHeadingDeg;
+            To.Stage = From.Stage;
+            To.RibbonOrder = From.RibbonOrder;
+            To.StackedLifts = From.StackedLifts;
+            To.Finishing = From.Finishing;
+            To.SoilSource = From.SoilSource;
+            To.LastTouchedRoute = From.LastTouchedRoute;
         }
 
         /// <summary>Aggregates cell depths for destructive subtraction.</summary>
@@ -1578,19 +2203,23 @@ namespace HaulBuilder
 
             Int32 Take = Math.Min(Options.RouteGuidanceImageCount, PassCount);
             Double BladeM = Options.BladeWidthMm / Constants.MILLIMETERS_PER_METER;
+            List<Pass> Passes = Result.Route.OrderedPasses;
             for (Int32 RouteNumber = 1; RouteNumber <= Take; RouteNumber += 1)
             {
                 String Key = String.Format(
                     CultureInfo.InvariantCulture,
                     "pair_{0:D4}",
                     RouteNumber);
+                // Each sheet shows the ground this load is about to touch.
+                Double[,] Ground = RouteSheetGround.Before(Grid, Passes, RouteNumber);
                 Result.PngBytesByName[Key] =
                     Render.RenderConsecutiveRouteSequencePng(
                         Result.LifecycleGuidance,
                         Grid,
                         RouteNumber,
                         1,
-                        BladeM);
+                        BladeM,
+                        Surface: Ground);
             }
         }
 
@@ -1634,6 +2263,7 @@ namespace HaulBuilder
             }
 
             Double BladeM = Options.BladeWidthMm / Constants.MILLIMETERS_PER_METER;
+            List<Pass> Passes = Result.Route.OrderedPasses;
             foreach (Int32 Start in Starts.OrderBy(Value => Value))
             {
                 Int32 End = Start + ROUTES_PER_TRIPLET - 1;
@@ -1642,13 +2272,16 @@ namespace HaulBuilder
                     "triplet_{0:D4}_{1:D4}",
                     Start,
                     End);
+                // The triplet starts where those three loads find the field.
+                Double[,] Ground = RouteSheetGround.Before(Grid, Passes, Start);
                 Result.PngBytesByName[Key] =
                     Render.RenderConsecutiveRouteSequencePng(
                         Result.LifecycleGuidance,
                         Grid,
                         Start,
                         ROUTES_PER_TRIPLET,
-                        BladeM);
+                        BladeM,
+                        Surface: Ground);
             }
         }
 
@@ -2681,7 +3314,8 @@ namespace HaulBuilder
                         Grid,
                         Result.GuidancePoints,
                         Opt.PixelsPerCell,
-                        Opt.BladeWidthMm / Constants.MILLIMETERS_PER_METER);
+                        Opt.BladeWidthMm / Constants.MILLIMETERS_PER_METER,
+                        Result.Route?.OrderedPasses);
                 }
             }
 
@@ -3529,6 +4163,12 @@ namespace HaulBuilder
             Destination.OptimizeRouteOrderByDistance = Source.OptimizeRouteOrderByDistance;
             Destination.ClusterModeAverageWindow = Source.ClusterModeAverageWindow;
             Destination.ClusterModeLoadFraction = Source.ClusterModeLoadFraction;
+            Destination.MinTripLoadPct = Source.MinTripLoadPct;
+            Destination.MultiPassReachFt = Source.MultiPassReachFt;
+            Destination.BulkMaxDepthPerPassFt = Source.BulkMaxDepthPerPassFt;
+            Destination.MaxFragmentsPerTrip = Source.MaxFragmentsPerTrip;
+            Destination.MaxCleanupSweeps = Source.MaxCleanupSweeps;
+            Destination.LandPlaneMaxMoveMm = Source.LandPlaneMaxMoveMm;
         }
 
         /// <summary>
@@ -3847,6 +4487,29 @@ namespace HaulBuilder
                     throw new ArgumentOutOfRangeException(
                         nameof(Optimization.CycleChainMinimumImprovementSeconds));
             }
+            if (!Double.IsFinite(Optimization.MinTripLoadPct)
+                || (Optimization.MinTripLoadPct < 0.0)
+                || (Optimization.MinTripLoadPct > 1.0))
+                throw new ArgumentOutOfRangeException(
+                    nameof(Optimization.MinTripLoadPct));
+            if (!Double.IsFinite(Optimization.MultiPassReachFt)
+                || (Optimization.MultiPassReachFt < 0.0))
+                throw new ArgumentOutOfRangeException(
+                    nameof(Optimization.MultiPassReachFt));
+            if (!Double.IsFinite(Optimization.BulkMaxDepthPerPassFt)
+                || (Optimization.BulkMaxDepthPerPassFt < 0.0))
+                throw new ArgumentOutOfRangeException(
+                    nameof(Optimization.BulkMaxDepthPerPassFt));
+            if (Optimization.MaxFragmentsPerTrip < 1)
+                throw new ArgumentOutOfRangeException(
+                    nameof(Optimization.MaxFragmentsPerTrip));
+            if (Optimization.MaxCleanupSweeps < 0)
+                throw new ArgumentOutOfRangeException(
+                    nameof(Optimization.MaxCleanupSweeps));
+            if (!Double.IsFinite(Optimization.LandPlaneMaxMoveMm)
+                || (Optimization.LandPlaneMaxMoveMm < 0.0))
+                throw new ArgumentOutOfRangeException(
+                    nameof(Optimization.LandPlaneMaxMoveMm));
         }
 
         /// <summary>Retains stable reasons for work deferred before compact preflight.</summary>

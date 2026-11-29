@@ -29,7 +29,7 @@ namespace HaulBuilder
     /// thin-cut plan. Hauling stops when none of those is under the ceiling,
     /// and correcting starts. A window of zero keeps the flow ribbon.
     /// </summary>
-    static public class FlowRibbonSearch
+    static public partial class FlowRibbonSearch
     {
         private const Double VOLUME_TOLERANCE_BCY = 1e-6;
         private const Double DEPTH_TOLERANCE_M = 1e-6;
@@ -756,7 +756,7 @@ namespace HaulBuilder
                 // picks up soil beside its upstream end when that soil still
                 // drains through this same mouth.
                 Double CutBcy = Cut.Sum(Entry => Entry.DepthM * Ledger.CutBcyPerDepthM);
-                if (CutBcy < MaximumLoadBcy - 0.05)
+                if (BowlIsShort(CutBcy, MaximumLoadBcy))
                 {
                     CutBcy = TopUpCut(
                         Cut,
@@ -774,7 +774,7 @@ namespace HaulBuilder
                         MinimumRadiusM,
                         FlowSlack);
                 }
-                if ((Phase == 0) && (CutBcy < MaximumLoadBcy - 0.05))
+                if ((Phase == 0) && BowlIsShort(CutBcy, MaximumLoadBcy))
                 {
                     Refund(Cut, CutLeft);
                     ShortMouths.Add(Seed.Value);
@@ -823,7 +823,7 @@ namespace HaulBuilder
                     Ledger.FillBcyPerDepthM);
                 // The fill strip could not take a full bowl. This line waits.
                 // Emitting it now would spend the dirt a later full strip still needs.
-                if ((Phase == 0) && (CutBcy < MaximumLoadBcy - 0.05))
+                if ((Phase == 0) && BowlIsShort(CutBcy, MaximumLoadBcy))
                 {
                     Refund(Cut, CutLeft);
                     Refund(Fill, FillLeft);
@@ -872,6 +872,7 @@ namespace HaulBuilder
                     FillStartXy,
                     FillEndXy);
                 Pass.RibbonOrder = true;
+                Pass.StackedLifts = CellsRepeat(Cut) || CellsRepeat(Fill);
                 Pass.CutHeadingDeg = Flow.DirectionDeg(CutEnd.Bx, CutEnd.By);
                 Pass.FillHeadingDeg = Flow.DirectionDeg(Fill[0].Cell.Bx, Fill[0].Cell.By);
                 return Pass;
@@ -1273,7 +1274,7 @@ namespace HaulBuilder
             Int32 Attempts = 0;
             while ((Added < TOPUP_STRIPS)
                 && (Attempts < 24)
-                && (Volume < MaximumLoadBcy - 0.05))
+                && BowlIsShort(Volume, MaximumLoadBcy))
             {
                 Attempts += 1;
                 // Only the upstream end. Soil beside the mouth would be a
@@ -1342,7 +1343,7 @@ namespace HaulBuilder
             }
             // A partial extra strip is a second haul. Keep the soil on this
             // load only when it finishes the bowl.
-            if ((AddedCells > 0) && (Volume < MaximumLoadBcy - 0.05))
+            if ((AddedCells > 0) && BowlIsShort(Volume, MaximumLoadBcy))
             {
                 List<((Int32 Bx, Int32 By) Cell, Double DepthM)> Extra =
                     Cut.GetRange(0, AddedCells);
@@ -1965,6 +1966,11 @@ namespace HaulBuilder
             Double SoilHy = HeadingY;
             Int32 Misses = 0;
             Int32 ReverseSteps = 0;
+            // A lane change starts the return check over, or the reverse heading
+            // looks like the ribbon doubling back.
+            Double OriginX = Seed.Bx + 0.5;
+            Double OriginY = Seed.By + 0.5;
+            Int32 LaneChanges = 0;
             for (Int32 Step = 0; Step < MAX_TRACE_STEPS; Step += 1)
             {
                 if (LeftBcy <= VOLUME_TOLERANCE_BCY) break;
@@ -1985,11 +1991,51 @@ namespace HaulBuilder
                 Int32 Cy = (Int32)Math.Floor(NextY);
                 if ((Cx < 0) || (Cy < 0) || (Cx >= Grid.Width) || (Cy >= Grid.Height) || !Grid.Valid[Cy, Cx])
                 {
+                    // The cut has met the boundary. With room still in the bowl,
+                    // turn onto the next lane instead of ending the ribbon.
+                    if (TryTurnOntoNextLane(
+                        ref X,
+                        ref Y,
+                        ref HeadingX,
+                        ref HeadingY,
+                        ref OriginX,
+                        ref OriginY,
+                        ref Misses,
+                        ref ReverseSteps,
+                        ref LaneChanges,
+                        LeftBcy,
+                        QuotaBcy,
+                        Remaining,
+                        Taken,
+                        BladeWidthM,
+                        MinimumRadiusM,
+                        Grid,
+                        Obstacles,
+                        out Int32 LandBx,
+                        out Int32 LandBy))
+                    {
+                        ProbeTake(
+                            LandBx,
+                            LandBy,
+                            Remaining,
+                            BcyPerDepthM,
+                            MaxDepthM,
+                            ref LeftBcy,
+                            Taken,
+                            Obstacles,
+                            Grid,
+                            Counted);
+                        SoilX = X;
+                        SoilY = Y;
+                        SoilHx = HeadingX;
+                        SoilHy = HeadingY;
+                        continue;
+                    }
                     break;
                 }
                 // Stop when the trace turns back toward the mouth. A few of
                 // those steps on the field edge are the headland corner.
-                if (ReturnsToStart(Seed.Bx + 0.5, Seed.By + 0.5, X, Y, NextX, NextY))
+                if (ReturnsToStart(OriginX, OriginY, X, Y, NextX, NextY))
                 {
                     Boolean Headland = OnFieldEdge(FieldEdge, X, Y) || OnFieldEdge(FieldEdge, NextX, NextY);
                     ReverseSteps += 1;
@@ -2067,8 +2113,23 @@ namespace HaulBuilder
                 CrossRidges: false);
             // Loose cells that only meet the strip at a corner are not driven.
             // Counting them is what made a short line look like a full bowl.
-            Double Kept = TouchingVolume(Counted);
-            return Math.Min(QuotaBcy, Kept);
+            HashSet<(Int32 Bx, Int32 By)> KeptCells = new HashSet<(Int32 Bx, Int32 By)>();
+            Double Kept = TouchingVolume(Counted, KeptCells);
+            Double Extra = ProbeRecut(
+                KeptCells,
+                Counted,
+                Remaining,
+                BcyPerDepthM,
+                QuotaBcy,
+                Kept,
+                MaxDepthM,
+                Grid,
+                Obstacles,
+                Fill,
+                SoilX,
+                SoilY,
+                MinimumRadiusM);
+            return Math.Min(QuotaBcy, Kept + Extra);
         }
 
         /// <summary>
@@ -2286,7 +2347,7 @@ namespace HaulBuilder
             if (InsideObstacle(Grid, Obstacles, Bx, By)) return;
             Double Have = Remaining[By, Bx];
             if (Have <= DEPTH_TOLERANCE_M) return;
-            Double DepthM = Math.Min(Have, MaxDepthM);
+            Double DepthM = Math.Min(Have, PassDepthCap(Have, MaxDepthM));
             Double Bcy = DepthM * BcyPerDepthM;
             if (Bcy > LeftBcy)
             {
@@ -2304,14 +2365,17 @@ namespace HaulBuilder
         /// A corner chain is left whole, the same way the driven strip is.
         /// </summary>
         /// <param name="Cells">Cells the probe counted, seed first.</param>
+        /// <param name="Kept">Cells that stay on the strip. Null only asks for the volume.</param>
         /// <returns>Bank cubic yards on the piece that would be driven.</returns>
         private static Double TouchingVolume
             (
-            List<((Int32 Bx, Int32 By) Cell, Double Bcy)> Cells
+            List<((Int32 Bx, Int32 By) Cell, Double Bcy)> Cells,
+            HashSet<(Int32 Bx, Int32 By)> Kept = null
             )
         {
             if (Cells.Count <= 1)
             {
+                RememberKept(Kept, Cells);
                 return Cells.Count == 0 ? 0.0 : Cells[0].Bcy;
             }
             Dictionary<(Int32 Bx, Int32 By), Int32> At =
@@ -2356,17 +2420,27 @@ namespace HaulBuilder
             }
             if ((Best == null) || (Best.Count == Cells.Count))
             {
+                RememberKept(Kept, Cells);
                 return Cells.Sum(Entry => Entry.Bcy);
             }
             // Same refusal as KeepTouching: do not shatter a corner chain.
             if ((Best.Count < 2) || (Best.Count * 2 < Cells.Count))
             {
+                RememberKept(Kept, Cells);
                 return Cells.Sum(Entry => Entry.Bcy);
             }
             Double Volume = 0.0;
+            if (Kept != null)
+            {
+                Kept.Clear();
+            }
             foreach (Int32 Index in Best)
             {
                 Volume += Cells[Index].Bcy;
+                if (Kept != null)
+                {
+                    Kept.Add(Cells[Index].Cell);
+                }
             }
             return Volume;
         }
@@ -2834,6 +2908,20 @@ namespace HaulBuilder
                 {
                     ApexDist = Dist;
                     ApexIndex = Index;
+                }
+            }
+            // A turn at the boundary onto the next lane comes back inside the field.
+            // That return is the next strip, not an interior loop.
+            if (SmallLoadRules.IsActive)
+            {
+                (Int32 Bx, Int32 By) Apex = Cells[ApexIndex].Cell;
+                if ((Apex.Bx >= 0)
+                    && (Apex.By >= 0)
+                    && (Apex.By < FieldEdge.GetLength(0))
+                    && (Apex.Bx < FieldEdge.GetLength(1))
+                    && FieldEdge[Apex.By, Apex.Bx])
+                {
+                    return false;
                 }
             }
             for (Int32 Index = ApexIndex; Index < Cells.Count; Index += 1)
@@ -3579,6 +3667,11 @@ namespace HaulBuilder
             Double SoilHy = HeadingY;
             Int32 Misses = 0;
             Int32 ReverseSteps = 0;
+            // A lane change starts the return check over, or the reverse heading
+            // looks like the ribbon doubling back.
+            Double OriginX = Seed.Bx + 0.5;
+            Double OriginY = Seed.By + 0.5;
+            Int32 LaneChanges = 0;
             // Still-high steps in a row. A finished cell clears the count,
             // so each leftover ridge is judged on its own.
             Int32 RidgeSteps = 0;
@@ -3603,11 +3696,53 @@ namespace HaulBuilder
                 Int32 Cy = (Int32)Math.Floor(NextY);
                 if ((Cx < 0) || (Cy < 0) || (Cx >= Grid.Width) || (Cy >= Grid.Height) || !Grid.Valid[Cy, Cx])
                 {
+                    // A fill does not turn onto another lane. A cut with room
+                    // in the bowl does, instead of ending at the boundary.
+                    if ((Sign < 0.0)
+                        && !DragAcrossGrade
+                        && TryTurnOntoNextLane(
+                            ref X,
+                            ref Y,
+                            ref HeadingX,
+                            ref HeadingY,
+                            ref OriginX,
+                            ref OriginY,
+                            ref Misses,
+                            ref ReverseSteps,
+                            ref LaneChanges,
+                            LeftBcy,
+                            QuotaBcy,
+                            Remaining,
+                            Taken,
+                            BladeWidthM,
+                            MinimumRadiusM,
+                            Grid,
+                            Obstacles,
+                            out Int32 LandBx,
+                            out Int32 LandBy))
+                    {
+                        TakeAt(
+                            LandBx,
+                            LandBy,
+                            Remaining,
+                            BcyPerDepthM,
+                            MaxDepthM,
+                            ref LeftBcy,
+                            Taken,
+                            Away,
+                            Obstacles,
+                            Grid);
+                        SoilX = X;
+                        SoilY = Y;
+                        SoilHx = HeadingX;
+                        SoilHy = HeadingY;
+                        continue;
+                    }
                     break;
                 }
                 // An interior turn back toward the start is a second pass.
                 // A few reversing steps on the field edge are the headland corner.
-                if (ReturnsToStart(Seed.Bx + 0.5, Seed.By + 0.5, X, Y, NextX, NextY))
+                if (ReturnsToStart(OriginX, OriginY, X, Y, NextX, NextY))
                 {
                     Boolean Headland = OnFieldEdge(FieldEdge, X, Y) || OnFieldEdge(FieldEdge, NextX, NextY);
                     ReverseSteps += 1;
@@ -3716,6 +3851,24 @@ namespace HaulBuilder
             if (!DragAcrossGrade)
             {
                 KeepTouching(Away, Remaining);
+            }
+            // The loose cells are gone. A second lift stays on this strip when
+            // it is faster than hauling that dirt on a later trip.
+            if ((Sign < 0.0) && !DragAcrossGrade)
+            {
+                MaybeRecut(
+                    Away,
+                    Remaining,
+                    ref LeftBcy,
+                    BcyPerDepthM,
+                    QuotaBcy,
+                    MaxDepthM,
+                    Grid,
+                    Obstacles,
+                    Fill,
+                    SoilX,
+                    SoilY,
+                    MinimumRadiusM);
             }
             FitToQuota(Away, Remaining, BcyPerDepthM, QuotaBcy);
             // Upstream was collected away from the haul. Drive it back toward the seed.
@@ -4650,7 +4803,7 @@ namespace HaulBuilder
             if (InsideObstacle(Grid, Obstacles, Bx, By)) return;
             Double Have = Remaining[By, Bx];
             if (Have <= DEPTH_TOLERANCE_M) return;
-            Double DepthM = Math.Min(Have, MaxDepthM);
+            Double DepthM = Math.Min(Have, PassDepthCap(Have, MaxDepthM));
             Double Bcy = DepthM * BcyPerDepthM;
             if (Bcy > LeftBcy)
             {
