@@ -70,6 +70,7 @@ namespace HaulBuilder
             Roads = new List<RoadCentreline>();
             WellPads = new List<WellPad>();
             RandomSeed = Constants.DEFAULT_SEED;
+            DebugTracePath = String.Empty;
             // Existing callers keep the guidance CSV and the minimum-length rule.
             IncludeGuidanceCsv = true;
             EnableMinimumWorkLength = true;
@@ -391,5 +392,19 @@ namespace HaulBuilder
 
         /// <summary>Gets or sets the deterministic seed for zones and random renders.</summary>
         public Int32 RandomSeed { get; set; }
+
+        /// <summary>
+        /// Gets or sets whether this run writes a debug trace text file.
+        /// Off by default. When on, <see cref="DebugTracePath"/> is the file to write,
+        /// and the run fails before planning if that path is missing or not a file path.
+        /// </summary>
+        public Boolean EnableDebugTrace { get; set; }
+
+        /// <summary>
+        /// Gets or sets the debug trace file, including the directory and the file name.
+        /// Used only when <see cref="EnableDebugTrace"/> is true. The parent folder is created
+        /// if it does not exist. An empty path is rejected when the trace is on.
+        /// </summary>
+        public String DebugTracePath { get; set; }
     }
 }

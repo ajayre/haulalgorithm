@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -93,6 +94,8 @@ public sealed class HaulBuilderEngine
 			Options = Opt
 		};
 		Interlocked.Increment(ref _ActiveRunCount);
+		Stopwatch TraceClock = Stopwatch.StartNew();
+		Exception? TraceFailure = null;
 		try
 		{
 			using (CoveragePlanner.PushMinimumWorkLength(Opt.ResolveMinimumWorkLengthM()))
@@ -106,8 +109,31 @@ public sealed class HaulBuilderEngine
 				}
 			}
 		}
+		catch (Exception Ex)
+		{
+			// The trace still has to record a failed plan, so the exception is kept for the file.
+			TraceFailure = Ex;
+			throw;
+		}
 		finally
 		{
+			TraceClock.Stop();
+			if (Opt.EnableDebugTrace)
+			{
+				try
+				{
+					DebugTrace.Write(Opt, Result, TraceFailure, TraceClock.Elapsed);
+				}
+				catch (Exception WriteError)
+				{
+					// A failed plan keeps its original exception. A finished plan must not
+					// look successful when the requested trace file was not written.
+					if (TraceFailure == null)
+					{
+						throw new IOException("Debug trace was not written to " + Opt.DebugTracePath + ".", WriteError);
+					}
+				}
+			}
 			if (Interlocked.Decrement(ref _ActiveRunCount) == 0)
 			{
 				TransitPlanner.ReleaseCaches();
@@ -2629,6 +2655,8 @@ public sealed class HaulBuilderEngine
 			RouteGuidanceImageCount = Options.RouteGuidanceImageCount,
 			RandomRouteTripletCount = Options.RandomRouteTripletCount,
 			RandomSeed = Options.RandomSeed,
+			EnableDebugTrace = Options.EnableDebugTrace,
+			DebugTracePath = Options.DebugTracePath,
 			RoadNrcsMinRoadbedFt = Options.RoadNrcsMinRoadbedFt,
 			RoadMinLanes = Options.RoadMinLanes,
 			RoadHeightFt = Options.RoadHeightFt,
@@ -2788,6 +2816,7 @@ public sealed class HaulBuilderEngine
 	/// <param name="Options">Configuration controlling the operation.</param>
 	private static void ValidateOptions(HaulBuilderOptions Options)
 	{
+		DebugTrace.RequirePath(Options);
 		Positive(Options.GridSizeFt, "GridSizeFt");
 		if (!double.IsFinite(Options.ToleranceMm) || Options.ToleranceMm < 0.0)
 		{
