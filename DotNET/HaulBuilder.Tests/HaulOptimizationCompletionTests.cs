@@ -11,6 +11,57 @@ namespace HaulBuilder.Tests
     public sealed class HaulOptimizationCompletionTests
     {
         /// <summary>
+        /// A grade return costs the spread again plus the turnaround onto that return.
+        /// </summary>
+        [Fact]
+        public void GradeReturnExtraMetres_AddsTheGradePassAndTheTurnaround
+            (
+            )
+        {
+            Assert.Equal(30.0, GuidancePlanner.GradeReturnExtraMetres(20.0, 10.0), 9);
+            Assert.Equal(0.0, GuidancePlanner.GradeReturnExtraMetres(-5.0, -1.0), 9);
+        }
+
+        /// <summary>
+        /// The compact-cycle distance used when a trip takes its spread includes that grade return.
+        /// </summary>
+        [Fact]
+        public void EvaluateCompactCycle_GradeReturnCostsTheSpreadAgainAndTheTurnaround
+            (
+            )
+        {
+            Grid Grid = WideGrid(200, 40);
+            List<((Int32 Bx, Int32 By) Cell, Double DepthM)> Cuts =
+                new List<((Int32 Bx, Int32 By) Cell, Double DepthM)>();
+            List<((Int32 Bx, Int32 By) Cell, Double DepthM)> Fills =
+                new List<((Int32 Bx, Int32 By) Cell, Double DepthM)>();
+            for (Int32 Bx = 10; Bx <= 49; Bx += 1)
+            {
+                Cuts.Add(((Bx, 8), 0.05));
+                Fills.Add(((Bx, 24), 0.05));
+            }
+
+            Pass Pass = Passes.BuildPass(
+                Grid,
+                Cuts,
+                Fills,
+                Cuts.Sum(Entry => Entry.DepthM),
+                Obstacles.EMPTY_OBSTACLES,
+                Ordered: false);
+            GuidancePlanner.CompactCycleResult Plain =
+                GuidancePlanner.EvaluateCompactCycle(
+                    Pass, Grid, BladeM: 2.6, GradeReturn: false);
+            GuidancePlanner.CompactCycleResult Graded =
+                GuidancePlanner.EvaluateCompactCycle(
+                    Pass, Grid, BladeM: 2.6, GradeReturn: true);
+            Assert.True(Plain.Success, Plain.FailureReason);
+            Assert.True(Graded.Success, Graded.FailureReason);
+            // Forty metres of spread, graded again, plus a turnaround. The spread alone is not enough.
+            Double ExtraM = Graded.DistanceM - Plain.DistanceM;
+            Assert.True(ExtraM > 50.0, $"extra={ExtraM:R}");
+        }
+
+        /// <summary>
         /// Verifies deferred summary separates cleanup from material surplus.
         /// </summary>
 
@@ -197,6 +248,46 @@ namespace HaulBuilder.Tests
             {
                 Assert.Equal(A[Cell], B[Cell], 10);
             }
+        }
+
+        /// <summary>
+        /// Builds an open grid of one-metre cells.
+        /// </summary>
+        /// <param name="Width">Columns.</param>
+        /// <param name="Height">Rows.</param>
+        /// <returns>The grid.</returns>
+        private static Grid WideGrid
+            (
+            Int32 Width,
+            Int32 Height
+            )
+        {
+            Boolean[,] Valid = new Boolean[Height, Width];
+            for (Int32 By = 0; By < Height; By += 1)
+            {
+                for (Int32 Bx = 0; Bx < Width; Bx += 1)
+                {
+                    Valid[By, Bx] = true;
+                }
+            }
+
+            return new Grid(
+                1.0,
+                Width,
+                Height,
+                0.0,
+                0.0,
+                12,
+                true,
+                0.0,
+                0.0,
+                new Double[Height, Width],
+                new Double[Height, Width],
+                Valid,
+                1.0,
+                1.0,
+                61.0,
+                new List<List<(Double X, Double Y)>>());
         }
 
         /// <summary>

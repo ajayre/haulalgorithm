@@ -364,6 +364,8 @@ namespace HaulBuilder
                     return "road";
                 case RouteSoilSource.Correcting:
                     return "correcting";
+                case RouteSoilSource.SweepUp:
+                    return "sweep-up";
                 default:
                     return "flow";
             }

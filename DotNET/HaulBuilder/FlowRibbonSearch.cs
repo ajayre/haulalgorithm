@@ -220,6 +220,15 @@ namespace HaulBuilder
         /// The road stage uses it to cut leftover reserve and fill a remaining pan gap.
         /// Null skips the call.
         /// </param>
+        /// <param name="Loading">
+        /// Ribbon grows each load along the flow arrow. Strip builds each load
+        /// as a lane inside one cut region. The default is the ribbon.
+        /// </param>
+        /// <param name="MaxBladeUpTransitM">
+        /// Most blade-up a strip load may drive between lanes, in metres.
+        /// Zero or less does not limit the strip. The ribbon applies the same
+        /// cap later, on the published route.
+        /// </param>
         /// <returns>The ribbon loads and the ledger check.</returns>
         static public HaulOptimizationResult Optimize
             (
@@ -239,7 +248,9 @@ namespace HaulBuilder
             TimeParams? Clock = null,
             Int32 CostBaselineTrips = 0,
             BeforeCorrectingStage? BeforeCorrecting = null,
-            BeforeCorrectingStage? AfterCorrecting = null
+            BeforeCorrectingStage? AfterCorrecting = null,
+            FlowLoadingMethod Loading = FlowLoadingMethod.Ribbon,
+            Double MaxBladeUpTransitM = 30.0
             )
         {
             if (Grid == null) throw new ArgumentNullException(nameof(Grid));
@@ -261,6 +272,9 @@ namespace HaulBuilder
             Double MaxDepthM = Grid.MaxDepthMm / Constants.MILLIMETERS_PER_METER;
             Double[,] CutLeft = (Double[,])Ledger.RequiredCutDepthM.Clone();
             Double[,] FillLeft = (Double[,])Ledger.RequiredFillDepthM.Clone();
+            // Cells already inside the grade tolerance are done. A trace must miss them.
+            GradeWork.ReleaseFinished(CutLeft);
+            GradeWork.ReleaseFinished(FillLeft);
             (Double[,] Fx, Double[,] Fy) = Smooth(Flow, Grid);
             ObstacleField Active = Obstacles ?? EMPTY_OBSTACLES;
             List<Pass> Passes = new List<Pass>();
@@ -313,6 +327,37 @@ namespace HaulBuilder
                 && (Sum(FillLeft, Grid) > DEPTH_TOLERANCE_M))
             {
                 Rounds += 1;
+                // A cut or dump that left a cell inside the tolerance has finished that cell.
+                GradeWork.ReleaseFinished(CutLeft);
+                GradeWork.ReleaseFinished(FillLeft);
+                // Strip loading does not grow a ribbon. The cost search still
+                // runs after the strip loads stop, so leftovers reach correcting.
+                if (Loading == FlowLoadingMethod.Strip)
+                {
+                    Pass Strip = StripFlowSearch.TryNext(
+                        Grid,
+                        Ledger,
+                        CutLeft,
+                        FillLeft,
+                        MaximumLoadBcy,
+                        BladeWidthM,
+                        MaxDepthM,
+                        MaxBladeUpTransitM);
+                    if (Strip == null)
+                    {
+                        if (SelectByCost)
+                        {
+                            State = HaulSearchState.Correcting;
+                            CorrectingStartsAtRoute = Passes.Count + 1;
+                            Cost.RememberLeft(CutLeft, FillLeft, Grid, Ledger);
+                        }
+                        break;
+                    }
+                    Strip.Stage = HaulStage.Flow;
+                    Passes.Add(Strip);
+                    AssignedBcy += Strip.LoadBcy;
+                    continue;
+                }
                 Pass Next = TryNextFlowPass(
                     Grid,
                     Flow,
@@ -405,6 +450,10 @@ namespace HaulBuilder
                     break;
                 }
             }
+            // Thin-cut, cleanup, and the later stages share these arrays. A remainder
+            // inside the tolerance is a miss for them too.
+            GradeWork.ReleaseFinished(CutLeft);
+            GradeWork.ReleaseFinished(FillLeft);
             if (SelectByCost && (State == HaulSearchState.Hauling))
             {
                 // The cut or the fill is gone. Correcting still covers what remains.
@@ -2346,7 +2395,8 @@ namespace HaulBuilder
             if (Taken.Contains((Bx, By))) return;
             if (InsideObstacle(Grid, Obstacles, Bx, By)) return;
             Double Have = Remaining[By, Bx];
-            if (Have <= DEPTH_TOLERANCE_M) return;
+            // Under the grade tolerance the cell is done, so this step is a miss.
+            if (!GradeWork.IsScraperWork(By, Bx, Have)) return;
             Double DepthM = Math.Min(Have, PassDepthCap(Have, MaxDepthM));
             Double Bcy = DepthM * BcyPerDepthM;
             if (Bcy > LeftBcy)
@@ -4802,7 +4852,8 @@ namespace HaulBuilder
             if (Taken.Contains((Bx, By))) return;
             if (InsideObstacle(Grid, Obstacles, Bx, By)) return;
             Double Have = Remaining[By, Bx];
-            if (Have <= DEPTH_TOLERANCE_M) return;
+            // Under the grade tolerance the cell is done, so the blade does not cut it.
+            if (!GradeWork.IsScraperWork(By, Bx, Have)) return;
             Double DepthM = Math.Min(Have, PassDepthCap(Have, MaxDepthM));
             Double Bcy = DepthM * BcyPerDepthM;
             if (Bcy > LeftBcy)
@@ -4812,6 +4863,11 @@ namespace HaulBuilder
             }
             if (DepthM <= DEPTH_TOLERANCE_M) return;
             Remaining[By, Bx] = Have - DepthM;
+            // The sliver left inside the tolerance is land-plane work, not the next hit.
+            if (!GradeWork.IsScraperWork(By, Bx, Remaining[By, Bx]))
+            {
+                Remaining[By, Bx] = 0.0;
+            }
             LeftBcy -= Bcy;
             Taken.Add((Bx, By));
             Output.Add(((Bx, By), DepthM));

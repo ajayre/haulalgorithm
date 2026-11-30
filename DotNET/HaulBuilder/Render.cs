@@ -1534,6 +1534,10 @@ namespace HaulBuilder
         /// Existing-minus-target still in the ground, in metres, indexed [row, column].
         /// Null paints the original survey.
         /// </param>
+        /// <param name="BladeUpRuns">
+        /// Blade-up travel between cut pieces. Drawn in amber, apart from the red cut.
+        /// Null draws none.
+        /// </param>
         /// <returns>Cropped PNG bytes.</returns>
         static public Byte[] RenderCoverageRunsPng
             (
@@ -1549,7 +1553,8 @@ namespace HaulBuilder
             Boolean DrawDirectionArrows = false,
             Double DirectionArrowSpacingM = 0.0,
             IReadOnlyList<(Double X, Double Y)>? BoundsPoints = null,
-            Double[,]? Surface = null
+            Double[,]? Surface = null,
+            IReadOnlyList<IReadOnlyList<(Double X, Double Y)>>? BladeUpRuns = null
             )
         {
             // Draw each work run independently so blade-up repositioning never becomes a thick work overlay.
@@ -1582,6 +1587,16 @@ namespace HaulBuilder
             {
                 DrawWorldPolyline(
                     Base, Grid, Run, Ppb, new Rgba32(0, 90, 220, Constants.MAX_COLOR_CHANNEL), BladePx);
+            }
+            // Blade-up between cut pieces is amber, thinner than the cut, so a gap is not a red lane.
+            if (BladeUpRuns != null)
+            {
+                Int32 TransitWidth = Math.Max(2, BladePx / 3);
+                foreach (IReadOnlyList<(Double X, Double Y)> Run in BladeUpRuns)
+                {
+                    DrawWorldPolyline(
+                        Base, Grid, Run, Ppb, new Rgba32(210, 120, 0, Constants.MAX_COLOR_CHANNEL), TransitWidth);
+                }
             }
             if (RoutePoints.Count >= 2)
             {
@@ -1640,6 +1655,13 @@ namespace HaulBuilder
                     Bounds.AddRange(Run);
                 }
             }
+            if (BladeUpRuns != null)
+            {
+                foreach (IReadOnlyList<(Double X, Double Y)> Run in BladeUpRuns)
+                {
+                    Bounds.AddRange(Run);
+                }
+            }
             if (RouteMarkers != null)
             {
                 Bounds.AddRange(RouteMarkers.Select(Marker => Marker.Point));
@@ -1666,7 +1688,7 @@ namespace HaulBuilder
 
         /// <summary>
         /// Renders a consecutive route range from one connected lifecycle with
-        /// cut runs in red, fill runs in blue, and numbered route markers.
+        /// cut runs in red, fill runs in blue, blade-up gaps in amber, and numbered route markers.
         /// </summary>
         /// <param name="Lifecycle">Final connected guidance lifecycle.</param>
         /// <param name="Grid">Field grid used for projection.</param>
@@ -1722,6 +1744,35 @@ namespace HaulBuilder
                 .Select(Segment =>
                     (IReadOnlyList<(Double X, Double Y)>)Segment.Points)
                 .ToList();
+            List<IReadOnlyList<(Double X, Double Y)>> BladeUpRuns =
+                new List<IReadOnlyList<(Double X, Double Y)>>();
+            foreach (Int32 RouteNumber in RouteNumbers.OrderBy(Value => Value))
+            {
+                // A gap between two cuts is blade-up. The haul onward to the fill is not.
+                List<LifecyclePlanner.Segment> Owned = Segments
+                    .Where(Segment => Segment.RouteNumber == RouteNumber)
+                    .ToList();
+                Boolean SeenCut = false;
+                for (Int32 Index = 0; Index < Owned.Count; Index += 1)
+                {
+                    LifecyclePlanner.Segment Segment = Owned[Index];
+                    if (Segment.Phase == LifecyclePlanner.Phase.Cut)
+                    {
+                        SeenCut = true;
+                    }
+
+                    Boolean Gap = SeenCut
+                        && ((Segment.Phase == LifecyclePlanner.Phase.Transit)
+                            || (Segment.Phase == LifecyclePlanner.Phase.TransitToNextCut))
+                        && (Segment.Points.Count >= 2)
+                        && (NextWorkPhase(Owned, Index) == LifecyclePlanner.Phase.Cut);
+                    if (Gap)
+                    {
+                        BladeUpRuns.Add(Segment.Points);
+                    }
+                }
+            }
+
             List<(Double X, Double Y)> RoutePoints = Segments
                 .SelectMany(Segment => Segment.Points)
                 .ToList();
@@ -1759,7 +1810,34 @@ namespace HaulBuilder
                 Markers,
                 DrawDirectionArrows: true,
                 DirectionArrowSpacingM: 6.0 * Grid.GridSizeM,
-                Surface: Surface);
+                Surface: Surface,
+                BladeUpRuns: BladeUpRuns);
+        }
+
+        /// <summary>
+        /// The next cut, fill, or grade after this segment.
+        /// </summary>
+        /// <param name="Owned">One haul's segments, in drive order.</param>
+        /// <param name="Index">The segment just considered.</param>
+        /// <returns>The next work phase, or End when the haul has no more work.</returns>
+        private static LifecyclePlanner.Phase NextWorkPhase
+            (
+            List<LifecyclePlanner.Segment> Owned,
+            Int32 Index
+            )
+        {
+            for (Int32 Next = Index + 1; Next < Owned.Count; Next += 1)
+            {
+                LifecyclePlanner.Phase Phase = Owned[Next].Phase;
+                if ((Phase == LifecyclePlanner.Phase.Cut)
+                    || (Phase == LifecyclePlanner.Phase.Fill)
+                    || (Phase == LifecyclePlanner.Phase.Grade))
+                {
+                    return Phase;
+                }
+            }
+
+            return LifecyclePlanner.Phase.End;
         }
 
         /// <summary>

@@ -77,12 +77,19 @@ namespace HaulBuilder
                 for (Int32 Bx = 0; Bx < Grid.Width; Bx += 1)
                 {
                     if (!Grid.Valid[By, Bx]) continue;
+                    // A road cell is cut and filled to the road tolerance. The grade band stays on open field.
+                    Double Band = ToleranceM;
+                    if (SmallLoadRules.IsRoadCell(By, Bx) && (SmallLoadRules.RoadToleranceM > 0.0))
+                    {
+                        Band = SmallLoadRules.RoadToleranceM;
+                    }
+
                     Double DeltaM = Grid.Existing[By, Bx] - Grid.Target[By, Bx];
-                    if (DeltaM > ToleranceM)
+                    if (DeltaM > Band)
                     {
                         Cut[By, Bx] = DeltaM;
                     }
-                    else if (DeltaM < -ToleranceM)
+                    else if (DeltaM < -Band)
                     {
                         Fill[By, Bx] = -DeltaM;
                     }
@@ -545,7 +552,13 @@ namespace HaulBuilder
                 return false;
             }
             Double DeltaM = this.Grid.Existing[By, Bx] - this.Grid.Target[By, Bx];
-            Double Room = this.ToleranceM - DeltaM;
+            Double Band = this.ToleranceM;
+            if (SmallLoadRules.IsRoadCell(By, Bx) && (SmallLoadRules.RoadToleranceM > 0.0))
+            {
+                Band = SmallLoadRules.RoadToleranceM;
+            }
+
+            Double Room = Band - DeltaM;
             if (Room < 0.0)
             {
                 Room = 0.0;

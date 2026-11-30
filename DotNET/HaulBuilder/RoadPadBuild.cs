@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 
 namespace HaulBuilder
 {
@@ -2780,8 +2781,9 @@ namespace HaulBuilder
             Double ToleranceM = Options.ToleranceMm / Constants.MILLIMETERS_PER_METER;
             Double[,] Elevation = (Double[,])Grid.Existing.Clone();
             ApplyPasses(Elevation, Passes);
-            if (Surface.StagePasses != null)
+            if ((Surface.StagePasses != null) && !StagePassesAlreadyListed(Passes, Surface.StagePasses))
             {
+                // During the search the road trips are still beside the list. After they are inserted, applying them again would dig the pan twice.
                 ApplyPasses(Elevation, Surface.StagePasses);
             }
 
@@ -2826,6 +2828,7 @@ namespace HaulBuilder
 
                 if (!OffDesign || (Donors.Count == 0) || (Holes.Count == 0))
                 {
+                    // On design, or one side of the balance is gone. Another trip cannot close what is left.
                     break;
                 }
 
@@ -2937,6 +2940,184 @@ namespace HaulBuilder
         }
 
         /// <summary>
+        /// True when the road trips are already in the pass list, so a second apply would move that soil twice.
+        /// </summary>
+        /// <param name="Passes">Passes about to be applied.</param>
+        /// <param name="StagePasses">Road trips.</param>
+        /// <returns>True when any road trip is already listed.</returns>
+        private static Boolean StagePassesAlreadyListed
+            (
+            List<Pass> Passes,
+            List<Pass> StagePasses
+            )
+        {
+            if ((Passes == null) || (StagePasses == null) || (StagePasses.Count == 0))
+            {
+                return false;
+            }
+
+            HashSet<Pass> Listed = new HashSet<Pass>(Passes);
+            for (Int32 Index = 0; Index < StagePasses.Count; Index += 1)
+            {
+                if (Listed.Contains(StagePasses[Index]))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Brings field cells back onto the design before the finish check.
+        /// High cells lose fill. Low cells lose cut. The check's comparison is unchanged.
+        /// </summary>
+        /// <param name="Survey">Ground the passes are applied to. This is the finish check's starting elevation.</param>
+        /// <param name="Grid">Valid mask and grid size.</param>
+        /// <param name="Surface">Field design, pan, blade moves, and the excluded mask.</param>
+        /// <param name="Passes">Passes whose cut and fill depths are changed in place.</param>
+        /// <param name="ToleranceM">Finish tolerance in metres. Cells outside it are brought back to the design.</param>
+        internal static void TrimExcessFill
+            (
+            Double[,] Survey,
+            Grid Grid,
+            RoadPadSurface Surface,
+            IList<Pass> Passes,
+            Double ToleranceM
+            )
+        {
+            if ((Grid == null) || (Surface == null) || (Passes == null) || (Survey == null))
+            {
+                return;
+            }
+
+            // Same elevation the finish check builds, so a cell it would reject is the cell we edit.
+            Double[,] Elevation = (Double[,])Survey.Clone();
+            ApplyPasses(Elevation, new List<Pass>(Passes));
+            ApplyCells(Elevation, Surface.BladeCuts, -1.0);
+            ApplyCells(Elevation, Surface.BladeFills, 1.0);
+            for (Int32 By = 0; By < Grid.Height; By += 1)
+            {
+                for (Int32 Bx = 0; Bx < Grid.Width; Bx += 1)
+                {
+                    if (!Grid.Valid[By, Bx] || Surface.Excluded[By, Bx])
+                    {
+                        continue;
+                    }
+
+                    // Open ends are not required to meet the pan. Field cells are.
+                    Boolean Pan = Surface.PanM[By, Bx] > LIFT_EPSILON_M;
+                    if (Pan && Surface.OpenEnd[By, Bx])
+                    {
+                        continue;
+                    }
+
+                    Double Target = Pan
+                        ? (Surface.FieldDesignM[By, Bx] + Surface.PanM[By, Bx])
+                        : Surface.FieldDesignM[By, Bx];
+                    Double Off = Elevation[By, Bx] - Target;
+                    if (Math.Abs(Off) <= (ToleranceM + FINISH_COMPARE_SLACK_M))
+                    {
+                        continue;
+                    }
+
+                    if (Off > 0.0)
+                    {
+                        // Extra fill still fails the check. Take it off the passes, then the blade.
+                        Double Left = Off;
+                        Left = ShavePassDepth(Passes, Bx, By, Left, false);
+                        if (Left > 1e-6)
+                        {
+                            ShaveListDepth(Surface.BladeFills, Bx, By, Left);
+                        }
+                    }
+                    else
+                    {
+                        // A cell left below the design is the same failure. Give the cut back.
+                        Double Left = -Off;
+                        Left = ShavePassDepth(Passes, Bx, By, Left, true);
+                        if (Left > 1e-6)
+                        {
+                            ShaveListDepth(Surface.BladeCuts, Bx, By, Left);
+                        }
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Removes depth from cut or fill cells, starting at the last pass.
+        /// </summary>
+        /// <param name="Passes">Passes to edit.</param>
+        /// <param name="Bx">Column.</param>
+        /// <param name="By">Row.</param>
+        /// <param name="AmountM">Depth to remove, in metres.</param>
+        /// <param name="Cut">True to reduce cut. False to reduce fill.</param>
+        /// <returns>Depth that could not be removed.</returns>
+        private static Double ShavePassDepth
+            (
+            IList<Pass> Passes,
+            Int32 Bx,
+            Int32 By,
+            Double AmountM,
+            Boolean Cut
+            )
+        {
+            Double Left = AmountM;
+            for (Int32 Index = Passes.Count - 1; (Index >= 0) && (Left > 1e-6); Index -= 1)
+            {
+                Pass Trip = Passes[Index];
+                if (Trip == null)
+                {
+                    continue;
+                }
+
+                List<((Int32 Bx, Int32 By) Cell, Double DepthM)> Cells = Cut ? Trip.CutCells : Trip.FillCells;
+                Left = ShaveListDepth(Cells, Bx, By, Left);
+            }
+
+            return Left;
+        }
+
+        /// <summary>
+        /// Removes depth from one cell on a cut or fill list.
+        /// </summary>
+        /// <param name="Cells">Cell depths to edit. Null is ignored.</param>
+        /// <param name="Bx">Column.</param>
+        /// <param name="By">Row.</param>
+        /// <param name="AmountM">Depth to remove, in metres.</param>
+        /// <returns>Depth that could not be removed.</returns>
+        private static Double ShaveListDepth
+            (
+            List<((Int32 Bx, Int32 By) Cell, Double DepthM)> Cells,
+            Int32 Bx,
+            Int32 By,
+            Double AmountM
+            )
+        {
+            if (Cells == null)
+            {
+                return AmountM;
+            }
+
+            Double Left = AmountM;
+            for (Int32 CellIndex = Cells.Count - 1; (CellIndex >= 0) && (Left > 1e-6); CellIndex -= 1)
+            {
+                ((Int32 Bx, Int32 By) Cell, Double DepthM) Entry = Cells[CellIndex];
+                if ((Entry.Cell.Bx != Bx) || (Entry.Cell.By != By))
+                {
+                    continue;
+                }
+
+                Double Take = Math.Min(Entry.DepthM, Left);
+                Cells[CellIndex] = (Entry.Cell, Entry.DepthM - Take);
+                Left -= Take;
+            }
+
+            return Left;
+        }
+
+        /// <summary>
         /// Fails when a field cell finished off the design or a pan cell missed its pan target.
         /// Open ends and the well casing are not required to meet the pan.
         /// </summary>
@@ -2992,6 +3173,14 @@ namespace HaulBuilder
             Surface.FieldCellsOffDesign = HighCount;
             if (HighCount > 0)
             {
+                // The throw names one cell. The lines above it are the cells and the reserve that explain the miss.
+                Console.WriteLine(ExplainFinishMiss(
+                    Survey,
+                    Elevation,
+                    Grid,
+                    Surface,
+                    Passes,
+                    ToleranceM));
                 throw new InvalidOperationException(String.Format(
                     CultureInfo.InvariantCulture,
                     "A field cell is more than the finish tolerance from the design. {0} cells, worst {1:F1} mm at ({2}, {3}).",
@@ -3011,6 +3200,291 @@ namespace HaulBuilder
             if (Miss != null)
             {
                 throw new InvalidOperationException(Miss.FormatMessage());
+            }
+        }
+
+        /// <summary>
+        /// Describes the field cells the finish check rejected, and the road balance around them.
+        /// Cell (8, 0) is included even when it is not one of the worst.
+        /// </summary>
+        /// <param name="Survey">Existing ground before any pass.</param>
+        /// <param name="Elevation">Ground after every pass and the blade moves.</param>
+        /// <param name="Grid">Grid size and the valid mask.</param>
+        /// <param name="Surface">Design, pan, reserve, and the open-end and casing masks.</param>
+        /// <param name="Passes">Every pass, in drive order. The route number is the one-based index.</param>
+        /// <param name="ToleranceM">Finish tolerance in metres.</param>
+        /// <returns>The report.</returns>
+        private static String ExplainFinishMiss
+            (
+            Double[,] Survey,
+            Double[,] Elevation,
+            Grid Grid,
+            RoadPadSurface Surface,
+            IReadOnlyList<Pass> Passes,
+            Double ToleranceM
+            )
+        {
+            List<(Double AbsM, Double SignedM, Int32 Bx, Int32 By)> Misses =
+                new List<(Double AbsM, Double SignedM, Int32 Bx, Int32 By)>();
+            Int32 Below = 0;
+            Int32 Above = 0;
+            Double BelowBcy = 0.0;
+            Double AboveBcy = 0.0;
+            Double CutPer = Grid.AreaM2 * Constants.M3_TO_CY;
+            Double FillPer = CutPer * Grid.Compaction;
+            for (Int32 By = 0; By < Grid.Height; By += 1)
+            {
+                for (Int32 Bx = 0; Bx < Grid.Width; Bx += 1)
+                {
+                    if (!Grid.Valid[By, Bx] || Surface.Excluded[By, Bx] || (Surface.PanM[By, Bx] > LIFT_EPSILON_M))
+                    {
+                        continue;
+                    }
+
+                    Double Off = Elevation[By, Bx] - Surface.FieldDesignM[By, Bx];
+                    if (Off < -(ToleranceM + FINISH_COMPARE_SLACK_M))
+                    {
+                        Below += 1;
+                        BelowBcy += (-Off) * FillPer;
+                    }
+                    else if (Off > (ToleranceM + FINISH_COMPARE_SLACK_M))
+                    {
+                        Above += 1;
+                        AboveBcy += Off * CutPer;
+                    }
+
+                    if (Math.Abs(Off) > (ToleranceM + FINISH_COMPARE_SLACK_M))
+                    {
+                        Misses.Add((Math.Abs(Off), Off, Bx, By));
+                    }
+                }
+            }
+
+            Misses.Sort((Left, Right) => Right.AbsM.CompareTo(Left.AbsM));
+            List<(Int32 Bx, Int32 By)> Show = new List<(Int32 Bx, Int32 By)>();
+            Show.Add((8, 0));
+            Int32 Take = Math.Min(10, Misses.Count);
+            for (Int32 Index = 0; Index < Take; Index += 1)
+            {
+                (Int32 Bx, Int32 By) Cell = (Misses[Index].Bx, Misses[Index].By);
+                if ((Cell.Bx != 8) || (Cell.By != 0))
+                {
+                    Show.Add(Cell);
+                }
+            }
+
+            StringBuilder Text = new StringBuilder();
+            Text.AppendLine(String.Format(
+                CultureInfo.InvariantCulture,
+                "finish miss: {0} field cells, {1} below design ({2:F3} BCY), {3} above design ({4:F3} BCY)",
+                Misses.Count,
+                Below,
+                BelowBcy,
+                Above,
+                AboveBcy));
+            Text.AppendLine(String.Format(
+                CultureInfo.InvariantCulture,
+                "road/pad surplus {0:F3} BCY, surplus main stages left {1:F3} BCY, surplus main stages cut {2:F3} BCY",
+                Surface.RoadSurplusBcy,
+                Surface.SurplusRemainingBcy,
+                Surface.RoadSurplusBcy - Surface.SurplusRemainingBcy));
+            Text.AppendLine(String.Format(
+                CultureInfo.InvariantCulture,
+                "road/pad deficit {0:F3} BCY, deficit at road stage {1:F3} BCY, reserve size {2:F3} BCY, reserve at road stage {3:F3} BCY, reserve used {4:F3} BCY, unused reserve {5:F3} BCY",
+                Surface.RoadDeficitBcy,
+                Surface.DeficitRemainingBcy,
+                Surface.PanImportBcy,
+                Surface.ReserveAvailableBcy,
+                Surface.ReserveUsedBcy,
+                Surface.UnusedReserveBcy));
+            Text.AppendLine(String.Format(
+                CultureInfo.InvariantCulture,
+                "road-stage pan cut {0:F3} BCY, road-stage reserve cut {1:F3} BCY, field shift {2:F3} m",
+                Surface.RoadCellCutBcy,
+                Surface.FieldCutBcy,
+                Surface.FieldShiftM));
+            foreach ((Int32 Bx, Int32 By) Cell in Show)
+            {
+                if ((Cell.Bx < 0) || (Cell.By < 0) || (Cell.Bx >= Grid.Width) || (Cell.By >= Grid.Height) || !Grid.Valid[Cell.By, Cell.Bx])
+                {
+                    Text.AppendLine("cell (" + Cell.Bx.ToString(CultureInfo.InvariantCulture) + ", " + Cell.By.ToString(CultureInfo.InvariantCulture) + ") is not a valid cell");
+                    continue;
+                }
+
+                Double PanTarget = Surface.FieldDesignM[Cell.By, Cell.Bx] + Surface.PanM[Cell.By, Cell.Bx];
+                Text.AppendLine(String.Format(
+                    CultureInfo.InvariantCulture,
+                    "cell ({0},{1}) {2} gridEdge={3} openEnd={4} existing {5:F3} fieldDesign {6:F3} panTarget {7:F3} finishedTarget {8:F3} final {9:F3} off {10:F1} mm reserve {11:F3} m",
+                    Cell.Bx,
+                    Cell.By,
+                    CellRole(Surface, Cell.Bx, Cell.By),
+                    OnGridEdge(Grid, Cell.Bx, Cell.By) ? "yes" : "no",
+                    Surface.OpenEnd[Cell.By, Cell.Bx] ? "yes" : "no",
+                    Survey[Cell.By, Cell.Bx],
+                    Surface.FieldDesignM[Cell.By, Cell.Bx],
+                    PanTarget,
+                    Surface.FinalDesignM[Cell.By, Cell.Bx],
+                    Elevation[Cell.By, Cell.Bx],
+                    (Elevation[Cell.By, Cell.Bx] - Surface.FieldDesignM[Cell.By, Cell.Bx]) * Constants.MILLIMETERS_PER_METER,
+                    Surface.ReservedDepthM[Cell.By, Cell.Bx]));
+                Boolean Touched = false;
+                if (Passes != null)
+                {
+                    for (Int32 Index = 0; Index < Passes.Count; Index += 1)
+                    {
+                        Pass Trip = Passes[Index];
+                        if (Trip == null)
+                        {
+                            continue;
+                        }
+
+                        Touched |= AppendTouch(Text, Trip.CutCells, Cell.Bx, Cell.By, Index + 1, Trip, "cut");
+                        Touched |= AppendTouch(Text, Trip.FillCells, Cell.Bx, Cell.By, Index + 1, Trip, "fill");
+                    }
+                }
+
+                AppendBlade(Text, Surface.BladeCuts, Cell.Bx, Cell.By, "blade cut");
+                AppendBlade(Text, Surface.BladeFills, Cell.Bx, Cell.By, "blade fill");
+                if (!Touched)
+                {
+                    Text.AppendLine("  no pass cut or filled this cell");
+                }
+            }
+
+            return Text.ToString();
+        }
+
+        /// <summary>
+        /// Names the works a cell belongs to. A pan cell is a road or a pad.
+        /// A field cell that still holds reserved depth is reserve. The casing is excluded from the finish check.
+        /// </summary>
+        /// <param name="Surface">Ownership, pan, and reserve.</param>
+        /// <param name="Bx">Column.</param>
+        /// <param name="By">Row.</param>
+        /// <returns>casing, pad, road, reserve, or field.</returns>
+        private static String CellRole
+            (
+            RoadPadSurface Surface,
+            Int32 Bx,
+            Int32 By
+            )
+        {
+            if (Surface.Excluded[By, Bx])
+            {
+                return "casing";
+            }
+
+            if (Surface.PanM[By, Bx] > LIFT_EPSILON_M)
+            {
+                return Surface.OwnerIsPad[By, Bx] ? "pad" : "road";
+            }
+
+            if (Surface.ReservedDepthM[By, Bx] > LIFT_EPSILON_M)
+            {
+                return "reserve";
+            }
+
+            return "field";
+        }
+
+        /// <summary>True when the cell sits on the outer row or column of the grid.</summary>
+        /// <param name="Grid">Grid size.</param>
+        /// <param name="Bx">Column.</param>
+        /// <param name="By">Row.</param>
+        /// <returns>True on the border.</returns>
+        private static Boolean OnGridEdge
+            (
+            Grid Grid,
+            Int32 Bx,
+            Int32 By
+            )
+        {
+            return (Bx == 0) || (By == 0) || (Bx == (Grid.Width - 1)) || (By == (Grid.Height - 1));
+        }
+
+        /// <summary>
+        /// Writes one line for each time a pass cuts or fills the cell.
+        /// </summary>
+        /// <param name="Text">Report.</param>
+        /// <param name="Cells">Cut or fill cells on the pass.</param>
+        /// <param name="Bx">Column.</param>
+        /// <param name="By">Row.</param>
+        /// <param name="RouteNumber">One-based pass index.</param>
+        /// <param name="Trip">Pass that owns the cells.</param>
+        /// <param name="Action">cut or fill.</param>
+        /// <returns>True when the cell was on this list.</returns>
+        private static Boolean AppendTouch
+            (
+            StringBuilder Text,
+            List<((Int32 Bx, Int32 By) Cell, Double DepthM)> Cells,
+            Int32 Bx,
+            Int32 By,
+            Int32 RouteNumber,
+            Pass Trip,
+            String Action
+            )
+        {
+            if (Cells == null)
+            {
+                return false;
+            }
+
+            Boolean Found = false;
+            for (Int32 Index = 0; Index < Cells.Count; Index += 1)
+            {
+                ((Int32 Bx, Int32 By) Cell, Double DepthM) Entry = Cells[Index];
+                if ((Entry.Cell.Bx != Bx) || (Entry.Cell.By != By) || (Entry.DepthM <= LIFT_EPSILON_M))
+                {
+                    continue;
+                }
+
+                Found = true;
+                Text.AppendLine(String.Format(
+                    CultureInfo.InvariantCulture,
+                    "  {0} route {1} stage {2} depth {3:F3} m finishing {4}",
+                    Action,
+                    RouteNumber,
+                    Trip.Stage,
+                    Entry.DepthM,
+                    Trip.Finishing ? "yes" : "no"));
+            }
+
+            return Found;
+        }
+
+        /// <summary>Writes blade moves on one cell. These are not passes.</summary>
+        /// <param name="Text">Report.</param>
+        /// <param name="Cells">Blade cuts or fills.</param>
+        /// <param name="Bx">Column.</param>
+        /// <param name="By">Row.</param>
+        /// <param name="Action">blade cut or blade fill.</param>
+        private static void AppendBlade
+            (
+            StringBuilder Text,
+            List<((Int32 Bx, Int32 By) Cell, Double DepthM)> Cells,
+            Int32 Bx,
+            Int32 By,
+            String Action
+            )
+        {
+            if (Cells == null)
+            {
+                return;
+            }
+
+            for (Int32 Index = 0; Index < Cells.Count; Index += 1)
+            {
+                ((Int32 Bx, Int32 By) Cell, Double DepthM) Entry = Cells[Index];
+                if ((Entry.Cell.Bx != Bx) || (Entry.Cell.By != By))
+                {
+                    continue;
+                }
+
+                Text.AppendLine(String.Format(
+                    CultureInfo.InvariantCulture,
+                    "  {0} depth {1:F3} m",
+                    Action,
+                    Entry.DepthM));
             }
         }
 

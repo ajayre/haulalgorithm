@@ -334,8 +334,11 @@ namespace HaulBuilder
                                         PassIndex + 1,
                                         FailureReason));
                             }
-                            // The turn does not fit. Keep the strip and join it straight.
-                            AppendDirectJoin(Segments, Current.Value, CutEntry, Phase.TransitToNextCut);
+                            // A straight chord arrives on its own heading, not the lineup's.
+                            // Leave the field for this one join so the turn can meet the lineup.
+                            AppendRibbonJoin(
+                                Segments, ref ManualAssistCount, Current.Value, CutEntry,
+                                Phase.TransitToNextCut, MinimumRadiusM, SampleSpacingM, Field);
                         }
                     }
                     if (!Current.HasValue)
@@ -378,7 +381,9 @@ namespace HaulBuilder
                                         PassIndex + 1,
                                         FailureReason));
                             }
-                            AppendDirectJoin(Segments, Current.Value, FillEntry, Phase.Transit);
+                            AppendRibbonJoin(
+                                Segments, ref ManualAssistCount, Current.Value, FillEntry,
+                                Phase.Transit, MinimumRadiusM, SampleSpacingM, Field);
                         }
                     }
                     AppendWorkSequence(Segments, LifecycleFill, Phase.LineupFill,
@@ -412,7 +417,9 @@ namespace HaulBuilder
                                         PassIndex + 1,
                                         FailureReason));
                             }
-                            AppendDirectJoin(Segments, Current.Value, GradeEntry, Phase.TurnToGrade);
+                            AppendRibbonJoin(
+                                Segments, ref ManualAssistCount, Current.Value, GradeEntry,
+                                Phase.TurnToGrade, MinimumRadiusM, SampleSpacingM, Field);
                         }
                     }
                     Boolean GradeRunsAppended = CanRetraceFillConnectors(LifecycleFill)
@@ -492,8 +499,244 @@ namespace HaulBuilder
                 End.RouteNumber = Passes.Count;
                 Segments.Add(End);
             }
+            // The coverage opener samples a different grid from the check, so a
+            // corner can still fail after it. This pass uses the check's samples.
+            OpenBladeDownBends(Segments, MinimumRadiusM);
+            // A grade can end facing the opposite way from the next cut. A missing turn is a heading jump.
+            CloseHeadingGaps(Segments, MinimumRadiusM, SampleSpacingM, Field);
             return new Result(true, Segments, ManualAssistCount,
                 TotalDistance(Segments), String.Empty);
+        }
+
+        /// <summary>
+        /// Opens a polyline the drivability sample rejects, including a transit.
+        /// Endpoints stay. A path that is already legal is left as drawn.
+        /// </summary>
+        /// <param name="Segments">Lifecycle segments, in drive order.</param>
+        /// <param name="RadiusM">Minimum turning radius in metres.</param>
+        private static void OpenBladeDownBends
+            (
+            List<Segment> Segments,
+            Double RadiusM
+            )
+        {
+            if ((Segments == null) || !(RadiusM > 0.0))
+            {
+                return;
+            }
+
+            for (Int32 Index = 0; Index < Segments.Count; Index += 1)
+            {
+                Segment Segment = Segments[Index];
+                if ((Segment.Points == null) || (Segment.Points.Count < 3))
+                {
+                    continue;
+                }
+
+                // Copy first. The point list can be shared with another segment.
+                List<(Double X, Double Y)> Opened = DrivabilityCheck.OpenUntilDrivable(
+                    new List<(Double X, Double Y)>(Segment.Points),
+                    RadiusM);
+                if (SamePolyline(Segment.Points, Opened))
+                {
+                    continue;
+                }
+
+                Segments[Index] = new Segment(
+                    Segment.Phase,
+                    Segment.BladeDown,
+                    Opened,
+                    Segment.Loaded)
+                {
+                    RouteNumber = Segment.RouteNumber,
+                };
+            }
+        }
+
+        /// <summary>
+        /// Reports whether two polylines are the same path.
+        /// </summary>
+        /// <param name="Left">Points already on the segment.</param>
+        /// <param name="Right">Points the opener returned.</param>
+        /// <returns>True when every point matches.</returns>
+        private static Boolean SamePolyline
+            (
+            List<(Double X, Double Y)> Left,
+            List<(Double X, Double Y)> Right
+            )
+        {
+            if ((Left == null) || (Right == null) || (Left.Count != Right.Count))
+            {
+                return false;
+            }
+
+            for (Int32 Index = 0; Index < Left.Count; Index += 1)
+            {
+                if ((Math.Abs(Left[Index].X - Right[Index].X) > 1e-9)
+                    || (Math.Abs(Left[Index].Y - Right[Index].Y) > 1e-9))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        /// <summary>
+        /// Inserts a turning connector where two driven segments meet at more than the heading-jump limit.
+        /// The haul stays on the path it already has. Only a join the drivability check would reject is filled in.
+        /// </summary>
+        /// <param name="Segments">Lifecycle segments, in drive order.</param>
+        /// <param name="MinimumRadiusM">Tightest blade-down radius, in metres.</param>
+        /// <param name="SampleSpacingM">Connector sample spacing, in metres.</param>
+        /// <param name="Field">Field the connector may leave when that is allowed.</param>
+        internal static void CloseHeadingGaps
+            (
+            List<Segment> Segments,
+            Double MinimumRadiusM,
+            Double SampleSpacingM,
+            Grid Field
+            )
+        {
+            List<Int32> Sampled = new List<Int32>();
+            for (Int32 Index = 0; Index < Segments.Count; Index += 1)
+            {
+                Segment Segment = Segments[Index];
+                if ((Segment.RouteNumber <= 0) || (Segment.Points == null) || (Segment.Points.Count < 2))
+                {
+                    continue;
+                }
+
+                if (PolylineLength(Segment.Points) < 0.05)
+                {
+                    continue;
+                }
+
+                Sampled.Add(Index);
+            }
+
+            // Walk backwards so an insert does not skip the next pair.
+            for (Int32 Pair = Sampled.Count - 1; Pair >= 1; Pair -= 1)
+            {
+                Segment Before = Segments[Sampled[Pair - 1]];
+                Segment After = Segments[Sampled[Pair]];
+                // Same chord the drivability check rejects. A smaller kink is already legal.
+                if (!DrivabilityCheck.JoinsWithHeadingJump(Before.Points, After.Points))
+                {
+                    continue;
+                }
+
+                Double Leave = CompassOf(Before.Points, false);
+                Double Arrive = CompassOf(After.Points, true);
+                (Double X, Double Y) From = Before.Points[Before.Points.Count - 1];
+                (Double X, Double Y) To = After.Points[0];
+                TransitPlanner.Result Transit = TransitPlanner.Connect(
+                    new ConnectorPlanner.Pose(From.X, From.Y, Leave),
+                    new ConnectorPlanner.Pose(To.X, To.Y, Arrive),
+                    MinimumRadiusM,
+                    SampleSpacingM,
+                    Field,
+                    EdgeAllowanceM: Field.GridSizeM,
+                    AllowForwardDetour: true);
+                if (!Transit.Success || (Transit.Points == null) || (Transit.Points.Count < 2)
+                    || DrivabilityCheck.JoinsWithHeadingJump(Before.Points, Transit.Points)
+                    || DrivabilityCheck.JoinsWithHeadingJump(Transit.Points, After.Points))
+                {
+                    // The in-field turn cannot arrive on the lineup. One join may leave.
+                    using (GuidanceOptions.PushAllowLeaveField(true))
+                    {
+                        Transit = TransitPlanner.Connect(
+                            new ConnectorPlanner.Pose(From.X, From.Y, Leave),
+                            new ConnectorPlanner.Pose(To.X, To.Y, Arrive),
+                            MinimumRadiusM,
+                            SampleSpacingM,
+                            Field,
+                            EdgeAllowanceM: Field.GridSizeM,
+                            AllowForwardDetour: true);
+                    }
+                }
+
+                if (!Transit.Success || (Transit.Points == null) || (Transit.Points.Count < 2))
+                {
+                    continue;
+                }
+
+                if (PolylineLength(Transit.Points) < 0.05)
+                {
+                    continue;
+                }
+
+                // A connector that still jumps at either end would not clear the check.
+                if (DrivabilityCheck.JoinsWithHeadingJump(Before.Points, Transit.Points)
+                    || DrivabilityCheck.JoinsWithHeadingJump(Transit.Points, After.Points))
+                {
+                    continue;
+                }
+
+                Segment Join = new Segment(Phase.TransitToNextCut, false, Transit.Points);
+                Join.RouteNumber = After.RouteNumber;
+                Segments.Insert(Sampled[Pair], Join);
+            }
+        }
+
+        /// <summary>
+        /// Compass bearing of the first or last chord. North is 0 and east is 90, matching the connector poses.
+        /// </summary>
+        /// <param name="Points">Polyline with at least two points.</param>
+        /// <param name="Arrival">True for the first chord. False for the last chord.</param>
+        /// <returns>Compass degrees, 0 to 360.</returns>
+        private static Double CompassOf
+            (
+            List<(Double X, Double Y)> Points,
+            Boolean Arrival
+            )
+        {
+            // The same half-metre look the drivability check uses. A one-point stub is not the heading.
+            Int32 From;
+            Int32 To;
+            if (Arrival)
+            {
+                Double Run = 0.0;
+                To = 1;
+                while ((To < (Points.Count - 1)) && (Run < 0.5))
+                {
+                    Double StepX = Points[To].X - Points[To - 1].X;
+                    Double StepY = Points[To].Y - Points[To - 1].Y;
+                    Run += Math.Sqrt((StepX * StepX) + (StepY * StepY));
+                    if (Run >= 0.5)
+                    {
+                        break;
+                    }
+
+                    To += 1;
+                }
+
+                From = 0;
+            }
+            else
+            {
+                Double Back = 0.0;
+                From = Points.Count - 2;
+                while ((From > 0) && (Back < 0.5))
+                {
+                    Double StepX = Points[From + 1].X - Points[From].X;
+                    Double StepY = Points[From + 1].Y - Points[From].Y;
+                    Back += Math.Sqrt((StepX * StepX) + (StepY * StepY));
+                    if (Back >= 0.5)
+                    {
+                        break;
+                    }
+
+                    From -= 1;
+                }
+
+                To = Points.Count - 1;
+            }
+
+            Double Dx = Points[To].X - Points[From].X;
+            Double Dy = Points[To].Y - Points[From].Y;
+            Double Compass = (Math.Atan2(Dx, Dy) * 180.0 / Math.PI) + 360.0;
+            return Compass % 360.0;
         }
 
         /// <summary>
@@ -657,7 +900,7 @@ namespace HaulBuilder
             if (!Sequence.Success || (Sequence.Runs.Count <= 1)) return Sequence;
             if (Sequence.Runs.Count > CUT_CORRIDOR_EXACT_RUN_LIMIT)
             {
-                return CompactAdjacentCutRuns(Sequence, SampleSpacingM, Field);
+                return CompactAdjacentCutRuns(Sequence, MinimumRadiusM, SampleSpacingM, Field);
             }
 
             Int32 RunCount = Sequence.Runs.Count;
@@ -785,7 +1028,7 @@ namespace HaulBuilder
             }
             if (BestIndex < 0)
             {
-                return CompactAdjacentCutRuns(Sequence, SampleSpacingM, Field);
+                return CompactAdjacentCutRuns(Sequence, MinimumRadiusM, SampleSpacingM, Field);
             }
 
             List<(Int32 Index, Int32 Orientation)> OrderedStates =
@@ -821,7 +1064,7 @@ namespace HaulBuilder
             }
             if (!HasDirectBridge)
             {
-                return CompactAdjacentCutRuns(Sequence, SampleSpacingM, Field);
+                return CompactAdjacentCutRuns(Sequence, MinimumRadiusM, SampleSpacingM, Field);
             }
 
             List<RunSequencer.SequencedRun> OrderedRuns =
@@ -833,8 +1076,14 @@ namespace HaulBuilder
                     Options[State.Index, State.Orientation];
                 Boolean DirectEntry = (Index > 0) && IsCorridorBridge(Connectors[Index - 1]);
                 Boolean DirectExit = (Index < Connectors.Count) && IsCorridorBridge(Connectors[Index]);
-                OrderedRuns.Add(WithInternalCutPoses(Source, DirectEntry, DirectExit));
+                // The bridge length is the room the two lineups have to share.
+                Double EntryGapM = DirectEntry ? Connectors[Index - 1].LengthM : 0.0;
+                Double ExitGapM = DirectExit ? Connectors[Index].LengthM : 0.0;
+                OrderedRuns.Add(WithInternalCutPoses(
+                    Source, DirectEntry, DirectExit, EntryGapM, ExitGapM));
             }
+            RetieLineupBridges(
+                OrderedRuns, Connectors, MinimumRadiusM, SampleSpacingM, Field);
             return BuildCutSequenceResult(OrderedRuns, Connectors);
         }
 
@@ -842,6 +1091,7 @@ namespace HaulBuilder
         private static RunSequencer.Result CompactAdjacentCutRuns
             (
             RunSequencer.Result Sequence,
+            Double MinimumRadiusM,
             Double SampleSpacingM,
             Grid Field
             )
@@ -870,7 +1120,10 @@ namespace HaulBuilder
                 RunSequencer.SequencedRun Source = Sequence.Runs[Index];
                 Boolean DirectEntry = (Index > 0) && (DirectBridges[Index - 1] != null);
                 Boolean DirectExit = (Index < TransitionCount) && (DirectBridges[Index] != null);
-                Runs.Add(WithInternalCutPoses(Source, DirectEntry, DirectExit));
+                Double EntryGapM = DirectEntry ? DirectBridges[Index - 1].LengthM : 0.0;
+                Double ExitGapM = DirectExit ? DirectBridges[Index].LengthM : 0.0;
+                Runs.Add(WithInternalCutPoses(
+                    Source, DirectEntry, DirectExit, EntryGapM, ExitGapM));
             }
 
             List<TransitPlanner.Result> Connectors =
@@ -881,6 +1134,7 @@ namespace HaulBuilder
                     DirectBridges[Index] ?? Sequence.Connectors[Index];
                 Connectors.Add(Connector);
             }
+            RetieLineupBridges(Runs, Connectors, MinimumRadiusM, SampleSpacingM, Field);
             return BuildCutSequenceResult(Runs, Connectors);
         }
 
@@ -948,26 +1202,159 @@ namespace HaulBuilder
         }
 
         /// <summary>
-        /// Executes the with internal cut poses operation.
+        /// Keeps a straight lineup on a blade-up piece.
+        /// The lineup is clipped to half the gap so the two pieces do not run through each other.
         /// </summary>
-        /// <param name="Source">The source used by the operation.</param>
-        /// <param name="DirectEntry">The direct entry used by the operation.</param>
-        /// <param name="DirectExit">The direct exit used by the operation.</param>
-        /// <returns>The resulting with internal cut poses.</returns>
-
+        /// <param name="Source">The sequenced piece.</param>
+        /// <param name="DirectEntry">True when a corridor bridge arrives at this piece.</param>
+        /// <param name="DirectExit">True when a corridor bridge leaves this piece.</param>
+        /// <param name="EntryGapM">Length of the bridge into this piece, in metres.</param>
+        /// <param name="ExitGapM">Length of the bridge out of this piece, in metres.</param>
+        /// <returns>The piece with a straight lineup that fits the gap.</returns>
         private static RunSequencer.SequencedRun WithInternalCutPoses
             (
             RunSequencer.SequencedRun Source,
             Boolean DirectEntry,
-            Boolean DirectExit
-            ) => new RunSequencer.SequencedRun(
+            Boolean DirectExit,
+            Double EntryGapM,
+            Double ExitGapM
+            )
+        {
+            Double EntryKeep = Source.EntryLineupM;
+            ConnectorPlanner.Pose Entry = Source.EntryPose;
+            Double ExitKeep = Source.ExitLineupM;
+            ConnectorPlanner.Pose Exit = Source.ExitPose;
+            if (DirectEntry)
+            {
+                // A zero lineup here is what made the transit meet the cut on a kink.
+                EntryKeep = LineupThatFits(Source.EntryLineupM, EntryGapM);
+                Entry = PoseAlongRun(Source.Run, false, EntryKeep);
+            }
+
+            if (DirectExit)
+            {
+                ExitKeep = LineupThatFits(Source.ExitLineupM, ExitGapM);
+                Exit = PoseAlongRun(Source.Run, true, ExitKeep);
+            }
+
+            return new RunSequencer.SequencedRun(
                 Source.Run,
-                DirectEntry ? WorkStartPose(Source.Run) : Source.EntryPose,
-                DirectExit ? WorkEndPose(Source.Run) : Source.ExitPose,
-                DirectEntry ? 0.0 : Source.EntryLineupM,
-                DirectExit ? 0.0 : Source.ExitLineupM,
+                Entry,
+                Exit,
+                EntryKeep,
+                ExitKeep,
                 Source.StartCoverageShortfallM,
                 Source.EndCoverageShortfallM);
+        }
+
+        /// <summary>
+        /// Straight lineup that fits in half the gap.
+        /// A stored lineup of zero becomes a one-metre tangent when the gap has room for two of them.
+        /// </summary>
+        /// <param name="StoredM">Lineup the sequencer already chose, in metres.</param>
+        /// <param name="GapM">Gap to the next piece, in metres.</param>
+        /// <returns>Lineup length in metres. Zero only when the gap itself is shorter than a sample.</returns>
+        private static Double LineupThatFits
+            (
+            Double StoredM,
+            Double GapM
+            )
+        {
+            Double Room = Math.Max(0.0, GapM * Constants.HALF_SCALE);
+            // A jog shorter than two one-metre tangents is the join. Putting a
+            // lineup in it moves the pose off the work end and eats the jog.
+            if (Room < 1.0)
+            {
+                return 0.0;
+            }
+
+            // A stored zero stays a short tangent, not a machine-length spur.
+            Double Preferred = StoredM > 0.05 ? StoredM : 1.0;
+            return Math.Min(Preferred, Room);
+        }
+
+        /// <summary>
+        /// Pose a straight lineup away from a work end, along the run heading.
+        /// </summary>
+        /// <param name="Run">Work the lineup belongs to.</param>
+        /// <param name="AtEnd">True for the exit. False for the entry.</param>
+        /// <param name="DistanceM">Lineup length in metres.</param>
+        /// <returns>The lineup pose.</returns>
+        private static ConnectorPlanner.Pose PoseAlongRun
+            (
+            CoveragePlanner.Run Run,
+            Boolean AtEnd,
+            Double DistanceM
+            )
+        {
+            Double HeadingRad = Run.HeadingDeg * Math.PI / Constants.DEGREES_PER_HALF_TURN;
+            Double UnitX = Math.Sin(HeadingRad);
+            Double UnitY = Math.Cos(HeadingRad);
+            Double Sign = AtEnd ? 1.0 : -1.0;
+            Double X = AtEnd ? Run.EndXy.X : Run.StartXy.X;
+            Double Y = AtEnd ? Run.EndXy.Y : Run.StartXy.Y;
+            return new ConnectorPlanner.Pose(
+                X + (Sign * UnitX * DistanceM),
+                Y + (Sign * UnitY * DistanceM),
+                Run.HeadingDeg);
+        }
+
+        /// <summary>
+        /// Rebuilds a corridor bridge so it joins the lineup poses, not the work ends.
+        /// The lineup is drawn separately. A bridge that still starts at the work end would double it.
+        /// </summary>
+        /// <param name="Runs">Pieces with the restored lineups.</param>
+        /// <param name="Connectors">Bridges between those pieces. Corridor bridges are replaced.</param>
+        /// <param name="MinimumRadiusM">Turning-circle radius in metres.</param>
+        /// <param name="SampleSpacingM">Sample spacing in metres.</param>
+        /// <param name="Field">Field the bridge must stay inside.</param>
+        private static void RetieLineupBridges
+            (
+            List<RunSequencer.SequencedRun> Runs,
+            List<TransitPlanner.Result> Connectors,
+            Double MinimumRadiusM,
+            Double SampleSpacingM,
+            Grid Field
+            )
+        {
+            for (Int32 Index = 0; Index < Connectors.Count; Index += 1)
+            {
+                if (!IsCorridorBridge(Connectors[Index]))
+                {
+                    continue;
+                }
+
+                ConnectorPlanner.Pose From = Runs[Index].ExitPose;
+                ConnectorPlanner.Pose To = Runs[Index + 1].EntryPose;
+                TransitPlanner.Result? Bridge = TangentCorridorBridge(
+                    From,
+                    To,
+                    SampleSpacingM,
+                    Field);
+                if (Bridge != null)
+                {
+                    Connectors[Index] = Bridge;
+                    continue;
+                }
+
+                if (ConnectorMeets(Connectors[Index], From, To))
+                {
+                    continue;
+                }
+
+                TransitPlanner.Result Strict = TransitPlanner.Connect(
+                    From,
+                    To,
+                    MinimumRadiusM,
+                    SampleSpacingM,
+                    Field,
+                    EdgeAllowanceM: Field.GridSizeM);
+                if (Strict.Success)
+                {
+                    Connectors[Index] = Strict;
+                }
+            }
+        }
 
         /// <summary>
         /// Builds cut sequence result.
@@ -1047,35 +1434,17 @@ namespace HaulBuilder
             ) => Connector.Mode.Contains("CORRIDOR_BRIDGE", StringComparison.Ordinal);
 
         /// <summary>
-        /// Stops the last fill at its already retreated work endpoint so a grade
-        /// turnaround begins before an edge instead of consuming the exit lineup.
+        /// Keeps the last fill's exit lineup.
+        /// The grade turn starts after that straight. The old body parked the turn on the work end.
         /// </summary>
+        /// <param name="Sequence">Fill sequence whose last exit is left as sequenced.</param>
+        /// <returns>The same sequence.</returns>
         private static RunSequencer.Result StopFinalRunAtWorkEnd
             (
             RunSequencer.Result Sequence
             )
         {
-            List<RunSequencer.SequencedRun> Runs =
-                new List<RunSequencer.SequencedRun>(Sequence.Runs);
-            RunSequencer.SequencedRun Last = Runs[Runs.Count - 1];
-            Runs[Runs.Count - 1] = new RunSequencer.SequencedRun(
-                Last.Run,
-                Last.EntryPose,
-                new ConnectorPlanner.Pose(
-                    Last.Run.EndXy.X,
-                    Last.Run.EndXy.Y,
-                    Last.Run.HeadingDeg),
-                Last.EntryLineupM,
-                0.0,
-                Last.StartCoverageShortfallM,
-                Last.EndCoverageShortfallM);
-            return new RunSequencer.Result(
-                Sequence.Success,
-                Runs,
-                Sequence.Connectors,
-                Sequence.ConnectorDistanceM,
-                0.0,
-                Sequence.FailureReason);
+            return Sequence;
         }
 
         /// <summary>
@@ -1710,54 +2079,64 @@ namespace HaulBuilder
                 (Double X, Double Y) End = (
                     Original.Run.EndXy.X - (UnitX * CandidateRetreatM),
                     Original.Run.EndXy.Y - (UnitY * CandidateRetreatM));
-                ConnectorPlanner.Pose FillExit =
-                    new ConnectorPlanner.Pose(
-                        End.X,
-                        End.Y,
-                        Original.Run.HeadingDeg);
-                ConnectorPlanner.Pose GradeEntry =
-                    new ConnectorPlanner.Pose(
-                        End.X,
-                        End.Y,
-                        Original.Run.HeadingDeg + Constants.DEGREES_PER_HALF_TURN);
-                TransitPlanner.Result GradeTurn =
-                    TransitPlanner.Connect(
-                        FillExit,
-                        GradeEntry,
-                        MinimumRadiusM,
-                        SampleSpacingM,
-                        Field,
-                        EdgeAllowanceM: Field.GridSizeM,
-                        AllowForwardDetour: true);
-                if (!GradeTurn.Success)
+                // Prefer a straight past the dump. Fall back to the work end only when the bulb will not fit.
+                Double PreferredExitM = Original.ExitLineupM > 0.05
+                    ? Original.ExitLineupM
+                    : SmallLoadRules.EquipmentLengthM;
+                Double[] ExitKeeps = new Double[] { PreferredExitM, 0.0 };
+                foreach (Double ExitKeep in ExitKeeps)
                 {
-                    if (CandidateRetreatM >= MaximumRetreatM - Constants.NUMERIC_COMPARISON_TOLERANCE) break;
-                    continue;
+                    ConnectorPlanner.Pose FillExit =
+                        new ConnectorPlanner.Pose(
+                            End.X + (UnitX * ExitKeep),
+                            End.Y + (UnitY * ExitKeep),
+                            Original.Run.HeadingDeg);
+                    ConnectorPlanner.Pose GradeEntry =
+                        new ConnectorPlanner.Pose(
+                            FillExit.X,
+                            FillExit.Y,
+                            Original.Run.HeadingDeg + Constants.DEGREES_PER_HALF_TURN);
+                    TransitPlanner.Result GradeTurn =
+                        TransitPlanner.Connect(
+                            FillExit,
+                            GradeEntry,
+                            MinimumRadiusM,
+                            SampleSpacingM,
+                            Field,
+                            EdgeAllowanceM: Field.GridSizeM,
+                            AllowForwardDetour: true);
+                    if (!GradeTurn.Success)
+                    {
+                        continue;
+                    }
+
+                    CoveragePlanner.Run RetreatedRun =
+                        new CoveragePlanner.Run(
+                            Original.Run.Cells,
+                            Original.Run.StartXy,
+                            End,
+                            Original.Run.HeadingDeg,
+                            Original.Run.MaximumLateralErrorM,
+                            Original.Run.DrivePoints);
+                    Runs[Runs.Count - 1] =
+                        new RunSequencer.SequencedRun(
+                            RetreatedRun,
+                            Original.EntryPose,
+                            FillExit,
+                            Original.EntryLineupM,
+                            ExitKeep,
+                            Original.StartCoverageShortfallM,
+                            Original.EndCoverageShortfallM + CandidateRetreatM);
+                    return new RunSequencer.Result(
+                        true,
+                        Runs,
+                        Sequence.Connectors,
+                        Sequence.ConnectorDistanceM,
+                        Sequence.MinimumLineupM,
+                        String.Empty);
                 }
-                CoveragePlanner.Run RetreatedRun =
-                    new CoveragePlanner.Run(
-                        Original.Run.Cells,
-                        Original.Run.StartXy,
-                        End,
-                        Original.Run.HeadingDeg,
-                        Original.Run.MaximumLateralErrorM,
-                        Original.Run.DrivePoints);
-                Runs[Runs.Count - 1] =
-                    new RunSequencer.SequencedRun(
-                        RetreatedRun,
-                        Original.EntryPose,
-                        FillExit,
-                        Original.EntryLineupM,
-                        0.0,
-                        Original.StartCoverageShortfallM,
-                        Original.EndCoverageShortfallM + CandidateRetreatM);
-                return new RunSequencer.Result(
-                    true,
-                    Runs,
-                    Sequence.Connectors,
-                    Sequence.ConnectorDistanceM,
-                    Sequence.MinimumLineupM,
-                    String.Empty);
+
+                if (CandidateRetreatM >= MaximumRetreatM - Constants.NUMERIC_COMPARISON_TOLERANCE) break;
             }
             return Sequence;
         }
@@ -2042,14 +2421,88 @@ namespace HaulBuilder
             for (Int32 Index = 0; Index < ContinuousRuns.Count; Index += 1)
             {
                 RunSequencer.SequencedRun Source = ContinuousRuns[Index];
+                Double EntryKeep = Source.EntryLineupM;
+                ConnectorPlanner.Pose Entry = Source.EntryPose;
+                Double ExitKeep = Source.ExitLineupM;
+                ConnectorPlanner.Pose Exit = Source.ExitPose;
+                // A work-lane shift already starts on the shortened work end.
+                // A lineup here pulls the pose off that curve and the shift is lost.
+                Boolean WorkEntry = (Index > 0)
+                    && Connectors[Index - 1].Mode.Contains(
+                        "WORK_CORRIDOR",
+                        StringComparison.Ordinal);
+                Boolean WorkExit = (Index < (ContinuousRuns.Count - 1))
+                    && Connectors[Index].Mode.Contains(
+                        "WORK_CORRIDOR",
+                        StringComparison.Ordinal);
+                if ((Index > 0) && !WorkEntry)
+                {
+                    // Each dump piece keeps a straight into the work. The gap is shared with the piece behind it.
+                    EntryKeep = LineupThatFits(Source.EntryLineupM, Connectors[Index - 1].LengthM);
+                    Entry = PoseAlongRun(Source.Run, false, EntryKeep);
+                }
+
+                if ((Index < (ContinuousRuns.Count - 1)) && !WorkExit)
+                {
+                    ExitKeep = LineupThatFits(Source.ExitLineupM, Connectors[Index].LengthM);
+                    Exit = PoseAlongRun(Source.Run, true, ExitKeep);
+                }
+
                 Runs.Add(new RunSequencer.SequencedRun(
                     Source.Run,
-                    Index == 0 ? Source.EntryPose : WorkStartPose(Source.Run),
-                    WorkEndPose(Source.Run),
-                    Index == 0 ? Source.EntryLineupM : 0.0,
-                    0.0,
+                    Entry,
+                    Exit,
+                    EntryKeep,
+                    ExitKeep,
                     Source.StartCoverageShortfallM,
                     Source.EndCoverageShortfallM));
+            }
+
+            for (Int32 Index = 0; Index < Connectors.Count; Index += 1)
+            {
+                // The lane shift is already the tangent join. A later chord would replace it.
+                if (Connectors[Index].Mode.Contains(
+                    "WORK_CORRIDOR",
+                    StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                ConnectorPlanner.Pose From = Runs[Index].ExitPose;
+                ConnectorPlanner.Pose To = Runs[Index + 1].EntryPose;
+                TransitPlanner.Result? Bridge = TangentCorridorBridge(
+                    From,
+                    To,
+                    SampleSpacingM,
+                    Field);
+                if (Bridge != null)
+                {
+                    Connectors[Index] = Bridge;
+                    continue;
+                }
+
+                if (ConnectorMeets(Connectors[Index], From, To))
+                {
+                    continue;
+                }
+
+                TransitPlanner.Result Strict = TransitPlanner.Connect(
+                    From,
+                    To,
+                    MinimumRadiusM,
+                    SampleSpacingM,
+                    Field,
+                    EdgeAllowanceM: Field.GridSizeM);
+                if (Strict.Success)
+                {
+                    Connectors[Index] = Strict;
+                }
+            }
+
+            ConnectorDistanceM = 0.0;
+            foreach (TransitPlanner.Result Connector in Connectors)
+            {
+                ConnectorDistanceM += Connector.LengthM;
             }
 
             Double InboundM = 0.0;
@@ -2074,11 +2527,12 @@ namespace HaulBuilder
                     Incoming.Points, Runs, Field.GridSizeM);
             }
             RunSequencer.SequencedRun LastRun = Runs[Runs.Count - 1];
+            // The bulb starts at the end of the exit lineup, facing back along it.
             ConnectorPlanner.Pose GradeEntry =
                 new ConnectorPlanner.Pose(
-                    LastRun.Run.EndXy.X,
-                    LastRun.Run.EndXy.Y,
-                    LastRun.Run.HeadingDeg + Constants.DEGREES_PER_HALF_TURN);
+                    LastRun.ExitPose.X,
+                    LastRun.ExitPose.Y,
+                    LastRun.ExitPose.HeadingDeg + Constants.DEGREES_PER_HALF_TURN);
             TransitPlanner.Result GradeTurn =
                 TransitPlanner.Connect(
                     LastRun.ExitPose,
@@ -2088,7 +2542,52 @@ namespace HaulBuilder
                     Field,
                     EdgeAllowanceM: Field.GridSizeM,
                     AllowForwardDetour: true);
-            if (!GradeTurn.Success) return false;
+            if (!GradeTurn.Success)
+            {
+                // A long exit can leave no room for the bulb. Shorten it, and keep a straight when one still fits.
+                Double[] Shorter = new Double[]
+                {
+                    Math.Max(Field.GridSizeM, SampleSpacingM),
+                    0.0,
+                };
+                Boolean Fitted = false;
+                foreach (Double ExitKeep in Shorter)
+                {
+                    ConnectorPlanner.Pose ShorterExit = PoseAlongRun(LastRun.Run, true, ExitKeep);
+                    GradeEntry = new ConnectorPlanner.Pose(
+                        ShorterExit.X,
+                        ShorterExit.Y,
+                        ShorterExit.HeadingDeg + Constants.DEGREES_PER_HALF_TURN);
+                    GradeTurn = TransitPlanner.Connect(
+                        ShorterExit,
+                        GradeEntry,
+                        MinimumRadiusM,
+                        SampleSpacingM,
+                        Field,
+                        EdgeAllowanceM: Field.GridSizeM,
+                        AllowForwardDetour: true);
+                    if (!GradeTurn.Success)
+                    {
+                        continue;
+                    }
+
+                    Runs[Runs.Count - 1] = new RunSequencer.SequencedRun(
+                        LastRun.Run,
+                        LastRun.EntryPose,
+                        ShorterExit,
+                        LastRun.EntryLineupM,
+                        ExitKeep,
+                        LastRun.StartCoverageShortfallM,
+                        LastRun.EndCoverageShortfallM);
+                    Fitted = true;
+                    break;
+                }
+
+                if (!Fitted)
+                {
+                    return false;
+                }
+            }
             Double GradeTurnM = GradeTurn.LengthM
                 + (GradeTurn.OperatorAlignmentRequired
                     ? MANUAL_CONNECTOR_PENALTY_M
@@ -2109,6 +2608,75 @@ namespace HaulBuilder
                 0.0,
                 String.Empty);
             return true;
+        }
+
+        /// <summary>
+        /// Returns a straight corridor only when that chord meets both lineup headings.
+        /// A wider chord is a heading jump, so the caller keeps the lane shift.
+        /// </summary>
+        /// <param name="From">Pose the bridge has to leave.</param>
+        /// <param name="To">Pose the bridge has to arrive on.</param>
+        /// <param name="SampleSpacingM">Sample spacing in metres.</param>
+        /// <param name="Field">Field the chord must stay inside.</param>
+        /// <returns>The straight bridge, or null when the chord is not tangent.</returns>
+        private static TransitPlanner.Result? TangentCorridorBridge
+            (
+            ConnectorPlanner.Pose From,
+            ConnectorPlanner.Pose To,
+            Double SampleSpacingM,
+            Grid Field
+            )
+        {
+            if (Distance((From.X, From.Y), (To.X, To.Y)) <= 0.05)
+            {
+                return null;
+            }
+
+            TransitPlanner.Result? Bridge = BuildDirectCorridorBridge(
+                (From.X, From.Y),
+                (To.X, To.Y),
+                SampleSpacingM,
+                Field);
+            if (Bridge == null)
+            {
+                return null;
+            }
+
+            Double JoinLimitDeg =
+                DrivabilityCheck.HEADING_JUMP_RAD
+                * Constants.DEGREES_PER_HALF_TURN
+                / Math.PI;
+            Double ChordHeadingDeg = BearingDeg((From.X, From.Y), (To.X, To.Y));
+            if ((HeadingDifferenceDeg(From.HeadingDeg, ChordHeadingDeg) > JoinLimitDeg)
+                || (HeadingDifferenceDeg(ChordHeadingDeg, To.HeadingDeg) > JoinLimitDeg))
+            {
+                return null;
+            }
+
+            return Bridge;
+        }
+
+        /// <summary>
+        /// Reports whether a connector already starts and ends on the two poses.
+        /// </summary>
+        /// <param name="Connector">Bridge already planned for this gap.</param>
+        /// <param name="From">Pose the bridge has to leave.</param>
+        /// <param name="To">Pose the bridge has to arrive on.</param>
+        /// <returns>True when both ends sit on the poses.</returns>
+        private static Boolean ConnectorMeets
+            (
+            TransitPlanner.Result Connector,
+            ConnectorPlanner.Pose From,
+            ConnectorPlanner.Pose To
+            )
+        {
+            if ((Connector.Points == null) || (Connector.Points.Count < 2))
+            {
+                return false;
+            }
+
+            return (Distance(Connector.Points[0], (From.X, From.Y)) <= 0.05)
+                && (Distance(Connector.Points[Connector.Points.Count - 1], (To.X, To.Y)) <= 0.05);
         }
 
         /// <summary>
@@ -2894,6 +3462,51 @@ namespace HaulBuilder
         }
 
         /// <summary>
+        /// Joins a ribbon when the in-field turn does not fit.
+        /// The retry may leave the field so it can arrive on the lineup heading.
+        /// A straight chord is only the last resort, and it is what the heading check rejects.
+        /// </summary>
+        /// <param name="Output">Lifecycle segments.</param>
+        /// <param name="ManualAssistCount">Operator alignments, updated when the retry needs one.</param>
+        /// <param name="Start">Pose the machine already holds.</param>
+        /// <param name="End">Pose the next lineup needs.</param>
+        /// <param name="TransitPhase">Phase drawn for the join.</param>
+        /// <param name="MinimumRadiusM">Turning-circle radius in metres.</param>
+        /// <param name="SampleSpacingM">Connector sample spacing in metres.</param>
+        /// <param name="Field">Field the first attempt had to stay in.</param>
+        private static void AppendRibbonJoin
+            (
+            List<Segment> Output,
+            ref Int32 ManualAssistCount,
+            ConnectorPlanner.Pose Start,
+            ConnectorPlanner.Pose End,
+            Phase TransitPhase,
+            Double MinimumRadiusM,
+            Double SampleSpacingM,
+            Grid Field
+            )
+        {
+            using (GuidanceOptions.PushAllowLeaveField(true))
+            {
+                if (AppendTransit(
+                    Output,
+                    ref ManualAssistCount,
+                    Start,
+                    End,
+                    TransitPhase,
+                    MinimumRadiusM,
+                    SampleSpacingM,
+                    Field,
+                    out String _))
+                {
+                    return;
+                }
+            }
+
+            AppendDirectJoin(Output, Start, End, TransitPhase);
+        }
+
+        /// <summary>
         /// Joins two ribbon poses with a straight blade-up segment when the turning circle does not fit.
         /// </summary>
         /// <param name="Output">Lifecycle segments.</param>
@@ -2965,7 +3578,7 @@ namespace HaulBuilder
                     }
                     else
                     {
-                        Output.Add(new Segment(WorkPhase, true, Leg.Points));
+                        Output.Add(new Segment(WorkPhase, true, OpenWork(Leg.Points)));
                     }
                 }
                 return;
@@ -2996,11 +3609,11 @@ namespace HaulBuilder
             Double TransitStartM = PrefixWorkM;
             Double TransitEndM = LengthM - SuffixWorkM;
             AppendPolylineSlice(Output, Connector.Points, 0.0, TransitStartM,
-                WorkPhase, true);
+                WorkPhase, true, true);
             AppendPolylineSlice(Output, Connector.Points, TransitStartM, TransitEndM,
                 TransitPhase, false);
             AppendPolylineSlice(Output, Connector.Points, TransitEndM, LengthM,
-                WorkPhase, true);
+                WorkPhase, true, true);
         }
 
         /// <summary>Appends a non-empty arc-length slice of a sampled connector.</summary>
@@ -3011,14 +3624,36 @@ namespace HaulBuilder
             Double StartM,
             Double EndM,
             Phase SelectedPhase,
-            Boolean BladeDown
+            Boolean BladeDown,
+            Boolean OpenBlade = false
             )
         {
             List<(Double X, Double Y)> Slice = PolylineSlice(Points, StartM, EndM);
             if ((Slice.Count >= 2) && (PolylineLength(Slice) > Constants.NUMERIC_COMPARISON_TOLERANCE))
             {
-                Output.Add(new Segment(SelectedPhase, BladeDown, Slice));
+                Output.Add(new Segment(
+                    SelectedPhase,
+                    BladeDown,
+                    OpenBlade ? OpenWork(Slice) : Slice));
             }
+        }
+
+        /// <summary>
+        /// Pulls a blade-down polyline open until the drivability sample accepts it.
+        /// </summary>
+        /// <param name="Points">Path in drive order.</param>
+        /// <returns>The opened path. Fewer than three points are unchanged.</returns>
+        private static List<(Double X, Double Y)> OpenWork
+            (
+            List<(Double X, Double Y)> Points
+            )
+        {
+            if ((Points == null) || (Points.Count < 3))
+            {
+                return Points;
+            }
+
+            return DrivabilityCheck.OpenUntilDrivable(Points, SmallLoadRules.TurningRadiusM);
         }
 
         /// <summary>Returns an interpolated arc-length slice of a polyline.</summary>
@@ -3103,7 +3738,7 @@ namespace HaulBuilder
         }
 
         /// <summary>Computes total segment distance without counting shared endpoints twice.</summary>
-        private static Double TotalDistance
+        internal static Double TotalDistance
             (
             List<Segment> Segments
             )

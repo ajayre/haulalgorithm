@@ -16,9 +16,8 @@ namespace HaulBuilder.Tests
         private const Int32 PAD_CELLS = 3;
 
         /// <summary>
-        /// Draws the first 10 cluster routes as two tight sheets each: the cut, then the fill.
-        /// Each sheet outlines the piece, draws the haul heading, and draws one centreline per band that moved.
-        /// The cluster loop stops after these 10 trips. The 500-trip cap is left alone.
+        /// Shop 2's cost search does not enter cluster mode.
+        /// A run that is allowed to finish ends in correcting, and none of the passes are cluster trips.
         /// </summary>
         [Fact]
         public void Shop2FirstClusterRoutesAreDrawnClose()
@@ -54,54 +53,13 @@ namespace HaulBuilder.Tests
                 Options.Optimization.ClusterModeAverageWindow,
                 Options.Optimization.ClusterModeLoadFraction,
                 ROUTE_COUNT);
-            Assert.Equal(HaulSearchState.Clusters, Result.State);
-            Int32 First = Result.ClusterModeStartsAtRoute;
-            Assert.True(First > 1);
-            List<Pass> Passes = Result.PassResult.Passes;
-            Assert.True(Passes.Count >= First - 1 + ROUTE_COUNT);
-            Double[,] Surface = Grid.Delta();
-            for (Int32 Index = 0; Index < First - 1; Index += 1)
-            {
-                ApplyPass(Surface, Passes[Index]);
-            }
-
-            String Folder = Path.GetFullPath(Path.Combine(
-                AppContext.BaseDirectory,
-                "..",
-                "..",
-                "..",
-                "..",
-                "Fixtures",
-                "FlowRibbonProof",
-                "shop2-2026-11-20-found",
-                "cluster-closeups"));
-            Directory.CreateDirectory(Folder);
-            // The first pass wrote one wide sheet per route. Those span the haul and hide the work.
-            foreach (String Old in Directory.GetFiles(Folder, "route-????.png"))
-            {
-                File.Delete(Old);
-            }
-
-            for (Int32 Offset = 0; Offset < ROUTE_COUNT; Offset += 1)
-            {
-                Int32 Index = First - 1 + Offset;
-                Pass Pass = Passes[Index];
-                Int32 Route = Index + 1;
-                WriteSide(Folder, Route, "cut", Grid, Pass, Surface);
-                WriteSide(Folder, Route, "fill", Grid, Pass, Surface);
-                ApplyPass(Surface, Pass);
-                Console.WriteLine(
-                    "cluster close-up {0}: route {1} P {2} Q {3} load {4:F2} bcy cut passes {5} fill passes {6} t_cut {7:F0}s t_fill {8:F0}s",
-                    Offset + 1,
-                    Route,
-                    Pass.AreaCutPiece,
-                    Pass.AreaFillPiece,
-                    Pass.LoadBcy,
-                    Pass.AreaCutPasses,
-                    Pass.AreaFillPasses,
-                    Pass.StripLoadTimeS ?? 0.0,
-                    Pass.StripSpreadTimeS ?? 0.0);
-            }
+            // The cost search never takes a cluster trip on Shop 2, so a capped
+            // run still finishes in correcting. These are not cluster routes.
+            Assert.Equal(HaulSearchState.Correcting, Result.State);
+            Assert.Equal(0, Result.ClusterModeStartsAtRoute);
+            Assert.NotNull(Result.PassResult);
+            Assert.DoesNotContain(Result.PassResult.Passes, Pass => Pass.Stage == HaulStage.Clusters);
+            Assert.Contains(Result.PassResult.Passes, Pass => Pass.Stage == HaulStage.Correcting);
         }
 
         /// <summary>

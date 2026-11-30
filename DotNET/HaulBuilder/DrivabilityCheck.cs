@@ -113,6 +113,38 @@ namespace HaulBuilder
             return Issues;
         }
 
+        /// <summary>
+        /// True when the next segment's arrival chord jumps more than the allowed tangent from the previous segment's departure.
+        /// The chords are the same half-metre samples <see cref="Check"/> uses, so a join that check accepts is not reported here.
+        /// </summary>
+        /// <param name="Before">Polyline the machine is leaving.</param>
+        /// <param name="After">Polyline the machine arrives on.</param>
+        /// <returns>True when the join would fail the heading-jump check.</returns>
+        internal static Boolean JoinsWithHeadingJump
+            (
+            List<(Double X, Double Y)> Before,
+            List<(Double X, Double Y)> After
+            )
+        {
+            List<(Double X, Double Y)> Leave = Resample(Before);
+            List<(Double X, Double Y)> Arrive = Resample(After);
+            if ((Leave.Count < 2) || (Arrive.Count < 2))
+            {
+                return false;
+            }
+
+            // A stub shorter than a tenth of a sample has no heading, matching Check.
+            if ((LengthOf(Leave) < (SAMPLE_SPACING_M * 0.1))
+                || (LengthOf(Arrive) < (SAMPLE_SPACING_M * 0.1)))
+            {
+                return false;
+            }
+
+            Double Departure = ChordHeading(Leave, false);
+            Double Arrival = ChordHeading(Arrive, true);
+            return Math.Abs(Wrap(Arrival - Departure)) > HEADING_JUMP_RAD;
+        }
+
         /// <summary>Builds one route's warning.</summary>
         /// <param name="RouteNumber">1-based route.</param>
         /// <param name="Reason">What the sample found.</param>
@@ -130,6 +162,222 @@ namespace HaulBuilder
                     "Route {0} is not drivable: {1}",
                     RouteNumber,
                     Reason));
+        }
+
+        /// <summary>
+        /// Moves samples onto the chord until <see cref="Check"/> would accept the curve.
+        /// The samples are the same half-metre walk the check uses, so a bend it
+        /// rejects is the bend this opens. Endpoints stay.
+        /// </summary>
+        /// <param name="Points">Path in drive order. May be null or short.</param>
+        /// <param name="RadiusM">Minimum turning radius in metres.</param>
+        /// <returns>A path whose sampled curvature is under the check. Short paths are copied.</returns>
+        internal static List<(Double X, Double Y)> OpenUntilDrivable
+            (
+            List<(Double X, Double Y)> Points,
+            Double RadiusM
+            )
+        {
+            if ((Points == null) || (Points.Count < 3) || !(RadiusM > 0.0))
+            {
+                return (Points == null)
+                    ? new List<(Double X, Double Y)>()
+                    : new List<(Double X, Double Y)>(Points);
+            }
+
+            // The check fails above this. A true arc at the radius measures
+            // about 1/R and is left alone. A path that already passes is returned
+            // unchanged: swapping in a new sample grid is what created new kinks.
+            Double Limit = CURVATURE_ALLOWANCE / RadiusM;
+            List<(Double X, Double Y)> Original =
+                new List<(Double X, Double Y)>(Points);
+            List<(Double X, Double Y)> Current =
+                new List<(Double X, Double Y)>(Points);
+            for (Int32 Pass = 0; Pass < 32; Pass += 1)
+            {
+                List<(Double X, Double Y)> Samples = Resample(Current);
+                if (CurvatureAlong(Samples, Limit, LifecyclePlanner.Phase.Cut) == null)
+                {
+                    return Current;
+                }
+
+                Double[] Along = new Double[Samples.Count];
+                for (Int32 Index = 1; Index < Samples.Count; Index += 1)
+                {
+                    Along[Index] = Along[Index - 1] + Distance(Samples[Index - 1], Samples[Index]);
+                }
+
+                List<(Int32 Index, Double Curvature)> Tight =
+                    new List<(Int32, Double)>();
+                for (Int32 Index = 1; Index < Samples.Count - 1; Index += 1)
+                {
+                    if (!TryWindow(Samples, Along, Index, out Int32 _, out Int32 _, out Double Curvature))
+                    {
+                        continue;
+                    }
+
+                    if (Curvature > Limit)
+                    {
+                        Tight.Add((Index, Curvature));
+                    }
+                }
+
+                if (Tight.Count == 0)
+                {
+                    // The check's resample found a bend this walk did not. Do not
+                    // publish a different grid that the check still rejects.
+                    return Original;
+                }
+
+                // A half-metre pull leaves the bend spread across the next sample.
+                // The chord spans a turning radius, so the same turn is shallow
+                // enough for the check.
+                Tight.Sort((Left, Right) => Right.Curvature.CompareTo(Left.Curvature));
+                Boolean[] Claimed = new Boolean[Samples.Count];
+                Boolean Opened = false;
+                foreach ((Int32 Index, Double Curvature) Window in Tight)
+                {
+                    Int32 Back = Window.Index;
+                    while ((Back > 0) && ((Along[Window.Index] - Along[Back]) < RadiusM))
+                    {
+                        Back -= 1;
+                    }
+
+                    Int32 Forward = Window.Index;
+                    while ((Forward < Samples.Count - 1)
+                        && ((Along[Forward] - Along[Window.Index]) < RadiusM))
+                    {
+                        Forward += 1;
+                    }
+
+                    if (Forward <= Back + 1)
+                    {
+                        continue;
+                    }
+
+                    Boolean Overlaps = false;
+                    for (Int32 Point = Back + 1; Point < Forward; Point += 1)
+                    {
+                        if (Claimed[Point])
+                        {
+                            Overlaps = true;
+                            break;
+                        }
+                    }
+
+                    if (Overlaps)
+                    {
+                        continue;
+                    }
+
+                    for (Int32 Point = Back + 1; Point < Forward; Point += 1)
+                    {
+                        Samples[Point] = ProjectOntoChord(
+                            Samples[Back],
+                            Samples[Forward],
+                            Samples[Point]);
+                        Claimed[Point] = true;
+                        Opened = true;
+                    }
+                }
+
+                if (!Opened)
+                {
+                    return Original;
+                }
+
+                Current = Samples;
+            }
+
+            List<(Double X, Double Y)> Settled = Resample(Current);
+            if (CurvatureAlong(Settled, Limit, LifecyclePlanner.Phase.Cut) == null)
+            {
+                return Current;
+            }
+
+            return Original;
+        }
+
+        /// <summary>
+        /// The half-metre look <see cref="CurvatureAlong"/> uses, and the curvature it would report.
+        /// </summary>
+        /// <param name="Source">Resampled centerline.</param>
+        /// <param name="Along">Arc length at each sample, in metres.</param>
+        /// <param name="Index">Sample to measure. Not an endpoint.</param>
+        /// <param name="Back">Sample about half a metre behind.</param>
+        /// <param name="Forward">Sample about half a metre ahead.</param>
+        /// <param name="Curvature">Turn divided by the mean look, in 1/metres.</param>
+        /// <returns>False when either look is shorter than a sample. The ends are judged at the join.</returns>
+        private static Boolean TryWindow
+            (
+            List<(Double X, Double Y)> Source,
+            Double[] Along,
+            Int32 Index,
+            out Int32 Back,
+            out Int32 Forward,
+            out Double Curvature
+            )
+        {
+            Back = Index;
+            Forward = Index;
+            Curvature = 0.0;
+            while ((Back > 0) && ((Along[Index] - Along[Back]) < SAMPLE_SPACING_M))
+            {
+                Back -= 1;
+            }
+
+            while ((Forward < Source.Count - 1)
+                && ((Along[Forward] - Along[Index]) < SAMPLE_SPACING_M))
+            {
+                Forward += 1;
+            }
+
+            Double BackDist = Along[Index] - Along[Back];
+            Double ForwardDist = Along[Forward] - Along[Index];
+            if ((BackDist < SAMPLE_SPACING_M) || (ForwardDist < SAMPLE_SPACING_M))
+            {
+                return false;
+            }
+
+            Double Turn = Math.Abs(Wrap(
+                Heading(Source[Index], Source[Forward]) - Heading(Source[Back], Source[Index])));
+            Double Step = (BackDist + ForwardDist) * Constants.HALF_SCALE;
+            Curvature = Turn / Step;
+            return true;
+        }
+
+        /// <summary>Closest point on the chord from <paramref name="Back"/> to <paramref name="Forward"/>.</summary>
+        /// <param name="Back">Chord start.</param>
+        /// <param name="Forward">Chord end.</param>
+        /// <param name="At">Point to project.</param>
+        /// <returns>The projection, clamped to the chord.</returns>
+        private static (Double X, Double Y) ProjectOntoChord
+            (
+            (Double X, Double Y) Back,
+            (Double X, Double Y) Forward,
+            (Double X, Double Y) At
+            )
+        {
+            Double Dx = Forward.X - Back.X;
+            Double Dy = Forward.Y - Back.Y;
+            Double Length2 = (Dx * Dx) + (Dy * Dy);
+            if (Length2 <= 1e-12)
+            {
+                return Back;
+            }
+
+            Double Portion = (((At.X - Back.X) * Dx) + ((At.Y - Back.Y) * Dy)) / Length2;
+            if (Portion < 0.0)
+            {
+                Portion = 0.0;
+            }
+
+            if (Portion > 1.0)
+            {
+                Portion = 1.0;
+            }
+
+            return (Back.X + (Dx * Portion), Back.Y + (Dy * Portion));
         }
 
         /// <summary>

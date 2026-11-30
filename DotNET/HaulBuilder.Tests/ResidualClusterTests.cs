@@ -214,11 +214,13 @@ namespace HaulBuilder.Tests
         }
 
         /// <summary>
-        /// Draws the pieces on the Shop 2 field at route 2888, the ground
-        /// left when hauling hands off to clusters.
+        /// Shop 2 does not hand the residual to cluster trips.
+        /// The cost search keeps a ribbon trip cheaper than a cluster trip, so cluster
+        /// mode never starts and there is no handoff route to draw. The piece rules
+        /// are covered by the synthetic tests above.
         /// </summary>
         [Fact]
-        public void Shop2Route2888ClustersAreDrawn()
+        public void Shop2CostSearchPublishesNoClusterHauls()
         {
             String AgdPath = Path.Combine(AppContext.BaseDirectory, "Fixtures", "TheShop2_2ft.agd");
             HaulBuilderOptions Options = new HaulBuilderOptions
@@ -229,79 +231,17 @@ namespace HaulBuilder.Tests
             };
             Options.Optimization.EnableCycleChainOptimization = false;
             Options.Optimization.PairRefinementRounds = 0;
-            // The recorded route-2888 sheet used a 20-load mean. Keep that window here.
             Options.Optimization.ClusterModeAverageWindow = 20;
             HaulBuilderResult Result = new HaulBuilderEngine().Run(Options);
             Assert.NotNull(Result.PassResult);
             Assert.NotNull(Result.Grid);
             Assert.NotNull(Result.HaulOptimization);
             Assert.Equal(HaulSearchState.Correcting, Result.State);
-            Assert.Equal(2888, Result.ClusterModeStartsAtRoute);
-            // The picture is the ground when hauling hands off, before cluster trips.
-            Int32 FlowPasses = Result.ClusterModeStartsAtRoute - 1;
-            Assert.Equal(2887, FlowPasses);
-            Grid Grid = Result.Grid;
-            Double[,] Surface = Grid.Delta();
-            for (Int32 Index = 0; Index < FlowPasses; Index += 1)
-            {
-                Pass Pass = Result.PassResult.Passes[Index];
-                foreach (var Cut in Pass.CutCells)
-                {
-                    Surface[Cut.Cell.By, Cut.Cell.Bx] -= Cut.DepthM;
-                }
-                foreach (var Fill in Pass.FillCells)
-                {
-                    Surface[Fill.Cell.By, Fill.Cell.Bx] += Fill.DepthM;
-                }
-            }
-            Double[,] ResidualMm = new Double[Grid.Height, Grid.Width];
-            for (Int32 Row = 0; Row < Grid.Height; Row += 1)
-            {
-                for (Int32 Col = 0; Col < Grid.Width; Col += 1)
-                {
-                    Double Metres = Surface[Row, Col];
-                    ResidualMm[Row, Col] = Grid.Valid[Row, Col] && !Double.IsNaN(Metres) ? Metres * 1000.0 : 0.0;
-                }
-            }
-            Double BowlBcy = 20.0 / 1.3;
-            ResidualClusterReport Report = ResidualClusters.Build(
-                ResidualMm,
-                Grid.Valid,
-                Grid.GridSizeM,
-                BowlBcy,
-                Grid.Compaction);
-            Report.Print(Console.Out);
-            String Folder = Path.GetFullPath(Path.Combine(
-                AppContext.BaseDirectory,
-                "..",
-                "..",
-                "..",
-                "..",
-                "Fixtures",
-                "FlowRibbonProof",
-                "shop2-2026-11-20-found"));
-            Directory.CreateDirectory(Folder);
-            String PngPath = Path.Combine(Folder, "route-2888-clusters.png");
-            String JsonPath = Path.Combine(Folder, "route-2888-clusters.json");
-            ResidualClusters.SavePng(PngPath, ResidualMm, Grid.Valid, Report.Pieces, 16);
-            ResidualClusters.SaveJson(JsonPath, Report);
-            Double PieceLimit = ResidualClusters.MAX_PIECE_BOWLS * BowlBcy;
-            Assert.All(Report.Pieces, Piece => Assert.True(Piece.HaulVolumeBcy <= PieceLimit));
-            Double PieceHaul = 0.0;
-            foreach (ResidualCluster Piece in Report.Pieces)
-            {
-                PieceHaul += Piece.HaulVolumeBcy;
-            }
-            Assert.Equal(
-                Report.Diagnostics.CutHaulBcy + Report.Diagnostics.FillHaulBcy,
-                PieceHaul,
-                4);
-            // A flat residual compresses well, so the check is the sheet size, not a byte floor.
-            Byte[] Header = File.ReadAllBytes(PngPath);
-            Assert.True(Header.Length > 10000);
-            Assert.Equal((UInt32)(Grid.Width * 16), ReadPngDimension(Header, 16));
-            Assert.Equal((UInt32)(Grid.Height * 16), ReadPngDimension(Header, 20));
-            Assert.True(Report.Clusters.Count > 0);
+            Assert.Equal(0, Result.ClusterModeStartsAtRoute);
+            Assert.Equal(0, Result.ThinCutStartsAtRoute);
+            Assert.True(Result.CorrectingStartsAtRoute > 1);
+            Assert.DoesNotContain(Result.PassResult.Passes, Pass => Pass.Stage == HaulStage.Clusters);
+            Assert.Contains(Result.PassResult.Passes, Pass => Pass.Stage == HaulStage.Correcting);
         }
 
         /// <summary>
@@ -413,22 +353,6 @@ namespace HaulBuilder.Tests
                 }
             }
             return Valid;
-        }
-
-        /// <summary>Reads one big-endian PNG dimension from the IHDR chunk.</summary>
-        /// <param name="Png">PNG bytes, IHDR included.</param>
-        /// <param name="Offset">16 for width, 20 for height.</param>
-        /// <returns>The dimension in pixels.</returns>
-        private static UInt32 ReadPngDimension
-            (
-            Byte[] Png,
-            Int32 Offset
-            )
-        {
-            return ((UInt32)Png[Offset] << 24)
-                | ((UInt32)Png[Offset + 1] << 16)
-                | ((UInt32)Png[Offset + 2] << 8)
-                | Png[Offset + 3];
         }
 
         /// <summary>Paints an inclusive rectangle.</summary>

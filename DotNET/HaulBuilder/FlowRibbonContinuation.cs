@@ -124,7 +124,8 @@ namespace HaulBuilder
             }
 
             Double Have = Remaining[By, Bx];
-            if (Have <= DEPTH_TOLERANCE_M)
+            // Under the grade tolerance the cell is done, so this step is a miss.
+            if (!GradeWork.IsScraperWork(By, Bx, Have))
             {
                 return;
             }
@@ -143,6 +144,12 @@ namespace HaulBuilder
             }
 
             Remaining[By, Bx] = Have - DepthM;
+            // The sliver left inside the tolerance is land-plane work, not the next hit.
+            if (!GradeWork.IsScraperWork(By, Bx, Remaining[By, Bx]))
+            {
+                Remaining[By, Bx] = 0.0;
+            }
+
             LeftBcy -= Bcy;
             Output.Add(((Bx, By), DepthM));
         }
@@ -352,7 +359,8 @@ namespace HaulBuilder
                         continue;
                     }
 
-                    if (Remaining[By, Bx] <= DEPTH_TOLERANCE_M)
+                    // Under the grade tolerance the neighbour is done, so it is not the next lane.
+                    if (!GradeWork.IsScraperWork(By, Bx, Remaining[By, Bx]))
                     {
                         continue;
                     }
@@ -688,7 +696,8 @@ namespace HaulBuilder
 
                     CountedDepth.TryGetValue(Cell, out Double TakenM);
                     Double Have = Remaining[Cell.By, Cell.Bx] - TakenM;
-                    if (Have <= DEPTH_TOLERANCE_M)
+                    // Under the grade tolerance the cell is done, so this step is a miss.
+                    if (!GradeWork.IsScraperWork(Cell.By, Cell.Bx, Have))
                     {
                         continue;
                     }
@@ -788,7 +797,7 @@ namespace HaulBuilder
                     continue;
                 }
 
-                if (Remaining[Cell.By, Cell.Bx] > DEPTH_TOLERANCE_M)
+                if (GradeWork.IsScraperWork(Cell.By, Cell.Bx, Remaining[Cell.By, Cell.Bx]))
                 {
                     return true;
                 }
@@ -824,7 +833,7 @@ namespace HaulBuilder
                 }
 
                 CountedDepth.TryGetValue(Cell, out Double TakenM);
-                if ((Remaining[Cell.By, Cell.Bx] - TakenM) > DEPTH_TOLERANCE_M)
+                if (GradeWork.IsScraperWork(Cell.By, Cell.Bx, Remaining[Cell.By, Cell.Bx] - TakenM))
                 {
                     return true;
                 }

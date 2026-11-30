@@ -43,8 +43,8 @@ namespace HaulBuilder.Tests
                 new HaulDeferredWork(HaulLaneBuilder.WorkKind.Fill, (5, 1), 0, FillDepth, 0.05, "test"),
                 new HaulDeferredWork(HaulLaneBuilder.WorkKind.Cut, (5, 6), 0, 0.04, 0.05, "test"),
             };
-            Boolean Extended = BulkRunExtender.Extend(Grid, Routes, Loose, 15.0, 1.0);
-            Assert.True(Extended);
+            Int32 Extended = BulkRunExtender.Extend(Grid, Routes, Loose, 15.0, 1.0);
+            Assert.Equal(2, Extended);
             Assert.Contains(Routes[0].CutCells, Entry => (Entry.Cell == (5, 5)) && (Entry.DepthM > 0.0));
             Assert.Contains(Routes[0].FillCells, Entry => (Entry.Cell == (5, 1)) && (Entry.DepthM > 0.0));
             Assert.DoesNotContain(Routes[0].CutCells, Entry => Entry.Cell == (5, 6));
@@ -86,9 +86,53 @@ namespace HaulBuilder.Tests
             {
                 new HaulDeferredWork(HaulLaneBuilder.WorkKind.Cut, (5, 5), 0, 0.05, 0.05, "test"),
             };
-            Boolean Extended = BulkRunExtender.Extend(Grid, Routes, Loose, Load, 1.0);
-            Assert.False(Extended);
+            Int32 Extended = BulkRunExtender.Extend(Grid, Routes, Loose, Load, 1.0);
+            Assert.Equal(0, Extended);
             Assert.DoesNotContain(Routes[0].CutCells, Entry => Entry.Cell == (5, 5));
+        }
+
+        /// <summary>
+        /// A hole inside the run, a cell that steps off the heading, and a cell
+        /// two steps past the end stay loose. Only the next cell on the line joins.
+        /// </summary>
+        [Fact]
+        public void Extend_LengthensTheEndAndRefusesADetour()
+        {
+            Grid Grid = MakeGrid();
+            Double FillDepth = 0.08 / Grid.Compaction;
+            Pass Trip = Passes.BuildPass(
+                Grid,
+                new List<((Int32 Bx, Int32 By) Cell, Double DepthM)>
+                {
+                    ((2, 5), 0.02),
+                    ((3, 5), 0.02),
+                    ((4, 5), 0.02),
+                },
+                new List<((Int32 Bx, Int32 By) Cell, Double DepthM)>
+                {
+                    ((2, 1), FillDepth),
+                    ((3, 1), FillDepth),
+                    ((4, 1), FillDepth),
+                },
+                1.0,
+                Obstacles.EMPTY_OBSTACLES,
+                Ordered: true);
+            List<Pass> Routes = new List<Pass> { Trip };
+            List<HaulDeferredWork> Detours = new List<HaulDeferredWork>
+            {
+                new HaulDeferredWork(HaulLaneBuilder.WorkKind.Cut, (3, 6), 0, 0.02, 0.02, "test"),
+                new HaulDeferredWork(HaulLaneBuilder.WorkKind.Cut, (5, 6), 0, 0.02, 0.02, "test"),
+                new HaulDeferredWork(HaulLaneBuilder.WorkKind.Cut, (6, 5), 0, 0.02, 0.02, "test"),
+            };
+            Assert.Equal(0, BulkRunExtender.Extend(Grid, Routes, Detours, 15.0, 1.0));
+            List<HaulDeferredWork> Ends = new List<HaulDeferredWork>
+            {
+                new HaulDeferredWork(HaulLaneBuilder.WorkKind.Cut, (5, 5), 0, 0.02, 0.02, "test"),
+                new HaulDeferredWork(HaulLaneBuilder.WorkKind.Cut, (1, 5), 0, 0.02, 0.02, "test"),
+            };
+            Assert.Equal(2, BulkRunExtender.Extend(Grid, Routes, Ends, 15.0, 1.0));
+            Assert.Equal((1, 5), Routes[0].CutCells[0].Cell);
+            Assert.Equal((5, 5), Routes[0].CutCells[Routes[0].CutCells.Count - 1].Cell);
         }
 
         /// <summary>

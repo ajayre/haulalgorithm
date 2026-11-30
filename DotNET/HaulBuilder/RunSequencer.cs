@@ -1394,52 +1394,6 @@ namespace HaulBuilder
             Double UnitX = Math.Sin(HeadingRad);
             Double UnitY = Math.Cos(HeadingRad);
             Output.Add(Base);
-            if (Base.EntryLineupM > COST_TOLERANCE)
-            {
-                Output.Add(new SequencedRun(
-                    Base.Run,
-                    new ConnectorPlanner.Pose(
-                        Base.Run.StartXy.X,
-                        Base.Run.StartXy.Y,
-                        Base.Run.HeadingDeg),
-                    Base.ExitPose,
-                    0.0,
-                    Base.ExitLineupM,
-                    Base.StartCoverageShortfallM,
-                    Base.EndCoverageShortfallM));
-            }
-            if (Base.ExitLineupM > COST_TOLERANCE)
-            {
-                Output.Add(new SequencedRun(
-                    Base.Run,
-                    Base.EntryPose,
-                    new ConnectorPlanner.Pose(
-                        Base.Run.EndXy.X,
-                        Base.Run.EndXy.Y,
-                        Base.Run.HeadingDeg),
-                    Base.EntryLineupM,
-                    0.0,
-                    Base.StartCoverageShortfallM,
-                    Base.EndCoverageShortfallM));
-            }
-            if ((Base.EntryLineupM > COST_TOLERANCE)
-                && (Base.ExitLineupM > COST_TOLERANCE))
-            {
-                Output.Add(new SequencedRun(
-                    Base.Run,
-                    new ConnectorPlanner.Pose(
-                        Base.Run.StartXy.X,
-                        Base.Run.StartXy.Y,
-                        Base.Run.HeadingDeg),
-                    new ConnectorPlanner.Pose(
-                        Base.Run.EndXy.X,
-                        Base.Run.EndXy.Y,
-                        Base.Run.HeadingDeg),
-                    0.0,
-                    0.0,
-                    Base.StartCoverageShortfallM,
-                    Base.EndCoverageShortfallM));
-            }
             List<(Double StartM, Double EndM)> RetreatPairs =
                 new List<(Double StartM, Double EndM)> { (0.0, 0.0) };
             for (Int32 LevelIndex = 1; LevelIndex < Levels.Count; LevelIndex += 1)
@@ -1473,22 +1427,23 @@ namespace HaulBuilder
                             Base.Run.HeadingDeg,
                             Base.Run.MaximumLateralErrorM,
                             Base.Run.DrivePoints);
+                    // A retreat moves the work. The straight lineup stays beyond the new end.
                     Output.Add(new SequencedRun(
                         AdjustedRun,
                         StartRetreatM > COST_TOLERANCE
                             ? new ConnectorPlanner.Pose(
-                                AdjustedRun.StartXy.X,
-                                AdjustedRun.StartXy.Y,
+                                AdjustedRun.StartXy.X - (UnitX * Base.EntryLineupM),
+                                AdjustedRun.StartXy.Y - (UnitY * Base.EntryLineupM),
                                 AdjustedRun.HeadingDeg)
                             : Base.EntryPose,
                         EndRetreatM > COST_TOLERANCE
                             ? new ConnectorPlanner.Pose(
-                                AdjustedRun.EndXy.X,
-                                AdjustedRun.EndXy.Y,
+                                AdjustedRun.EndXy.X + (UnitX * Base.ExitLineupM),
+                                AdjustedRun.EndXy.Y + (UnitY * Base.ExitLineupM),
                                 AdjustedRun.HeadingDeg)
                             : Base.ExitPose,
-                        StartRetreatM > COST_TOLERANCE ? 0.0 : Base.EntryLineupM,
-                        EndRetreatM > COST_TOLERANCE ? 0.0 : Base.ExitLineupM,
+                        Base.EntryLineupM,
+                        Base.ExitLineupM,
                         Base.StartCoverageShortfallM + StartRetreatM,
                         Base.EndCoverageShortfallM + EndRetreatM));
             }
@@ -2107,8 +2062,14 @@ namespace HaulBuilder
             )
         {
             if (PreferredM <= 0.0) return 0.0;
-            // The lineup may cross the boundary when this run is allowed to leave.
-            if (GuidanceOptions.LeaveFieldAllowed) return PreferredM;
+            // Leaving the field does not need a machine-length spur on every run.
+            // That spur is planned into the connector and is the extra Shop 2 time.
+            // One metre is a straight the heading check can read. The connector
+            // is built from that pose, so the join stays on the work heading.
+            if (GuidanceOptions.LeaveFieldAllowed)
+            {
+                return Math.Min(PreferredM, 1.0);
+            }
             if (!Field.ContainsWorldXy(Origin.X, Origin.Y)) return 0.0;
             Double StepM = Math.Min(SampleSpacingM, Field.GridSizeM * Constants.HALF_SCALE);
             Double GoodM = 0.0;
@@ -2148,6 +2109,10 @@ namespace HaulBuilder
             if (!Connector.Success) return Double.PositiveInfinity;
             Double CostM = Connector.LengthM
                 + (Connector.OperatorAlignmentRequired ? MANUAL_ASSIST_COST_M : 0.0);
+            // Run direction is this cost. An outside connector pays its penalty
+            // on top of the metres. A zero penalty adds nothing, so the same
+            // direction still wins.
+            CostM += PlanObjective.OutsidePenaltyMetres(Connector.LeavesField);
             if (UnfilledOptions != null)
             {
                 List<(Double X, Double Y)> LoadedBladeUpPoints =
@@ -2245,22 +2210,18 @@ namespace HaulBuilder
         }
 
         /// <summary>
-        /// Uses the already aligned inbound path as the first run's shortened lineup.
+        /// Keeps the first run's entry lineup.
+        /// The inbound path used to replace that lineup with a zero-length pose at the work start.
         /// </summary>
+        /// <param name="Run">First run. Its entry lineup is left as sequenced.</param>
+        /// <returns>The same run.</returns>
         private static SequencedRun WithDirectEntry
             (
             SequencedRun Run
-            ) => new SequencedRun(
-                Run.Run,
-                new ConnectorPlanner.Pose(
-                    Run.Run.StartXy.X,
-                    Run.Run.StartXy.Y,
-                    Run.Run.HeadingDeg),
-                Run.ExitPose,
-                0.0,
-                Run.ExitLineupM,
-                Run.StartCoverageShortfallM,
-                Run.EndCoverageShortfallM);
+            )
+        {
+            return Run;
+        }
 
         /// <summary>
         /// Measures blade-up connector travel along work that has not yet been filled.

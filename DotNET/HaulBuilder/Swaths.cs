@@ -823,6 +823,8 @@ namespace HaulBuilder
             {
                 Raw = EnforceBladeUpTransitTurns(Raw, EffectiveTurnRadiusM, SampleM, Grid);
                 Raw = RepairSharpSteeringBends(Raw, EffectiveTurnRadiusM, SampleM, Grid);
+                // A later fillet can pull a straight exit back to the cell edge. Put the full lineup back.
+                Raw = RestoreShortLineup(Raw, LineupM, Grid);
             }
 
             if ((Raw.Count >= 2) && (EffectiveObstacles.Active || (ArmObstacles != null)))
@@ -3507,6 +3509,76 @@ namespace HaulBuilder
         }
 
         /// <summary>
+        /// Puts a cut or fill exit back out to the lineup length when a fillet shortened it.
+        /// The point stays on the run heading, and only when that ray is still inside the field.
+        /// </summary>
+        /// <param name="Raw">Track after the steering repair.</param>
+        /// <param name="LineupM">Straight lineup the run was given, in metres.</param>
+        /// <param name="Field">Field mask.</param>
+        /// <returns>The track with short exits extended.</returns>
+        static private List<RawPoint> RestoreShortLineup
+            (
+            List<RawPoint> Raw,
+            Double LineupM,
+            Grid Field
+            )
+        {
+            if ((Raw == null) || (Raw.Count < 2) || !(LineupM > 0.0))
+            {
+                return Raw;
+            }
+
+            List<RawPoint> Out = new List<RawPoint>(Raw);
+            for (Int32 Index = 1; Index < (Out.Count - 1); Index += 1)
+            {
+                RawPoint Tip = Out[Index];
+                if ((Tip.Action != CUT) && (Tip.Action != FILL))
+                {
+                    continue;
+                }
+
+                RawPoint Next = Out[Index + 1];
+                if (Next.Action != MOVE)
+                {
+                    continue;
+                }
+
+                RawPoint Prev = Out[Index - 1];
+                if (Prev.Action != Tip.Action)
+                {
+                    continue;
+                }
+
+                (Double X, Double Y) In = (Tip.Xs - Prev.Xs, Tip.Ys - Prev.Ys);
+                Double InLen = Math.Sqrt((In.X * In.X) + (In.Y * In.Y));
+                if (InLen < Constants.GEOMETRY_COMPARISON_TOLERANCE)
+                {
+                    continue;
+                }
+
+                (Double X, Double Y) U = (In.X / InLen, In.Y / InLen);
+                (Double X, Double Y) Step = (Next.Xs - Tip.Xs, Next.Ys - Tip.Ys);
+                Double Along = (Step.X * U.X) + (Step.Y * U.Y);
+                if (Along >= (0.95 * LineupM))
+                {
+                    continue;
+                }
+
+                // The fillet left a stub. The requested straight still fits, so use it.
+                (Double X, Double Y) End = (Tip.Xs + (U.X * LineupM), Tip.Ys + (U.Y * LineupM));
+                if (!Field.ContainsWorldXy(End.X, End.Y))
+                {
+                    continue;
+                }
+
+                Out[Index + 1] = new RawPoint(
+                    End.X, End.Y, Next.DepthM, Next.Action, Next.PassNo, End.X, End.Y);
+            }
+
+            return Out;
+        }
+
+        /// <summary>
         /// Exit spur length: prefer full L, but never overshoot a same-corridor fill or leave the field.
         /// </summary>
         /// <param name="E">Blade-down run tip.</param>
@@ -4575,17 +4647,27 @@ namespace HaulBuilder
                     }
 
                     // Blade-up residual (e.g. CUT→MOVE→CUT or leftover HAUL chord): short CSC only.
+                    // A straight MOVE off a cut or fill is the lineup. The turn starts after it.
                     Double HinUp = BearingDeg(Pa, Pb);
                     Double HoutUp = BearingDeg(Pb, Pc);
+                    Boolean KeepLineup = (B.Action == MOVE)
+                        && IsBladeDown(A.Action)
+                        && (Dist(Pa, Pb) > Constants.HALF_SCALE);
+                    (Double X, Double Y) CurveStart = KeepLineup ? Pb : Pa;
+                    if (KeepLineup)
+                    {
+                        Next.Add(B);
+                    }
+
                     Double StUp = CompassToMath(HinUp);
                     Double EtUp = CompassToMath(HoutUp);
                     List<(Double X, Double Y)>? ShortUp = DubinsShortest(
-                        Pa.X, Pa.Y, StUp, Pc.X, Pc.Y, EtUp, TurnRadiusM, SampleM, false, true, Field);
-                    Double CapUp = (SOFT_BEND_MAX_HALF_TURNS * Math.PI * TurnRadiusM) + Dist(Pa, Pc);
+                        CurveStart.X, CurveStart.Y, StUp, Pc.X, Pc.Y, EtUp, TurnRadiusM, SampleM, false, true, Field);
+                    Double CapUp = (SOFT_BEND_MAX_HALF_TURNS * Math.PI * TurnRadiusM) + Dist(CurveStart, Pc);
                     // Intent: preserve HAUL action on loaded transit repairs (haul distance).
                     String UpAction = (B.Action == HAUL) ? HAUL : MOVE;
                     if ((ShortUp != null) && (ShortUp.Count > 0)
-                        && (PolylineLengthM(Pa, ShortUp) <= CapUp))
+                        && (PolylineLengthM(CurveStart, ShortUp) <= CapUp))
                     {
                         foreach ((Double X, Double Y) M in ShortUp)
                         {
