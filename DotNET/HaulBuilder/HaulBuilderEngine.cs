@@ -1184,6 +1184,7 @@ namespace HaulBuilder
             Result.Unroutable = new List<UnroutableWork>(Plan.Unroutable);
             PublishFinishing(Result, Grid, Plan.FinishingCells);
             PublishDrivability(Result, Options);
+            PublishCycleCheck(Result);
             if (Plan.FailedRouteCount > 0)
             {
                 Result.Messages.Add(String.Format(
@@ -1527,6 +1528,45 @@ namespace HaulBuilder
             {
                 throw new InvalidOperationException(
                     String.Join("; ", Issues.ConvertAll(Issue => Issue.Warning)));
+            }
+        }
+
+        /// <summary>
+        /// Checks every published haul is one balanced cycle.
+        /// Tests throw. A reference run keeps the plan and lists the hauls.
+        /// </summary>
+        /// <param name="Result">Run that receives the violation list.</param>
+        private static void PublishCycleCheck
+            (
+            HaulBuilderResult Result
+            )
+        {
+            Double Area = 0.0;
+            Double Ratio = Constants.DEFAULT_COMPACTION;
+            if (Result.Grid != null)
+            {
+                Area = Result.Grid.AreaM2 * Constants.M3_TO_CY;
+                if (Result.Grid.Compaction > 0.0)
+                {
+                    Ratio = Result.Grid.Compaction;
+                }
+            }
+
+            List<CycleViolation> Violations = CycleCheck.Check(
+                Result.Route?.OrderedPasses,
+                Result.LifecycleGuidance,
+                Area,
+                Ratio);
+            Result.CycleViolations = Violations;
+            foreach (CycleViolation Violation in Violations)
+            {
+                Result.Messages.Add(Violation.Warning);
+            }
+
+            if (CycleCheck.ThrowOnViolation && (Violations.Count > 0))
+            {
+                throw new InvalidOperationException(
+                    String.Join("; ", Violations.ConvertAll(Violation => Violation.Warning)));
             }
         }
 

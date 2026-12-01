@@ -182,12 +182,11 @@ namespace HaulBuilder.Tests
             Assert.Equal(4, FillSegments.Count);
             Assert.All(FillSegments, Segment => Assert.True(Segment.BladeDown));
             Assert.Equal(13.0, FillSegments.Sum(SegmentLength), 6);
-            Assert.Equal(
-                ConnectorLengthM - 5.0,
-                Result.Segments
-                    .Where(Segment => Segment.Phase == LifecyclePlanner.Phase.Transit)
-                    .Sum(SegmentLength),
-                6);
+            // The 3 m borrowed tail keeps the fixture's corner, so the route
+            // still reports curvature on that Fill. The connector between the
+            // tails is the part the join repair may change.
+            AssertConnectorIsTangent(Result);
+
         }
 
         /// <summary>
@@ -283,13 +282,9 @@ namespace HaulBuilder.Tests
             Assert.Equal(4, CutSegments.Count);
             Assert.All(CutSegments, Segment => Assert.True(Segment.BladeDown));
             Assert.Equal(13.0, CutSegments.Sum(SegmentLength), 6);
-            Assert.Equal(
-                ConnectorLengthM - 5.0,
-                Result.Segments
-                    .Where(Segment =>
-                        Segment.Phase == LifecyclePlanner.Phase.Transit)
-                    .Sum(SegmentLength),
-                6);
+            // The borrowed tail keeps the fixture's corner on the Cut. The
+            // connector between the tails is what the join repair replaces.
+            AssertConnectorIsTangent(Result);
         }
 
         /// <summary>
@@ -1109,6 +1104,33 @@ namespace HaulBuilder.Tests
                 LengthM += Math.Sqrt((Dx * Dx) + (Dy * Dy));
             }
             return LengthM;
+        }
+
+        /// <summary>
+        /// The blade-up connector between the borrowed tails is tangent at both ends
+        /// and no tighter than the turning radius. The tails themselves keep the
+        /// fixture corner, so the whole route is not required to be empty of warnings.
+        /// </summary>
+        /// <param name="Result">Built lifecycle.</param>
+        private static void AssertConnectorIsTangent
+            (
+            LifecyclePlanner.Result Result
+            )
+        {
+            List<LifecyclePlanner.Segment> Visible = Result.Segments
+                .Where(Segment => DrivabilityCheck.IsLongEnough(Segment.Points))
+                .ToList();
+            Int32 At = Visible.FindIndex(
+                Segment => Segment.Phase == LifecyclePlanner.Phase.Transit);
+            Assert.True(At > 0);
+            Assert.True(At < Visible.Count - 1);
+            Assert.False(DrivabilityCheck.CurvatureExceedsLimit(Visible[At].Points, RADIUS_M));
+            Assert.False(DrivabilityCheck.HeadingJumpExceedsAllowance(
+                DrivabilityCheck.DepartureRadians(Visible[At - 1].Points),
+                DrivabilityCheck.ArrivalRadians(Visible[At].Points)));
+            Assert.False(DrivabilityCheck.HeadingJumpExceedsAllowance(
+                DrivabilityCheck.DepartureRadians(Visible[At].Points),
+                DrivabilityCheck.ArrivalRadians(Visible[At + 1].Points)));
         }
 
         /// <summary>Returns the largest sampled heading change within a polyline.</summary>

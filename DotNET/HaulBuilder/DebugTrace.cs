@@ -415,6 +415,15 @@ namespace HaulBuilder
                 }
             }
 
+            WriteLine(Text, 2, "Cycle violations: " + CountOf(Result.CycleViolations));
+            if (Result.CycleViolations != null)
+            {
+                foreach (CycleViolation Violation in Result.CycleViolations)
+                {
+                    WriteLine(Text, 4, Violation.Warning);
+                }
+            }
+
             WriteLine(Text, 2, "Drivability warnings: " + CountOf(Result.DrivabilityIssues));
             if (Result.DrivabilityIssues != null)
             {

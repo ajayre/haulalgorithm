@@ -113,6 +113,87 @@ namespace HaulBuilder
             return Issues;
         }
 
+        /// <summary>
+        /// True when the centreline is long enough to have a heading.
+        /// A shorter stub is ignored, and the join is read across it.
+        /// </summary>
+        /// <param name="Points">Segment centreline.</param>
+        /// <returns>False for a stub under a tenth of a sample.</returns>
+        internal static Boolean IsLongEnough
+            (
+            List<(Double X, Double Y)>? Points
+            )
+        {
+            if ((Points == null) || (Points.Count < 2))
+            {
+                return false;
+            }
+
+            return LengthOf(Resample(Points)) >= (SAMPLE_SPACING_M * 0.1);
+        }
+
+        /// <summary>
+        /// Heading of about the first half metre, in radians anticlockwise from east.
+        /// </summary>
+        /// <param name="Points">Segment centreline. Must be long enough to sample.</param>
+        /// <returns>Arrival heading in radians.</returns>
+        internal static Double ArrivalRadians
+            (
+            List<(Double X, Double Y)> Points
+            )
+        {
+            return ChordHeading(Resample(Points), true);
+        }
+
+        /// <summary>
+        /// Heading of about the last half metre, in radians anticlockwise from east.
+        /// </summary>
+        /// <param name="Points">Segment centreline. Must be long enough to sample.</param>
+        /// <returns>Departure heading in radians.</returns>
+        internal static Double DepartureRadians
+            (
+            List<(Double X, Double Y)> Points
+            )
+        {
+            return ChordHeading(Resample(Points), false);
+        }
+
+        /// <summary>
+        /// True when two headings differ by more than the join allowance.
+        /// </summary>
+        /// <param name="PreviousDeparture">Heading the previous segment left on.</param>
+        /// <param name="NextArrival">Heading the next segment arrives on.</param>
+        /// <returns>True when the join is a heading jump.</returns>
+        internal static Boolean HeadingJumpExceedsAllowance
+            (
+            Double PreviousDeparture,
+            Double NextArrival
+            )
+        {
+            return Math.Abs(Wrap(NextArrival - PreviousDeparture)) > HEADING_JUMP_RAD;
+        }
+
+        /// <summary>
+        /// True when a centreline bends tighter than the turning radius allows.
+        /// </summary>
+        /// <param name="Points">Segment centreline.</param>
+        /// <param name="RadiusM">Minimum turning radius in metres.</param>
+        /// <returns>False for a stub, a straight, or a legal arc.</returns>
+        internal static Boolean CurvatureExceedsLimit
+            (
+            List<(Double X, Double Y)>? Points,
+            Double RadiusM
+            )
+        {
+            if (!IsLongEnough(Points) || !(RadiusM > 0.0))
+            {
+                return false;
+            }
+
+            Double Limit = CURVATURE_ALLOWANCE / RadiusM;
+            return CurvatureAlong(Resample(Points), Limit, LifecyclePlanner.Phase.Transit) != null;
+        }
+
         /// <summary>Builds one route's warning.</summary>
         /// <param name="RouteNumber">1-based route.</param>
         /// <param name="Reason">What the sample found.</param>

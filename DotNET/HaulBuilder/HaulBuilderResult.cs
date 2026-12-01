@@ -19,6 +19,7 @@ namespace HaulBuilder
             Unroutable = new List<UnroutableWork>();
             FinishingCells = new List<FinishingCell>();
             DrivabilityIssues = new List<DrivabilityIssue>();
+            CycleViolations = new List<CycleViolation>();
             ZoneSteps = new List<ZoneStep>();
             CutFillPairs = new List<CutFillPair>();
             GuidancePoints = new List<GuidancePoint>();
@@ -75,6 +76,12 @@ namespace HaulBuilder
         /// or joins with a heading jump. Designer warns from these.
         /// </summary>
         public List<DrivabilityIssue> DrivabilityIssues { get; set; }
+
+        /// <summary>
+        /// Gets or sets hauls that are not one load, haul, dump, and return,
+        /// or whose cut volume misses the dumped volume. Designer warns from these.
+        /// </summary>
+        public List<CycleViolation> CycleViolations { get; set; }
 
         /// <summary>
         /// Gets or sets resolved engine options used for this run.

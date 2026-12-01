@@ -111,7 +111,9 @@ namespace ProfileReport
             // The test host turns undrivable routes into exceptions. Designer never sets the flag,
             // and the default is false, so a reference run warns and returns the plan.
             Boolean PreviousThrow = DrivabilityCheck.ThrowOnViolation;
+            Boolean PreviousCycleThrow = CycleCheck.ThrowOnViolation;
             DrivabilityCheck.ThrowOnViolation = false;
+            CycleCheck.ThrowOnViolation = false;
             try
             {
                 Result = new HaulBuilderEngine().Run(Options, Progress());
@@ -124,6 +126,7 @@ namespace ProfileReport
             finally
             {
                 DrivabilityCheck.ThrowOnViolation = PreviousThrow;
+                CycleCheck.ThrowOnViolation = PreviousCycleThrow;
             }
 
             Clock.Stop();
@@ -293,6 +296,7 @@ namespace ProfileReport
             Summary.Fingerprint = Result.PlanFingerprint ?? String.Empty;
             Summary.Hauls = Result.Route?.OrderedPasses?.Count ?? 0;
             Summary.DrivabilityWarnings = Result.DrivabilityIssues?.Count ?? 0;
+            Summary.CycleViolations = Result.CycleViolations?.Count ?? 0;
             if (Result.Metrics != null)
             {
                 Summary.DeterministicHours = Result.Metrics.DeterministicHours;
@@ -522,6 +526,7 @@ namespace ProfileReport
             Stats.AppendLine("cells_beyond_25mm=" + Summary.CellsBeyond25Mm.ToString(CultureInfo.InvariantCulture));
             Stats.AppendLine("cells_beyond_61mm=" + Summary.CellsBeyond61Mm.ToString(CultureInfo.InvariantCulture));
             Stats.AppendLine("drivability_warnings=" + Summary.DrivabilityWarnings.ToString(CultureInfo.InvariantCulture));
+            Stats.AppendLine("cycle_violations=" + Summary.CycleViolations.ToString(CultureInfo.InvariantCulture));
             Stats.AppendLine("hauls_with_cut_and_no_dump=" + Summary.HaulsWithCutAndNoDump.ToString(CultureInfo.InvariantCulture));
             Stats.AppendLine("road_finish=" + Summary.RoadFinish);
             Stats.AppendLine("east_road=" + (Summary.EastRoad ? "yes" : "no"));
@@ -541,6 +546,126 @@ namespace ProfileReport
             File.WriteAllText(Path.Combine(OutDir, "stats.txt"), Stats.ToString(), new UTF8Encoding(false));
             IEnumerable<String> Messages = Result?.Messages ?? new List<String>();
             File.WriteAllLines(Path.Combine(OutDir, "messages.txt"), Messages, new UTF8Encoding(false));
+            WriteDrivabilityBreakdown(OutDir, Result);
+            WriteCycleViolations(OutDir, Result);
+        }
+
+        /// <summary>
+        /// Groups drivability warnings by kind, the phases that meet, and the haul stage.
+        /// Two example haul numbers are kept for each row.
+        /// </summary>
+        /// <param name="OutDir">Output directory.</param>
+        /// <param name="Result">Run result, or null.</param>
+        private static void WriteDrivabilityBreakdown
+            (
+            String OutDir,
+            HaulBuilderResult? Result
+            )
+        {
+            List<String> Lines = new List<String>();
+            List<DrivabilityIssue> Issues = Result?.DrivabilityIssues ?? new List<DrivabilityIssue>();
+            Lines.Add("count=" + Issues.Count.ToString(CultureInfo.InvariantCulture));
+            Dictionary<String, List<Int32>> Groups = new Dictionary<String, List<Int32>>();
+            foreach (DrivabilityIssue Issue in Issues)
+            {
+                String Kind = ClassifyWarning(Issue.Warning);
+                String Stage = StageOf(Result, Issue.RouteNumber);
+                String Key = Kind + " | " + Stage;
+                if (!Groups.TryGetValue(Key, out List<Int32>? Hauls))
+                {
+                    Hauls = new List<Int32>();
+                    Groups[Key] = Hauls;
+                }
+
+                Hauls.Add(Issue.RouteNumber);
+            }
+
+            List<String> Keys = new List<String>(Groups.Keys);
+            Keys.Sort((Left, Right) => Groups[Right].Count.CompareTo(Groups[Left].Count));
+            foreach (String Key in Keys)
+            {
+                List<Int32> Hauls = Groups[Key];
+                String Examples = Hauls.Count == 1
+                    ? Hauls[0].ToString(CultureInfo.InvariantCulture)
+                    : Hauls[0].ToString(CultureInfo.InvariantCulture)
+                        + ", "
+                        + Hauls[1].ToString(CultureInfo.InvariantCulture);
+                Lines.Add(String.Format(
+                    CultureInfo.InvariantCulture,
+                    "{0}\t{1}\t{2}",
+                    Hauls.Count,
+                    Key,
+                    Examples));
+            }
+
+            File.WriteAllLines(Path.Combine(OutDir, "drivability.txt"), Lines, new UTF8Encoding(false));
+        }
+
+        /// <summary>Writes one cycle violation per line.</summary>
+        /// <param name="OutDir">Output directory.</param>
+        /// <param name="Result">Run result, or null.</param>
+        private static void WriteCycleViolations
+            (
+            String OutDir,
+            HaulBuilderResult? Result
+            )
+        {
+            List<String> Lines = new List<String>();
+            List<CycleViolation> Violations = Result?.CycleViolations ?? new List<CycleViolation>();
+            Lines.Add("count=" + Violations.Count.ToString(CultureInfo.InvariantCulture));
+            foreach (CycleViolation Violation in Violations)
+            {
+                Lines.Add(Violation.Warning);
+            }
+
+            File.WriteAllLines(Path.Combine(OutDir, "cycle.txt"), Lines, new UTF8Encoding(false));
+        }
+
+        /// <summary>Turns a drivability warning into a kind and the phases it names.</summary>
+        /// <param name="Warning">Warning text from the check.</param>
+        /// <returns>A short group label.</returns>
+        private static String ClassifyWarning
+            (
+            String Warning
+            )
+        {
+            const String Jump = "heading jumps ";
+            Int32 JumpAt = Warning.IndexOf(Jump, StringComparison.Ordinal);
+            if (JumpAt >= 0)
+            {
+                Int32 Where = Warning.IndexOf(" where ", JumpAt, StringComparison.Ordinal);
+                String Tail = Where >= 0 ? Warning.Substring(Where + " where ".Length).Trim().TrimEnd('.') : "unknown";
+                return "heading jump where " + Tail;
+            }
+
+            const String On = " on ";
+            Int32 OnAt = Warning.LastIndexOf(On, StringComparison.Ordinal);
+            if ((OnAt >= 0) && Warning.Contains("curvature", StringComparison.Ordinal))
+            {
+                String Phase = Warning.Substring(OnAt + On.Length).Trim().TrimEnd('.');
+                return "curvature on " + Phase;
+            }
+
+            return Warning;
+        }
+
+        /// <summary>Stage of a 1-based haul, or unknown when the route has no pass.</summary>
+        /// <param name="Result">Run result.</param>
+        /// <param name="RouteNumber">1-based haul.</param>
+        /// <returns>The stage name.</returns>
+        private static String StageOf
+            (
+            HaulBuilderResult? Result,
+            Int32 RouteNumber
+            )
+        {
+            List<Pass>? Passes = Result?.Route?.OrderedPasses;
+            if ((Passes == null) || (RouteNumber < 1) || (RouteNumber > Passes.Count))
+            {
+                return "unknown";
+            }
+
+            return Passes[RouteNumber - 1].Stage.ToString();
         }
 
         /// <summary>Progress printer that skips a repeated phase line.</summary>
@@ -732,6 +857,9 @@ namespace ProfileReport
 
         /// <summary>Gets or sets drivability warnings.</summary>
         public Int32 DrivabilityWarnings { get; set; }
+
+        /// <summary>Gets or sets cycle-check violations.</summary>
+        public Int32 CycleViolations { get; set; }
 
         /// <summary>Gets or sets hauls that cut and do not dump.</summary>
         public Int32 HaulsWithCutAndNoDump { get; set; }

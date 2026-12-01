@@ -492,7 +492,20 @@ namespace HaulBuilder
                 End.RouteNumber = Passes.Count;
                 Segments.Add(End);
             }
-            return new Result(true, Segments, ManualAssistCount,
+
+            // Joins are rebuilt after the haul list is already fixed. Cells and lineup
+            // lengths stay. Only a blade-up connector that the radius check would reject moves.
+            LifecycleJoinRepair.Apply(Segments, MinimumRadiusM, Field);
+            Int32 AssistAfterRepair = 0;
+            foreach (Segment Repaired in Segments)
+            {
+                if (Repaired.Phase == Phase.ManualAssist)
+                {
+                    AssistAfterRepair += 1;
+                }
+            }
+
+            return new Result(true, Segments, AssistAfterRepair,
                 TotalDistance(Segments), String.Empty);
         }
 

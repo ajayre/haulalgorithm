@@ -396,6 +396,15 @@ static public class GuidancePlanner
         List<LifecyclePlanner.Segment> Segments =
             new List<LifecyclePlanner.Segment>(Head.Lifecycle.Segments);
         Segments.AddRange(Tail.Lifecycle.Segments);
+        // The stitch between the main plan and the cleanup plan is a new join.
+        // Repair it the same way each half was repaired, before the hours are timed.
+        Double DiameterFt = Options.MinimumTurningDiameterFt > 0.0
+            ? Options.MinimumTurningDiameterFt
+            : Constants.DEFAULT_TURNING_CIRCLE_FT;
+        LifecycleJoinRepair.Apply(
+            Segments,
+            DiameterFt * Constants.HALF_SCALE * Constants.FEET_TO_METERS,
+            Grid);
         LifecyclePlanner.Result Lifecycle = new LifecyclePlanner.Result(
             Head.Lifecycle.Success && Tail.Lifecycle.Success,
             Segments,
