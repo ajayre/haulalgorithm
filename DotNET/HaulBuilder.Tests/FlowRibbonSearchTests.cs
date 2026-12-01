@@ -31,6 +31,7 @@ public sealed class FlowRibbonSearchTests
 	/// A northwest mound drains into a southeast basin, and the opening loads are full bowls.
 	/// </summary>
 	[Fact]
+	[Trait("Category", "Slow")]
 	public void TenAcreMoundDrainsDownstreamInRibbons()
 	{
 		string path = WriteTenAcreAgd();
@@ -152,6 +153,7 @@ public sealed class FlowRibbonSearchTests
 	/// Ten-acre guidance keeps the blade down through the cut and the fill.
 	/// </summary>
 	[Fact]
+	[Trait("Category", "Slow")]
 	public void TenAcreGuidanceKeepsBladeDownCutAndFill()
 	{
 		string agdPath = WriteTenAcreAgd();
@@ -186,6 +188,7 @@ public sealed class FlowRibbonSearchTests
 	/// The first Shop 2 load has blade-down cut and fill work.
 	/// </summary>
 	[Fact]
+	[Trait("Category", "Slow")]
 	public void Shop2FirstRouteHasBladeDownCutAndFill()
 	{
 		string text = Path.Combine(AppContext.BaseDirectory, "Fixtures", "TheShop2_2ft.agd");
@@ -229,6 +232,7 @@ public sealed class FlowRibbonSearchTests
 	/// The first hundred found Shop 2 loads are drawn, and each fill shares edges.
 	/// </summary>
 	[Fact]
+	[Trait("Category", "Slow")]
 	public void Shop2Route1FillSharesEdges()
 	{
 		string agdPath = Path.Combine(AppContext.BaseDirectory, "Fixtures", "TheShop2_2ft.agd");
@@ -284,6 +288,7 @@ public sealed class FlowRibbonSearchTests
 	/// Routes 500 through 550, in the order the search found them, are drawn on the remaining ground.
 	/// </summary>
 	[Fact]
+	[Trait("Category", "Slow")]
 	public void Shop2FoundRoutes500To550AreDrawn()
 	{
 		string agdPath = Path.Combine(AppContext.BaseDirectory, "Fixtures", "TheShop2_2ft.agd");
@@ -332,6 +337,7 @@ public sealed class FlowRibbonSearchTests
 	/// Routes 1000 through 1049, in the order the search found them, are drawn on the remaining ground.
 	/// </summary>
 	[Fact]
+	[Trait("Category", "Slow")]
 	public void Shop2FoundRoutes1000To1049AreDrawn()
 	{
 		string agdPath = Path.Combine(AppContext.BaseDirectory, "Fixtures", "TheShop2_2ft.agd");
@@ -381,6 +387,7 @@ public sealed class FlowRibbonSearchTests
 	/// on the dirt still left when that load is taken.
 	/// </summary>
 	[Fact]
+	[Trait("Category", "Slow")]
 	public void Shop2FoundRoutes2000To2049AreDrawn()
 	{
 		string agdPath = Path.Combine(AppContext.BaseDirectory, "Fixtures", "TheShop2_2ft.agd");
@@ -446,6 +453,7 @@ public sealed class FlowRibbonSearchTests
 	/// still left when that load is taken.
 	/// </summary>
 	[Fact]
+	[Trait("Category", "Slow")]
 	public void Shop2FoundRoutes2429And2430ShowTheField()
 	{
 		string agdPath = Path.Combine(AppContext.BaseDirectory, "Fixtures", "TheShop2_2ft.agd");
@@ -511,6 +519,7 @@ public sealed class FlowRibbonSearchTests
 	/// when that load is taken.
 	/// </summary>
 	[Fact]
+	[Trait("Category", "Slow")]
 	public void Shop2FoundRoute2794ShowsTheField()
 	{
 		string agdPath = Path.Combine(AppContext.BaseDirectory, "Fixtures", "TheShop2_2ft.agd");
@@ -576,6 +585,7 @@ public sealed class FlowRibbonSearchTests
 	/// when that load is taken.
 	/// </summary>
 	[Fact]
+	[Trait("Category", "Slow")]
 	public void Shop2FoundRoute2871ShowsTheField()
 	{
 		string agdPath = Path.Combine(AppContext.BaseDirectory, "Fixtures", "TheShop2_2ft.agd");
@@ -641,6 +651,7 @@ public sealed class FlowRibbonSearchTests
 	/// still left when that load is taken.
 	/// </summary>
 	[Fact]
+	[Trait("Category", "Slow")]
 	public void Shop2FoundLastFullLoadShowsTheField()
 	{
 		string agdPath = Path.Combine(AppContext.BaseDirectory, "Fixtures", "TheShop2_2ft.agd");
@@ -713,8 +724,11 @@ public sealed class FlowRibbonSearchTests
 	/// Whole-field sheet for route 2888 with the highest and lowest cells
 	/// ringed. The cells are the extremes measured on that sheet: column 59
 	/// row 2 is 895 mm above target, and column 2 row 14 is 548 mm below.
+	/// The sheet is written by the slow last-full-load drawing test and is
+	/// not checked in, so this check stays with that slow run.
 	/// </summary>
 	[Fact]
+	[Trait("Category", "Slow")]
 	public void Shop2Route2888SpotsAreMarked()
 	{
 		string fullPath = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "Fixtures", "FlowRibbonProof", "shop2-2026-11-20-found"));
@@ -739,6 +753,7 @@ public sealed class FlowRibbonSearchTests
 	/// on the dirt still left when that load is taken.
 	/// </summary>
 	[Fact]
+	[Trait("Category", "Slow")]
 	public void Shop2FoundLastFiftyRoutesAreDrawn()
 	{
 		string agdPath = Path.Combine(AppContext.BaseDirectory, "Fixtures", "TheShop2_2ft.agd");
@@ -802,6 +817,7 @@ public sealed class FlowRibbonSearchTests
 	/// The first Shop 2 load is drawn with the smoothed flow arrows.
 	/// </summary>
 	[Fact]
+	[Trait("Category", "Slow")]
 	public void Shop2Route1FlowArrowsAreDrawn()
 	{
 		string agdPath = Path.Combine(AppContext.BaseDirectory, "Fixtures", "TheShop2_2ft.agd");
@@ -832,6 +848,7 @@ public sealed class FlowRibbonSearchTests
 	/// The first hundred Shop 2 loads are drawn in found order.
 	/// </summary>
 	[Fact]
+	[Trait("Category", "Slow")]
 	public void Shop2FirstHundredRoutesAreDrawn()
 	{
 		string text = Path.Combine(AppContext.BaseDirectory, "Fixtures", "TheShop2_2ft.agd");

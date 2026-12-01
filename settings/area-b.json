@@ -1,0 +1,35 @@
+{
+  "field": "area-b",
+  "source": "No Designer trace and no option dump for Shop Test Area B. The Shop Test Area B output folder has route images only. These values are Shop Test Area C's (haulbuilder-bee95695d39e4f7495a914c388561637.txt), including allow leave field yes. DrivabilityCheck.ThrowOnViolation stays false, which is Designer's behaviour.",
+  "allowLeaveField": true,
+  "includeGuidanceCsv": false,
+  "maxDepthMm": 60.999878,
+  "toleranceMm": 9.99998,
+  "diesel": {
+    "maxFuelGalPerHour": 12.5,
+    "maxDrawbarHp": 176.35,
+    "pricePerGallon": 4.82
+  },
+  "ignoredAtHead": [
+    {
+      "option": "GradeToleranceMm",
+      "traceValue": "25 mm",
+      "reason": "No property at HEAD. Taken from the Area C trace because Area B has no trace of its own."
+    },
+    {
+      "option": "MinTripLoadPct publish floor",
+      "traceValue": "15%",
+      "reason": "HEAD's MinTripLoadPct is leftover top-up and already defaults to 0.15. The publish-floor behaviour does not exist at HEAD."
+    },
+    {
+      "option": "MaxBladeUpTransitM",
+      "traceValue": "30 m",
+      "reason": "No property at HEAD."
+    },
+    {
+      "option": "FlowLoading",
+      "traceValue": "Ribbon",
+      "reason": "No property at HEAD. The ribbon search is already the only haul search."
+    }
+  ]
+}

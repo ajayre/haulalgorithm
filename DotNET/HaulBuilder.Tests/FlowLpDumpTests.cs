@@ -14,6 +14,7 @@ namespace HaulBuilder.Tests
         /// Solves Shop 2 the same way as the field picture and writes the flow-stage dump.
         /// </summary>
         [Fact]
+        [Trait("Category", "Slow")]
         public void Shop2FlowStageIsDumpedForTheLowerBound()
         {
             // Opt-in. The bound is analysis, and the suite must not pay for a second Shop 2 solve.

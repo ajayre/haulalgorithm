@@ -1718,6 +1718,7 @@ namespace HaulBuilder.Tests
         /// hour report and the sheet.
         /// </summary>
         [Fact]
+        [Trait("Category", "Slow")]
         public void Route2989_CutHaulIsOneArc_AndGradeFollowsSpread()
         {
             String AgdPath = Path.Combine(AppContext.BaseDirectory, "Fixtures", "TheShop2_2ft.agd");

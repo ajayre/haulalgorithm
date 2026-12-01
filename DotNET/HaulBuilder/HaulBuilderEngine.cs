@@ -40,6 +40,10 @@ namespace HaulBuilder
             ValidateOptions(Options);
 
             HaulBuilderOptions Opt = CloneOptions(Options);
+            // Designer stores a millimetre depth by showing it in inches at five
+            // decimal places and converting back. 61 mm comes back as 60.999878.
+            // The copy is what the search reads, so the caller's object stays as passed.
+            CanonicalizeEntryDepths(Opt);
             HaulBuilderResult Result = new HaulBuilderResult
             {
                 Options = Opt,
@@ -3987,6 +3991,54 @@ namespace HaulBuilder
             }
 
             return Passes.Count;
+        }
+
+        /// <summary>
+        /// Millimetre places kept on entry. Finer than a whole millimetre, and
+        /// coarser than the error from five-decimal-inch display and back.
+        /// </summary>
+        private const Int32 ENTRY_DEPTH_DECIMALS = 3;
+
+        /// <summary>
+        /// Rounds the millimetre depths the search reads so an imperial display
+        /// round trip plans the same field as the whole millimetre it came from.
+        /// </summary>
+        /// <param name="Opt">Cloned options the run will read. The caller's object is not changed.</param>
+        /// <exception cref="ArgumentOutOfRangeException">The rounded maximum depth is not positive.</exception>
+        private static void CanonicalizeEntryDepths
+            (
+            HaulBuilderOptions Opt
+            )
+        {
+            Opt.MaxDepthMm = CanonicalMillimetres(Opt.MaxDepthMm);
+            Opt.ToleranceMm = CanonicalMillimetres(Opt.ToleranceMm);
+            Opt.Optimization.LandPlaneMaxMoveMm = CanonicalMillimetres(Opt.Optimization.LandPlaneMaxMoveMm);
+            // A value that only looked positive because of leftover fractions is not a depth.
+            if (!Double.IsFinite(Opt.MaxDepthMm) || (Opt.MaxDepthMm <= 0.0))
+            {
+                throw new ArgumentOutOfRangeException(
+                    nameof(Opt.MaxDepthMm),
+                    "Value must be finite and greater than zero.");
+            }
+        }
+
+        /// <summary>
+        /// Rounds one millimetre setting to the entry precision.
+        /// </summary>
+        /// <param name="Value">Depth in millimetres, as the caller passed it.</param>
+        /// <returns>The same number when it is not finite. Otherwise the rounded depth.</returns>
+        static internal Double CanonicalMillimetres
+            (
+            Double Value
+            )
+        {
+            if (!Double.IsFinite(Value))
+            {
+                return Value;
+            }
+
+            // Away from zero matches the display rounding Designer uses on the way into inches.
+            return Math.Round(Value, ENTRY_DEPTH_DECIMALS, MidpointRounding.AwayFromZero);
         }
 
         /// <summary>

@@ -10,7 +10,9 @@ namespace ProfileReport
 {
     /// <summary>
     /// Runs one reference field, or merges those runs into the baseline file.
-    /// Planning options stay at the library defaults except the debug trace and, for the cross-road field, the road.
+    /// A settings file supplies Andy's Designer options. Library defaults stay available
+    /// for the recorded default fingerprint. The cross-road field still adds the east road.
+    /// Drivability violations warn and do not throw, which is how Designer runs.
     /// </summary>
     internal static class Program
     {
@@ -34,7 +36,7 @@ namespace ProfileReport
                 return Baseline(Args.Skip(1).ToArray());
             }
 
-            Console.Error.WriteLine("Use: ProfileReport run --name <field> --agd <path> --out <dir> [--east-road] [--expect <summary.json>]");
+            Console.Error.WriteLine("Use: ProfileReport run --name <field> --agd <path> --out <dir> [--settings <file> | --library-defaults] [--east-road] [--max-depth-mm <mm>] [--expect <summary.json>]");
             Console.Error.WriteLine("  or: ProfileReport baseline --out <baseline.json> --shop2 <summary> --shop2-repeat <summary> --area-b <summary> --cross-road <summary> --area-c <summary>");
             return 1;
         }
@@ -53,7 +55,16 @@ namespace ProfileReport
             String Agd = Path.GetFullPath(Required(Args, "--agd"));
             String OutDir = Path.GetFullPath(Required(Args, "--out"));
             Boolean EastRoad = Has(Args, "--east-road");
+            Boolean LibraryDefaults = Has(Args, "--library-defaults");
+            String? SettingsPath = Optional(Args, "--settings");
+            String? MaxDepthText = Optional(Args, "--max-depth-mm");
             String? Expect = Optional(Args, "--expect");
+            if (LibraryDefaults && !String.IsNullOrWhiteSpace(SettingsPath))
+            {
+                Console.Error.WriteLine("Pass either --settings or --library-defaults.");
+                return 1;
+            }
+
             if (!File.Exists(Agd))
             {
                 Console.Error.WriteLine("AGD not found: " + Agd);
@@ -68,15 +79,39 @@ namespace ProfileReport
                 DebugTracePath = Path.Combine(OutDir, "trace.txt"),
                 PredictedSurfaceAgdPath = Path.Combine(OutDir, "predicted.agd"),
             };
+            String SettingsSource = "library defaults";
+            if (!String.IsNullOrWhiteSpace(SettingsPath))
+            {
+                String FullSettings = Path.GetFullPath(SettingsPath);
+                FieldSettings Settings = FieldSettings.Load(FullSettings);
+                Settings.Apply(Options);
+                SettingsSource = Settings.Source;
+                SettingsPath = FullSettings;
+                foreach (IgnoredOption Ignored in Settings.IgnoredAtHead)
+                {
+                    Console.WriteLine("Ignored at HEAD: " + Ignored.Option + " = " + Ignored.TraceValue + ". " + Ignored.Reason);
+                }
+            }
+
+            if (!String.IsNullOrWhiteSpace(MaxDepthText))
+            {
+                Options.MaxDepthMm = Double.Parse(MaxDepthText, CultureInfo.InvariantCulture);
+            }
+
             if (EastRoad)
             {
                 EastRoadField.Apply(Options);
             }
 
             Console.WriteLine("Running " + Name + " -> " + OutDir);
+            Console.WriteLine("Drivability: warn, do not throw (Designer leaves ThrowOnViolation false).");
             Stopwatch Clock = Stopwatch.StartNew();
             HaulBuilderResult? Result = null;
             String? Error = null;
+            // The test host turns undrivable routes into exceptions. Designer never sets the flag,
+            // and the default is false, so a reference run warns and returns the plan.
+            Boolean PreviousThrow = DrivabilityCheck.ThrowOnViolation;
+            DrivabilityCheck.ThrowOnViolation = false;
             try
             {
                 Result = new HaulBuilderEngine().Run(Options, Progress());
@@ -86,9 +121,22 @@ namespace ProfileReport
                 Error = Ex.GetType().Name + ": " + Ex.Message;
                 Console.Error.WriteLine(Error);
             }
+            finally
+            {
+                DrivabilityCheck.ThrowOnViolation = PreviousThrow;
+            }
 
             Clock.Stop();
-            FieldSummary Summary = BuildSummary(Name, Agd, OutDir, EastRoad, Result, Error, Clock.Elapsed.TotalSeconds);
+            FieldSummary Summary = BuildSummary(
+                Name,
+                Agd,
+                OutDir,
+                EastRoad,
+                SettingsPath,
+                SettingsSource,
+                Result,
+                Error,
+                Clock.Elapsed.TotalSeconds);
             if (Result == null)
             {
                 // The engine still writes the trace and the surface file before the exception leaves.
@@ -203,6 +251,8 @@ namespace ProfileReport
         /// <param name="Agd">Full AGD path.</param>
         /// <param name="OutDir">Output directory.</param>
         /// <param name="EastRoad">Whether the east-road placement was applied.</param>
+        /// <param name="SettingsPath">Settings file, or null for library defaults.</param>
+        /// <param name="SettingsSource">Where the applied values came from.</param>
         /// <param name="Result">Run result, or null when the engine threw before returning.</param>
         /// <param name="Error">Exception text, or null.</param>
         /// <param name="WallSeconds">Wall-clock seconds.</param>
@@ -213,6 +263,8 @@ namespace ProfileReport
             String Agd,
             String OutDir,
             Boolean EastRoad,
+            String? SettingsPath,
+            String SettingsSource,
             HaulBuilderResult? Result,
             String? Error,
             Double WallSeconds
@@ -226,6 +278,9 @@ namespace ProfileReport
                 BuildCommit = PlanFingerprint.BuildCommit,
                 OutputDirectory = OutDir,
                 EastRoad = EastRoad,
+                SettingsPath = SettingsPath ?? String.Empty,
+                SettingsSource = SettingsSource,
+                DrivabilityThrows = false,
                 WallClockSeconds = WallSeconds,
                 Error = Error,
                 RoadFinish = EastRoad ? "fail" : "not checked",
@@ -470,6 +525,8 @@ namespace ProfileReport
             Stats.AppendLine("hauls_with_cut_and_no_dump=" + Summary.HaulsWithCutAndNoDump.ToString(CultureInfo.InvariantCulture));
             Stats.AppendLine("road_finish=" + Summary.RoadFinish);
             Stats.AppendLine("east_road=" + (Summary.EastRoad ? "yes" : "no"));
+            Stats.AppendLine("drivability_throws=" + (Summary.DrivabilityThrows ? "yes" : "no"));
+            Stats.AppendLine("settings=" + Summary.SettingsPath);
             Stats.AppendLine("wall_clock_s=" + Summary.WallClockSeconds.ToString("0.0", CultureInfo.InvariantCulture));
             if (!String.IsNullOrEmpty(Summary.PlanNote))
             {
@@ -681,6 +738,18 @@ namespace ProfileReport
 
         /// <summary>Gets or sets whether the east road was added.</summary>
         public Boolean EastRoad { get; set; }
+
+        /// <summary>Gets or sets the settings file. Empty when the run used library defaults.</summary>
+        public String SettingsPath { get; set; } = String.Empty;
+
+        /// <summary>Gets or sets where the applied values came from.</summary>
+        public String SettingsSource { get; set; } = String.Empty;
+
+        /// <summary>
+        /// Gets or sets whether an undrivable route throws.
+        /// Reference runs leave this false, matching Designer.
+        /// </summary>
+        public Boolean DrivabilityThrows { get; set; }
 
         /// <summary>Gets or sets the road finish-check outcome.</summary>
         public String RoadFinish { get; set; } = "not checked";

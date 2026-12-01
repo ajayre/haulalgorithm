@@ -238,6 +238,7 @@ namespace HaulBuilder.Tests
         /// The engine prints the handoff reports.
         /// </summary>
         [Fact]
+        [Trait("Category", "Slow")]
         public void Shop2Route2888PairsAreDrawn()
         {
             String AgdPath = Path.Combine(AppContext.BaseDirectory, "Fixtures", "TheShop2_2ft.agd");

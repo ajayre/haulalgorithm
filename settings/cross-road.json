@@ -1,0 +1,35 @@
+{
+  "field": "cross-road",
+  "source": "The Shop 2 Designer trace haulbuilder-c8511d427ffa4c2b8f322745ce4d78c3.txt. That trace has no roads. The east road and centre pad are the T01 cross-road placement (one lane, 8.5 ft roadbed, due west from the east edge of the centre row; pad design turn 42 ft, clearance 3 ft, height 1 ft, side slope 3), added by the runner after these settings. DrivabilityCheck.ThrowOnViolation stays false.",
+  "allowLeaveField": false,
+  "includeGuidanceCsv": false,
+  "maxDepthMm": 60.999878,
+  "toleranceMm": 9.99998,
+  "diesel": {
+    "maxFuelGalPerHour": 12.5,
+    "maxDrawbarHp": 176.35,
+    "pricePerGallon": 4.82
+  },
+  "ignoredAtHead": [
+    {
+      "option": "GradeToleranceMm",
+      "traceValue": "25 mm",
+      "reason": "No property at HEAD."
+    },
+    {
+      "option": "MinTripLoadPct publish floor",
+      "traceValue": "15%",
+      "reason": "HEAD's MinTripLoadPct is leftover top-up and already defaults to 0.15. The publish-floor behaviour does not exist at HEAD."
+    },
+    {
+      "option": "MaxBladeUpTransitM",
+      "traceValue": "30 m",
+      "reason": "No property at HEAD."
+    },
+    {
+      "option": "FlowLoading",
+      "traceValue": "Ribbon",
+      "reason": "No property at HEAD. The ribbon search is already the only haul search."
+    }
+  ]
+}

@@ -218,6 +218,7 @@ namespace HaulBuilder.Tests
         /// left when hauling hands off to clusters.
         /// </summary>
         [Fact]
+        [Trait("Category", "Slow")]
         public void Shop2Route2888ClustersAreDrawn()
         {
             String AgdPath = Path.Combine(AppContext.BaseDirectory, "Fixtures", "TheShop2_2ft.agd");

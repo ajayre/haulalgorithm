@@ -1,0 +1,35 @@
+{
+  "field": "shop2",
+  "source": "Designer trace C:\\Users\\andy\\AppData\\Local\\Temp\\haulbuilder\\haulbuilder-c8511d427ffa4c2b8f322745ce4d78c3.txt (The Shop 2, written 2026-11-30 22:14:14 UTC). Every other printed option matches the library default at HEAD and is left there. DrivabilityCheck.ThrowOnViolation is not in the trace: Designer never sets it, so it stays false.",
+  "allowLeaveField": false,
+  "includeGuidanceCsv": false,
+  "maxDepthMm": 60.999878,
+  "toleranceMm": 9.99998,
+  "diesel": {
+    "maxFuelGalPerHour": 12.5,
+    "maxDrawbarHp": 176.35,
+    "pricePerGallon": 4.82
+  },
+  "ignoredAtHead": [
+    {
+      "option": "GradeToleranceMm",
+      "traceValue": "25 mm",
+      "reason": "No property at HEAD. The trace was written by the Designer DLL, which still has the grade band."
+    },
+    {
+      "option": "MinTripLoadPct publish floor",
+      "traceValue": "15%",
+      "reason": "HEAD's MinTripLoadPct is leftover top-up and already defaults to 0.15. The trace behaviour that leaves hauls unpublished does not exist at HEAD, so the 15% is not applied as a publish floor."
+    },
+    {
+      "option": "MaxBladeUpTransitM",
+      "traceValue": "30 m",
+      "reason": "No property at HEAD."
+    },
+    {
+      "option": "FlowLoading",
+      "traceValue": "Ribbon",
+      "reason": "No property at HEAD. The ribbon search is already the only haul search."
+    }
+  ]
+}

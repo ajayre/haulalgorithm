@@ -9,7 +9,8 @@ namespace HaulBuilder.Tests
     public sealed class Shop2BaselineTests
     {
         /// <summary>
-        /// Default options on The Shop 2 must hash to the shop2 entry in the baseline file.
+        /// Default options on The Shop 2 must hash to the library-default shop2 fingerprint.
+        /// Andy's settings live in baseline.json and are not this check.
         /// </summary>
         [Fact]
         [Trait("Category", "Slow")]
@@ -18,7 +19,7 @@ namespace HaulBuilder.Tests
             )
         {
             String Repo = RepoRoot();
-            String BaselinePath = Path.Combine(Repo, "output", "profiles", "baseline", "baseline.json");
+            String BaselinePath = Path.Combine(Repo, "output", "profiles", "baseline", "baseline-library-defaults.json");
             Assert.True(File.Exists(BaselinePath), "Missing baseline: " + BaselinePath);
             String Agd = Path.Combine(AppContext.BaseDirectory, "Fixtures", "TheShop2_2ft.agd");
             Assert.True(File.Exists(Agd), "Missing fixture: " + Agd);
