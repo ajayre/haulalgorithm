@@ -104,4 +104,4 @@ Andy's settings and the floor-off run are much rougher than the baseline, in rou
 
 ## Commit
 
-Branch `profiles`. The commit hash is filled in after the commit that adds this file.
+Branch `profiles`. Commit `37ce3322b6773d5d7e2e78ea37d4f12f4dc31ad2`. Message: "Record the current finish plan and a roughness number without changing how hauls are chosen."
