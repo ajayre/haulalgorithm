@@ -117,4 +117,4 @@ The four settings files used to say `MaxBladeUpTransitM` had no property at HEAD
 
 ## Commit
 
-Branch `profiles`. The implementation commit hash is recorded in the follow-up commit.
+Branch `profiles`. Commit `595bb14a1d98bf5667aa064271f161d5753df75b`. Message: "Add an off-by-default blade-up cap and a 1 m lineup, without changing the default haul lists."
