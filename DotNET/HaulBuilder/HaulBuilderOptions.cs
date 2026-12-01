@@ -93,6 +93,20 @@ namespace HaulBuilder
         /// </summary>
         public Double GradeToleranceMm { get; set; }
 
+        /// <summary>
+        /// Gets or sets the publish floor, as a fraction of the bowl.
+        /// Zero is off: every haul is published, including the existing top-up packing.
+        /// Above zero, a haul whose load is below this share is not published and its cells stay on the grid.
+        /// This is not <see cref="HaulOptimizationOptions.MinTripLoadPct"/>, which only decides when a short trip is topped up.
+        /// </summary>
+        public Double MinTripLoadPct { get; set; }
+
+        /// <summary>
+        /// Gets or sets whether leftover scraper-depth cells are packed into hauls after the floor.
+        /// Off leaves that soil as residue. On publishes a haul only when it meets <see cref="MinTripLoadPct"/>.
+        /// </summary>
+        public Boolean ResidueSweep { get; set; }
+
         /// <summary>Gets or sets scraper capacity in loose cubic yards.</summary>
         public Double ScraperCapacityLcy { get; set; }
 

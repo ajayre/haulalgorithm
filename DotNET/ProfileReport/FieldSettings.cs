@@ -47,6 +47,18 @@ namespace ProfileReport
         /// </summary>
         public Double? GradeToleranceMm { get; set; }
 
+        /// <summary>
+        /// Gets or sets the publish floor as a fraction of the bowl.
+        /// Null leaves it off. The reference settings files omit it.
+        /// </summary>
+        public Double? MinTripLoadPct { get; set; }
+
+        /// <summary>
+        /// Gets or sets whether the residue sweep runs.
+        /// Null leaves it off.
+        /// </summary>
+        public Boolean? ResidueSweep { get; set; }
+
         /// <summary>Gets or sets the tractor and price inputs. Null leaves diesel unset.</summary>
         public DieselSettings? Diesel { get; set; }
 
@@ -104,6 +116,16 @@ namespace ProfileReport
             if (GradeToleranceMm.HasValue)
             {
                 Options.GradeToleranceMm = GradeToleranceMm.Value;
+            }
+
+            if (MinTripLoadPct.HasValue)
+            {
+                Options.MinTripLoadPct = MinTripLoadPct.Value;
+            }
+
+            if (ResidueSweep.HasValue)
+            {
+                Options.ResidueSweep = ResidueSweep.Value;
             }
 
             if (Diesel != null)

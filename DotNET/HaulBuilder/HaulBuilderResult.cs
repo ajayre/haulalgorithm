@@ -91,6 +91,28 @@ namespace HaulBuilder
         public List<CycleViolation> CycleViolations { get; set; }
 
         /// <summary>
+        /// Gets or sets how many hauls the publish floor left unpublished.
+        /// Zero when the floor is off.
+        /// </summary>
+        public Int32 UnpublishedHaulCount { get; set; }
+
+        /// <summary>
+        /// Gets or sets the load those unpublished hauls were carrying, in bank cubic yards.
+        /// </summary>
+        public Double UnpublishedLoadBcy { get; set; }
+
+        /// <summary>
+        /// Gets or sets how many hauls the residue sweep published.
+        /// Zero when the sweep is off.
+        /// </summary>
+        public Int32 ResidueSweepHaulCount { get; set; }
+
+        /// <summary>
+        /// Gets or sets the load those sweep hauls carry, in bank cubic yards.
+        /// </summary>
+        public Double ResidueSweepBcy { get; set; }
+
+        /// <summary>
         /// Gets or sets resolved engine options used for this run.
         /// </summary>
         public HaulBuilderOptions? Options { get; set; }

@@ -989,6 +989,17 @@ static public class GuidancePlanner
         Packed.Passes.AddRange(Swept.Passes);
         Finishing.AddRange(Swept.Finishing);
 
+        if (SmallLoadRules.PublishFloor > 0.0)
+        {
+            // A failed route can pack back into a haul under the floor.
+            // That haul is not guided, and its cells stay on the grid.
+            MinimumLoadGate.DropResult Dropped = MinimumLoadGate.Drop(
+                Packed.Passes,
+                BowlBcy,
+                SmallLoadRules.PublishFloor);
+            SmallLoadRules.AddUnpublished(Dropped.Count, Dropped.LoadBcy);
+        }
+
         Int32 Repacked = 0;
         if (Packed.Passes.Count > 0)
         {

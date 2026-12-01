@@ -32,5 +32,8 @@ namespace HaulBuilder
 
         /// <summary>Correcting coverage planned this soil.</summary>
         Correcting = 8,
+
+        /// <summary>The residue sweep packed this soil after the publish floor.</summary>
+        Sweep = 9,
     }
 }

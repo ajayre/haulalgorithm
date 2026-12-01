@@ -76,9 +76,59 @@ namespace HaulBuilder
         /// <summary>
         /// Grade band in metres. A remaining cut or fill inside this is done.
         /// Zero when no scope is set, or when the option is off, so a direct search keeps the old dust test.
+        /// The value lives on this run's snapshot. The next run's <see cref="Push"/> replaces it.
         /// </summary>
         internal static Double GradeToleranceM =>
             Ambient.Value?.GradeToleranceM ?? 0.0;
+
+        /// <summary>
+        /// Publish floor for this run, as a fraction of the bowl.
+        /// Zero when no scope is set or the option is off.
+        /// </summary>
+        internal static Double PublishFloor =>
+            Ambient.Value?.PublishFloor ?? 0.0;
+
+        /// <summary>
+        /// True when this run asked for the residue sweep.
+        /// False when no scope is set.
+        /// </summary>
+        internal static Boolean ResidueSweep =>
+            Ambient.Value?.ResidueSweep ?? false;
+
+        /// <summary>
+        /// Hauls a guidance repack left unpublished on this run.
+        /// Zero when no scope is set. The engine copies this onto the result.
+        /// </summary>
+        internal static Int32 UnpublishedHauls =>
+            Ambient.Value?.UnpublishedHauls ?? 0;
+
+        /// <summary>
+        /// Load those repack hauls were carrying, in bank cubic yards.
+        /// </summary>
+        internal static Double UnpublishedBcy =>
+            Ambient.Value?.UnpublishedBcy ?? 0.0;
+
+        /// <summary>
+        /// Adds hauls the guidance repack did not publish.
+        /// The cells stay off the route. The count is this run's snapshot only.
+        /// </summary>
+        /// <param name="Count">Hauls left off the route.</param>
+        /// <param name="LoadBcy">Load they were carrying, in bank cubic yards.</param>
+        internal static void AddUnpublished
+            (
+            Int32 Count,
+            Double LoadBcy
+            )
+        {
+            Snapshot? Current = Ambient.Value;
+            if (Current == null)
+            {
+                return;
+            }
+
+            Current.UnpublishedHauls += Count;
+            Current.UnpublishedBcy += LoadBcy;
+        }
 
         /// <summary>
         /// Road tolerance in metres. Zero when this run has no road cells marked.
@@ -270,6 +320,8 @@ namespace HaulBuilder
                 GradeToleranceM = Options.GradeToleranceMm > 0.0
                     ? Options.GradeToleranceMm / 1000.0
                     : 0.0,
+                PublishFloor = Options.MinTripLoadPct > 0.0 ? Options.MinTripLoadPct : 0.0,
+                ResidueSweep = Options.ResidueSweep,
                 LandPlaneMaxMoveM = Options.Optimization.LandPlaneMaxMoveMm > 0.0
                     ? Options.Optimization.LandPlaneMaxMoveMm / 1000.0
                     : (DEFAULT_LAND_PLANE_MAX_MOVE_MM / 1000.0),
@@ -336,6 +388,18 @@ namespace HaulBuilder
 
             /// <summary>Grade band in metres. Zero keeps the existing finish tolerance.</summary>
             public Double GradeToleranceM;
+
+            /// <summary>Publish floor as a fraction of the bowl. Zero leaves every haul published.</summary>
+            public Double PublishFloor;
+
+            /// <summary>True when leftover scraper-depth cells are packed after the floor.</summary>
+            public Boolean ResidueSweep;
+
+            /// <summary>Hauls the guidance repack left unpublished.</summary>
+            public Int32 UnpublishedHauls;
+
+            /// <summary>Load those hauls were carrying, in bank cubic yards.</summary>
+            public Double UnpublishedBcy;
 
             /// <summary>Road tolerance in metres. Zero when no road cells are marked.</summary>
             public Double RoadToleranceM;

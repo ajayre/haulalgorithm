@@ -125,6 +125,47 @@ namespace HaulBuilder
                 return;
             }
 
+            // Only the raised works stay on the road tolerance. The open field uses the band.
+            BindRoadCells(Grid, Surface, RoadToleranceM);
+        }
+
+        /// <summary>
+        /// Records pan and owned road cells for the publish floor.
+        /// The search does not read this while the band is off. The floor does,
+        /// so a short haul of a road cell is not dropped on a finish job.
+        /// </summary>
+        /// <param name="Grid">Field grid.</param>
+        /// <param name="Surface">Road and pad surface. Null when this run has no road.</param>
+        /// <param name="RoadToleranceM">Road tolerance in metres.</param>
+        internal static void MarkRoadCells
+            (
+            Grid Grid,
+            RoadPadSurface Surface,
+            Double RoadToleranceM
+            )
+        {
+            if ((Grid == null) || (Surface == null) || !(RoadToleranceM > 0.0))
+            {
+                return;
+            }
+
+            // The band-on path already stored this mask. Storing it again is the same mask.
+            BindRoadCells(Grid, Surface, RoadToleranceM);
+        }
+
+        /// <summary>
+        /// Writes the road mask onto this run's snapshot.
+        /// </summary>
+        /// <param name="Grid">Field grid.</param>
+        /// <param name="Surface">Road and pad surface.</param>
+        /// <param name="RoadToleranceM">Road tolerance in metres.</param>
+        private static void BindRoadCells
+            (
+            Grid Grid,
+            RoadPadSurface Surface,
+            Double RoadToleranceM
+            )
+        {
             Boolean[,] RoadCell = new Boolean[Grid.Height, Grid.Width];
             for (Int32 By = 0; By < Grid.Height; By += 1)
             {
@@ -137,7 +178,6 @@ namespace HaulBuilder
 
                     Boolean Pan = Surface.PanM[By, Bx] > ROAD_CELL_M;
                     Boolean Owned = Surface.OwnerIndex[By, Bx] >= 0;
-                    // Only the raised works stay on the road tolerance. The open field uses the band.
                     RoadCell[By, Bx] = Pan || Owned;
                 }
             }

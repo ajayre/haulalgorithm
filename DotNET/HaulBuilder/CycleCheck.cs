@@ -40,13 +40,18 @@ namespace HaulBuilder
         /// Shrink then turns the dumped volume into the cut volume it came from.
         /// </param>
         /// <param name="CutFillRatio">Bank cut required per bank fill. Shrink is one over this.</param>
+        /// <param name="GuidedRouteNumber">
+        /// Guidance route number for each published haul, from before bowl close and before road trips were inserted.
+        /// Null uses the published index. A haul that is not in the map has no second-cycle segments.
+        /// </param>
         /// <returns>Violations. Empty when every haul is one balanced cycle.</returns>
         internal static List<CycleViolation> Check
             (
             IReadOnlyList<Pass>? Passes,
             LifecyclePlanner.Result? Lifecycle,
             Double AreaBcyPerMetre,
-            Double CutFillRatio
+            Double CutFillRatio,
+            Dictionary<Pass, Int32>? GuidedRouteNumber = null
             )
         {
             List<CycleViolation> Violations = new List<CycleViolation>();
@@ -112,7 +117,18 @@ namespace HaulBuilder
                     }
                 }
 
-                if (ByRoute.TryGetValue(Number, out List<LifecyclePlanner.Segment>? Segments)
+                Int32 Guided = Number;
+                if (GuidedRouteNumber != null)
+                {
+                    // Road trips inserted after guidance are not in the map. Their volume is still checked.
+                    if (!GuidedRouteNumber.TryGetValue(Haul, out Guided))
+                    {
+                        Guided = 0;
+                    }
+                }
+
+                if ((Guided > 0)
+                    && ByRoute.TryGetValue(Guided, out List<LifecyclePlanner.Segment>? Segments)
                     && DrivesASecondCycle(Segments))
                 {
                     Violations.Add(new CycleViolation(

@@ -36,7 +36,13 @@ namespace ProfileReport
                 return Baseline(Args.Skip(1).ToArray());
             }
 
-            Console.Error.WriteLine("Use: ProfileReport run --name <field> --agd <path> --out <dir> [--settings <file> | --library-defaults] [--east-road] [--max-depth-mm <mm>] [--expect <summary.json>]");
+            if (String.Equals(Args[0], "sequence", StringComparison.OrdinalIgnoreCase))
+            {
+                return Sequence(Args.Skip(1).ToArray());
+            }
+
+            Console.Error.WriteLine("Use: ProfileReport run --name <field> --agd <path> --out <dir> [--settings <file> | --library-defaults] [--east-road] [--max-depth-mm <mm>] [--grade-tolerance-mm <mm>] [--min-trip-load-pct <fraction>] [--residue-sweep] [--expect <summary.json>]");
+            Console.Error.WriteLine("  or: ProfileReport sequence --agd <path> --settings <file> --out <dir> --grade-tolerance-mm <mm> [--expect-first <summary>] [--expect-second <summary>]");
             Console.Error.WriteLine("  or: ProfileReport baseline --out <baseline.json> --shop2 <summary> --shop2-repeat <summary> --area-b <summary> --cross-road <summary> --area-c <summary>");
             return 1;
         }
@@ -59,6 +65,8 @@ namespace ProfileReport
             String? SettingsPath = Optional(Args, "--settings");
             String? MaxDepthText = Optional(Args, "--max-depth-mm");
             String? GradeBandText = Optional(Args, "--grade-tolerance-mm");
+            String? FloorText = Optional(Args, "--min-trip-load-pct");
+            Boolean ResidueSweep = Has(Args, "--residue-sweep");
             String? Expect = Optional(Args, "--expect");
             if (LibraryDefaults && !String.IsNullOrWhiteSpace(SettingsPath))
             {
@@ -102,6 +110,18 @@ namespace ProfileReport
             if (!String.IsNullOrWhiteSpace(GradeBandText))
             {
                 Options.GradeToleranceMm = Double.Parse(GradeBandText, CultureInfo.InvariantCulture);
+            }
+
+            if (!String.IsNullOrWhiteSpace(FloorText))
+            {
+                // 0.25 and 25 both mean a quarter of the bowl. The library stores a fraction.
+                Double Floor = Double.Parse(FloorText, CultureInfo.InvariantCulture);
+                Options.MinTripLoadPct = Floor > 1.0 ? Floor / 100.0 : Floor;
+            }
+
+            if (ResidueSweep)
+            {
+                Options.ResidueSweep = true;
             }
 
             if (EastRoad)
@@ -361,6 +381,13 @@ namespace ProfileReport
             }
 
             Summary.GradeToleranceMm = Result.Options?.GradeToleranceMm ?? 0.0;
+            Summary.MinTripLoadPct = Result.Options?.MinTripLoadPct ?? 0.0;
+            Summary.ResidueSweep = Result.Options?.ResidueSweep ?? false;
+            Summary.UnpublishedHauls = Result.UnpublishedHaulCount;
+            Summary.UnpublishedBcy = Result.UnpublishedLoadBcy;
+            Summary.SweepHauls = Result.ResidueSweepHaulCount;
+            Summary.SweepBcy = Result.ResidueSweepBcy;
+            Summary.HaulsUnder15Pct = CountUnderLoad(Result, 0.15);
             if (EastRoad && (Error == null))
             {
                 // RequireFinish throws when a pan or field cell misses the tolerance, so a returned run passed.
@@ -557,6 +584,13 @@ namespace ProfileReport
             Stats.AppendLine("residue_cut_bcy=" + Summary.ResidueCutBcy.ToString("0.000", CultureInfo.InvariantCulture));
             Stats.AppendLine("residue_fill_bcy=" + Summary.ResidueFillBcy.ToString("0.000", CultureInfo.InvariantCulture));
             Stats.AppendLine("grade_tolerance_mm=" + Summary.GradeToleranceMm.ToString("0.000", CultureInfo.InvariantCulture));
+            Stats.AppendLine("min_trip_load_pct=" + Summary.MinTripLoadPct.ToString("0.000", CultureInfo.InvariantCulture));
+            Stats.AppendLine("residue_sweep=" + (Summary.ResidueSweep ? "yes" : "no"));
+            Stats.AppendLine("unpublished_hauls=" + Summary.UnpublishedHauls.ToString(CultureInfo.InvariantCulture));
+            Stats.AppendLine("unpublished_bcy=" + Summary.UnpublishedBcy.ToString("0.000", CultureInfo.InvariantCulture));
+            Stats.AppendLine("sweep_hauls=" + Summary.SweepHauls.ToString(CultureInfo.InvariantCulture));
+            Stats.AppendLine("sweep_bcy=" + Summary.SweepBcy.ToString("0.000", CultureInfo.InvariantCulture));
+            Stats.AppendLine("hauls_under_15_pct=" + Summary.HaulsUnder15Pct.ToString(CultureInfo.InvariantCulture));
             Stats.AppendLine("leaving_connectors=" + Summary.LeavingConnectors.ToString(CultureInfo.InvariantCulture));
             Stats.AppendLine("leaving_outside_m=" + Summary.LeavingOutsideMetres.ToString("0.000", CultureInfo.InvariantCulture));
             Stats.AppendLine("leaving_farthest_m=" + Summary.LeavingFarthestMetres.ToString("0.000", CultureInfo.InvariantCulture));
@@ -759,6 +793,137 @@ namespace ProfileReport
             };
         }
 
+        /// <summary>
+        /// Plans the same field twice in this process: first with the grade band, then with it off.
+        /// The two fingerprints are compared with the standalone runs when those summaries are named.
+        /// </summary>
+        /// <param name="Args">Flags after the sequence command.</param>
+        /// <returns>Zero when both runs match, 2 when a fingerprint differs, 1 when a run throws.</returns>
+        private static Int32 Sequence
+            (
+            String[] Args
+            )
+        {
+            String Agd = Required(Args, "--agd");
+            String Settings = Required(Args, "--settings");
+            String OutDir = Required(Args, "--out");
+            String Band = Required(Args, "--grade-tolerance-mm");
+            String? ExpectFirst = Optional(Args, "--expect-first");
+            String? ExpectSecond = Optional(Args, "--expect-second");
+            String FirstDir = Path.Combine(OutDir, "first");
+            String SecondDir = Path.Combine(OutDir, "second");
+            // Band on first. A leaked band would make the second fingerprint the band-on plan.
+            Int32 First = Run(new String[]
+            {
+                "--name", "sequence-band",
+                "--agd", Agd,
+                "--settings", Settings,
+                "--out", FirstDir,
+                "--grade-tolerance-mm", Band,
+            });
+            Int32 Second = Run(new String[]
+            {
+                "--name", "sequence-off",
+                "--agd", Agd,
+                "--settings", Settings,
+                "--out", SecondDir,
+            });
+            if ((First != 0) || (Second != 0))
+            {
+                return First != 0 ? First : Second;
+            }
+
+            Int32 Compared = CompareFingerprint(Path.Combine(FirstDir, "summary.json"), ExpectFirst, "band");
+            if (Compared != 0)
+            {
+                return Compared;
+            }
+
+            return CompareFingerprint(Path.Combine(SecondDir, "summary.json"), ExpectSecond, "off");
+        }
+
+        /// <summary>
+        /// Compares one sequence fingerprint with a standalone summary.
+        /// A missing expect file is a pass: the sequence still wrote its own summary.
+        /// </summary>
+        /// <param name="ActualPath">Summary written by this sequence.</param>
+        /// <param name="ExpectPath">Standalone summary. Null skips the compare.</param>
+        /// <param name="Label">Which half of the sequence this is.</param>
+        /// <returns>Zero when they match or no expect file was named. Two when they differ.</returns>
+        private static Int32 CompareFingerprint
+            (
+            String ActualPath,
+            String? ExpectPath,
+            String Label
+            )
+        {
+            if (String.IsNullOrWhiteSpace(ExpectPath))
+            {
+                return 0;
+            }
+
+            FieldSummary Actual = JsonSerializer.Deserialize<FieldSummary>(File.ReadAllText(ActualPath), JsonOptions())
+                ?? throw new InvalidOperationException("Sequence summary was empty.");
+            FieldSummary Expect = JsonSerializer.Deserialize<FieldSummary>(File.ReadAllText(ExpectPath), JsonOptions())
+                ?? throw new InvalidOperationException("Expected summary was empty.");
+            if (String.Equals(Actual.Fingerprint, Expect.Fingerprint, StringComparison.Ordinal))
+            {
+                Console.WriteLine("Sequence " + Label + " matches " + ExpectPath);
+                return 0;
+            }
+
+            Console.Error.WriteLine("Sequence " + Label + " fingerprint mismatch.");
+            Console.Error.WriteLine("  this:   " + Actual.Fingerprint);
+            Console.Error.WriteLine("  expect: " + Expect.Fingerprint);
+            return 2;
+        }
+
+        /// <summary>
+        /// Counts published hauls under a share of the bowl. Finishing passes are not scraper loads.
+        /// </summary>
+        /// <param name="Result">Finished run.</param>
+        /// <param name="Fraction">Share of the bowl. 0.15 is 15 percent.</param>
+        /// <returns>The count. Zero when the bowl is not positive.</returns>
+        private static Int32 CountUnderLoad
+            (
+            HaulBuilderResult Result,
+            Double Fraction
+            )
+        {
+            if ((Result.Route == null) || (Result.Route.OrderedPasses == null) || (Result.Options == null))
+            {
+                return 0;
+            }
+
+            if (!(Result.Options.SwellFactor > 0.0))
+            {
+                return 0;
+            }
+
+            Double Bowl = Result.Options.ScraperCapacityLcy / Result.Options.SwellFactor;
+            if (!(Bowl > 0.0))
+            {
+                return 0;
+            }
+
+            Double Limit = Fraction * Bowl;
+            Int32 Count = 0;
+            foreach (Pass Pass in Result.Route.OrderedPasses)
+            {
+                if ((Pass == null) || Pass.Finishing)
+                {
+                    continue;
+                }
+
+                if (Pass.LoadBcy + 1e-6 < Limit)
+                {
+                    Count += 1;
+                }
+            }
+
+            return Count;
+        }
+
         /// <summary>Reads a required <c>--flag value</c> pair.</summary>
         /// <param name="Args">Argument list.</param>
         /// <param name="Flag">Flag including the dashes.</param>
@@ -897,6 +1062,27 @@ namespace ProfileReport
 
         /// <summary>Gets or sets the grade band used for the run, in millimetres. Zero is off.</summary>
         public Double GradeToleranceMm { get; set; }
+
+        /// <summary>Gets or sets the publish floor as a fraction of the bowl. Zero is off.</summary>
+        public Double MinTripLoadPct { get; set; }
+
+        /// <summary>Gets or sets whether the residue sweep ran.</summary>
+        public Boolean ResidueSweep { get; set; }
+
+        /// <summary>Gets or sets hauls the floor left unpublished.</summary>
+        public Int32 UnpublishedHauls { get; set; }
+
+        /// <summary>Gets or sets the load those hauls were carrying, in bank cubic yards.</summary>
+        public Double UnpublishedBcy { get; set; }
+
+        /// <summary>Gets or sets hauls the residue sweep published.</summary>
+        public Int32 SweepHauls { get; set; }
+
+        /// <summary>Gets or sets the load those sweep hauls carry, in bank cubic yards.</summary>
+        public Double SweepBcy { get; set; }
+
+        /// <summary>Gets or sets published hauls whose load is under 15 percent of the bowl.</summary>
+        public Int32 HaulsUnder15Pct { get; set; }
 
         /// <summary>Gets or sets rebuilt connectors whose centreline leaves the field.</summary>
         public Int32 LeavingConnectors { get; set; }

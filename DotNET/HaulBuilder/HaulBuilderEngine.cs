@@ -170,6 +170,15 @@ namespace HaulBuilder
             RoadPadSurface? Roads = BeginRoads(Result, Grid, Field, Opt);
             // Road cells stay on the finish tolerance. Open field uses the grade band when it is on.
             GradeWork.BindRoadTolerance(Grid, Roads, Opt.ToleranceMm / Constants.MILLIMETERS_PER_METER);
+            if ((Opt.MinTripLoadPct > 0.0) || Opt.ResidueSweep)
+            {
+                // The floor keeps a short haul that still misses the road tolerance.
+                // With the band off the search does not read this mask.
+                GradeWork.MarkRoadCells(
+                    Grid,
+                    Roads,
+                    Opt.ToleranceMm / Constants.MILLIMETERS_PER_METER);
+            }
 
             ObstacleField Obstacles = ResolveExclusions(Result, Field, Grid, Opt);
             Double BalanceThreshold = Obstacles.Active ? Double.PositiveInfinity : Balance.DEFAULT_IMBALANCE_THRESHOLD;
@@ -756,6 +765,34 @@ namespace HaulBuilder
             // Pivot positions must exist before guidance so the final lifecycle can
             // route around the held arm for each executed haul route.
             BuildPivot(Result, Grid, Route, Obstacles, Opt);
+            if ((Opt.MinTripLoadPct > 0.0) || Opt.ResidueSweep)
+            {
+                // The floor runs after top-up packing. Turning it on does not change how a short trip is filled.
+                PublishFloor.Outcome Early = PublishFloor.Apply(
+                    Route.OrderedPasses,
+                    null,
+                    Grid,
+                    Opt);
+                if (Early.Changed)
+                {
+                    Route.Order = Enumerable.Range(0, Route.OrderedPasses.Count).ToList();
+                    PrecomputedGuidancePlan = null;
+                    if ((PassResult != null)
+                        && !ReferenceEquals(PassResult.Passes, Route.OrderedPasses))
+                    {
+                        // Timing and the road insert read this list. It has to be the hauls still published.
+                        PassResult = new PassResult(
+                            new List<Pass>(Route.OrderedPasses),
+                            PassResult.Rounds,
+                            PassResult.UnmatchedCutBcy,
+                            PassResult.UnmatchedFillBcy);
+                        Result.PassResult = PassResult;
+                    }
+
+                    NotePublishFloor(Result, Early, "before guidance");
+                }
+            }
+
             if (Opt.SkipGuidance)
             {
                 Result.Messages.Add(
@@ -777,6 +814,8 @@ namespace HaulBuilder
                     CancellationToken);
             }
 
+            // Guidance numbered these hauls. Road trips inserted next are not in that numbering.
+            Dictionary<Pass, Int32> GuidedRouteNumber = GuidedNumbers(Result.Route);
             if (Roads != null)
             {
                 // Field guidance has already run. FinishRoads inserts the road and pad
@@ -785,7 +824,8 @@ namespace HaulBuilder
             }
 
             // Balance before the clock so hours are for routes that end empty.
-            PublishRouteSoilBalance(Result, Grid);
+            // The cycle check reads the closed bowls, which is the published plan.
+            PublishRouteSoilBalance(Result, Grid, GuidedRouteNumber);
             BuildTimingAndMetrics(Result, Grid, PassResult, Route, HeadingDeg, Opt);
             BuildAnimations(Result, Grid, Route, Opt);
             // Found order, not the drive tour. The routes are where hauling
@@ -802,6 +842,19 @@ namespace HaulBuilder
                 Result.StoppedOnCeiling = Result.HaulOptimization.StoppedOnCeiling;
             }
 
+            if (SmallLoadRules.UnpublishedHauls > 0)
+            {
+                // The guidance repack can build a haul after the floor has already run.
+                Result.UnpublishedHaulCount += SmallLoadRules.UnpublishedHauls;
+                Result.UnpublishedLoadBcy += SmallLoadRules.UnpublishedBcy;
+                Result.Messages.Add(String.Format(
+                    CultureInfo.InvariantCulture,
+                    "Minimum load {0:P0} left {1} repacked hauls unpublished ({2:F3} BCY). Their cells stay on the grid.",
+                    Opt.MinTripLoadPct,
+                    SmallLoadRules.UnpublishedHauls,
+                    SmallLoadRules.UnpublishedBcy));
+            }
+
             return Result;
         }
 
@@ -811,10 +864,15 @@ namespace HaulBuilder
         /// </summary>
         /// <param name="Result">Run that receives the warning list.</param>
         /// <param name="Grid">Field grid for the bank-volume conversion.</param>
+        /// <param name="GuidedRouteNumber">
+        /// Guidance route number of each haul, taken before road trips were inserted.
+        /// The cycle check uses it so a later insert does not pair a haul with another haul's path.
+        /// </param>
         private static void PublishRouteSoilBalance
             (
             HaulBuilderResult Result,
-            Grid Grid
+            Grid Grid,
+            Dictionary<Pass, Int32> GuidedRouteNumber
             )
         {
             if ((Result.Route == null) || (Result.Route.OrderedPasses == null))
@@ -862,6 +920,10 @@ namespace HaulBuilder
                 throw new InvalidOperationException(
                     String.Join("; ", Issues.ConvertAll(Issue => Issue.Warning)));
             }
+
+            // CloseBowls has already shaved or extended the published cells.
+            // Checking before that reported hauls the published plan had already balanced.
+            PublishCycleCheck(Result, GuidedRouteNumber);
         }
 
         /// <summary>Ensures guidance progress percentages never move backward.</summary>
@@ -1187,7 +1249,6 @@ namespace HaulBuilder
             Result.Unroutable = new List<UnroutableWork>(Plan.Unroutable);
             PublishFinishing(Result, Grid, Plan.FinishingCells);
             PublishDrivability(Result, Options);
-            PublishCycleCheck(Result);
             if (Plan.FailedRouteCount > 0)
             {
                 Result.Messages.Add(String.Format(
@@ -1557,10 +1618,89 @@ namespace HaulBuilder
         /// Checks every published haul is one balanced cycle.
         /// Tests throw. A reference run keeps the plan and lists the hauls.
         /// </summary>
+        /// <summary>
+        /// Route number each haul had when guidance was built.
+        /// A missing route is an empty map.
+        /// </summary>
+        /// <param name="Route">Published route after guidance and before road trips are inserted.</param>
+        /// <returns>The map. The first copy of a haul wins.</returns>
+        private static Dictionary<Pass, Int32> GuidedNumbers
+            (
+            Route Route
+            )
+        {
+            Dictionary<Pass, Int32> Map = new Dictionary<Pass, Int32>();
+            if ((Route == null) || (Route.OrderedPasses == null))
+            {
+                return Map;
+            }
+
+            for (Int32 Index = 0; Index < Route.OrderedPasses.Count; Index += 1)
+            {
+                Pass Pass = Route.OrderedPasses[Index];
+                if ((Pass != null) && !Map.ContainsKey(Pass))
+                {
+                    Map[Pass] = Index + 1;
+                }
+            }
+
+            return Map;
+        }
+
+        /// <summary>
+        /// Records one floor or sweep apply on the result and in the message list.
+        /// </summary>
+        /// <param name="Result">Run that receives the counts.</param>
+        /// <param name="Outcome">What that apply removed and added.</param>
+        /// <param name="When">Where in the run this apply happened.</param>
+        private static void NotePublishFloor
+            (
+            HaulBuilderResult Result,
+            PublishFloor.Outcome Outcome,
+            String When
+            )
+        {
+            if ((Outcome == null) || (Result == null) || (Result.Options == null))
+            {
+                return;
+            }
+
+            Result.UnpublishedHaulCount += Outcome.Dropped;
+            Result.UnpublishedLoadBcy += Outcome.DroppedBcy;
+            Result.ResidueSweepHaulCount += Outcome.Swept;
+            Result.ResidueSweepBcy += Outcome.SweptBcy;
+            if (Outcome.Dropped > 0)
+            {
+                Result.Messages.Add(String.Format(
+                    CultureInfo.InvariantCulture,
+                    "Minimum load {0:P0} left {1} hauls unpublished {2} ({3:F3} BCY). Their cells stay on the grid.",
+                    Result.Options.MinTripLoadPct,
+                    Outcome.Dropped,
+                    When,
+                    Outcome.DroppedBcy));
+            }
+
+            if (Outcome.Swept > 0)
+            {
+                Result.Messages.Add(String.Format(
+                    CultureInfo.InvariantCulture,
+                    "Residue sweep published {0} hauls {1} ({2:F3} BCY). A haul under the floor was left as residue.",
+                    Outcome.Swept,
+                    When,
+                    Outcome.SweptBcy));
+            }
+        }
+
+        /// <summary>
+        /// Checks every published haul is one balanced cycle, after the bowls are closed.
+        /// Tests throw. A reference run keeps the plan and lists the hauls.
+        /// </summary>
         /// <param name="Result">Run that receives the violation list.</param>
+        /// <param name="GuidedRouteNumber">Guidance route number of each haul still on the route.</param>
         private static void PublishCycleCheck
             (
-            HaulBuilderResult Result
+            HaulBuilderResult Result,
+            Dictionary<Pass, Int32> GuidedRouteNumber
             )
         {
             Double Area = 0.0;
@@ -1578,7 +1718,8 @@ namespace HaulBuilder
                 Result.Route?.OrderedPasses,
                 Result.LifecycleGuidance,
                 Area,
-                Ratio);
+                Ratio,
+                GuidedRouteNumber);
             Result.CycleViolations = Violations;
             foreach (CycleViolation Violation in Violations)
             {
@@ -1779,6 +1920,47 @@ namespace HaulBuilder
                 {
                     MainChanged = true;
                     break;
+                }
+            }
+
+            if ((Options.MinTripLoadPct > 0.0) || Options.ResidueSweep)
+            {
+                // The strip rebuilds a main haul from the cells cleanup left behind.
+                // That remainder can sit under the floor. The first floor ran before
+                // the strip, so the settled list is checked again before it is guided.
+                PublishFloor.Outcome Late = PublishFloor.Apply(
+                    Draft,
+                    null,
+                    Grid,
+                    Options);
+                NotePublishFloor(Result, Late, "after cleanup");
+                if (!MainChanged)
+                {
+                    HashSet<Pass> StillPublished = new HashSet<Pass>(Draft);
+                    foreach (Pass MainPass in StrippedMain)
+                    {
+                        if (!StillPublished.Contains(MainPass))
+                        {
+                            // A guided haul was replaced by a sliver and then removed.
+                            // The courses already built do not match the list, so guide again.
+                            MainChanged = true;
+                            break;
+                        }
+                    }
+                }
+
+                if (Draft.Count == 0)
+                {
+                    DropFinishing(StillDeferred, Cleanup.Finishing);
+                    Plan.FinishingCells.AddRange(Cleanup.Finishing);
+                    RecordGuidanceDeferredWork(
+                        Result,
+                        Grid,
+                        Plan,
+                        StillDeferred,
+                        CleanupCycleCount: 0,
+                        AppendPlanShortLists: false);
+                    return Plan;
                 }
             }
 
@@ -3884,6 +4066,27 @@ namespace HaulBuilder
 
             Result.Messages.Add(RoadPadBuild.FormatBalanceLine(Surface));
             Surface.FieldHoursPerBcy = RoadPadBuild.FieldHoursPerBcy(Grid, PlannedPasses.Passes, Opt);
+            if (Opt.MinTripLoadPct > 0.0)
+            {
+                // A road cell past the road tolerance is kept inside Drop. The finish check still sees it.
+                Double Swell = Opt.SwellFactor > 0.0 ? Opt.SwellFactor : 1.0;
+                MinimumLoadGate.DropResult Dropped = MinimumLoadGate.Drop(
+                    RoadPasses,
+                    Opt.ScraperCapacityLcy / Swell,
+                    Opt.MinTripLoadPct);
+                if (Dropped.Count > 0)
+                {
+                    Result.UnpublishedHaulCount += Dropped.Count;
+                    Result.UnpublishedLoadBcy += Dropped.LoadBcy;
+                    Result.Messages.Add(String.Format(
+                        CultureInfo.InvariantCulture,
+                        "Minimum load {0:P0} left {1} road hauls unpublished ({2:F3} BCY). Their cells stay on the grid.",
+                        Opt.MinTripLoadPct,
+                        Dropped.Count,
+                        Dropped.LoadBcy));
+                }
+            }
+
             InsertRoadPasses(Result, PlannedPasses, PlannedRoute, RoadPasses);
             if (!ReferenceEquals(Result.PassResult, PlannedPasses)
                 || !ReferenceEquals(Result.Route, PlannedRoute))
@@ -4122,6 +4325,8 @@ namespace HaulBuilder
                 GridSizeFt = Options.GridSizeFt,
                 ToleranceMm = Options.ToleranceMm,
                 GradeToleranceMm = Options.GradeToleranceMm,
+                MinTripLoadPct = Options.MinTripLoadPct,
+                ResidueSweep = Options.ResidueSweep,
                 ScraperCapacityLcy = Options.ScraperCapacityLcy,
                 SwellFactor = Options.SwellFactor,
                 CutFillRatio = Options.CutFillRatio,
@@ -4397,6 +4602,11 @@ namespace HaulBuilder
                 || (Options.GradeToleranceMm < 0.0))
                 throw new ArgumentOutOfRangeException(
                     nameof(Options.GradeToleranceMm));
+            if (!Double.IsFinite(Options.MinTripLoadPct)
+                || (Options.MinTripLoadPct < 0.0)
+                || (Options.MinTripLoadPct > 1.0))
+                throw new ArgumentOutOfRangeException(
+                    nameof(Options.MinTripLoadPct));
             Positive(Options.ScraperCapacityLcy,
                 nameof(Options.ScraperCapacityLcy));
             Positive(Options.SwellFactor, nameof(Options.SwellFactor));
