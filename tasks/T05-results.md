@@ -151,4 +151,4 @@ Two places still built a short haul after the first floor. Cleanup strips cells 
 
 ## Commit
 
-Branch `profiles`. The implementation commit hash is recorded in the follow-up commit.
+Branch `profiles`. Commit `d5c42c71b207bfdb9187192a0f88d0d90ee8abb1`. Message: "Add an off-by-default publish floor and residue sweep, without changing the default haul lists."
