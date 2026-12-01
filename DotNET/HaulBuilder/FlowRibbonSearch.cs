@@ -762,7 +762,8 @@ namespace HaulBuilder
                     Already: null,
                     MinimumRadiusM,
                     FlowSlack,
-                    CrossRidges: false);
+                    CrossRidges: false,
+                    out Double CutBladeUpM);
                 if (Cut.Count == 0)
                 {
                     Blocked.Add(Seed.Value);
@@ -788,7 +789,8 @@ namespace HaulBuilder
                         Centroid.Value,
                         FieldEdge,
                         MinimumRadiusM,
-                        FlowSlack);
+                        FlowSlack,
+                        ref CutBladeUpM);
                 }
                 if ((Phase == 0) && BowlIsShort(CutBcy, MaximumLoadBcy))
                 {
@@ -1258,6 +1260,7 @@ namespace HaulBuilder
         /// <param name="FlowSlack">
         /// Fraction of the arrow a step may leave. Zero follows the arrow.
         /// </param>
+        /// <param name="BladeUpM">Blade-up already accepted on this bowl. Increased when a strip is kept and the cap is on.</param>
         /// <returns>The cut volume after the extra strips.</returns>
         private static Double TopUpCut
             (
@@ -1274,7 +1277,8 @@ namespace HaulBuilder
             (Double X, Double Y) Fill,
             Boolean[,] FieldEdge,
             Double MinimumRadiusM,
-            Double FlowSlack
+            Double FlowSlack,
+            ref Double BladeUpM
             )
         {
             if (Cut.Count == 0) return 0.0;
@@ -1329,7 +1333,8 @@ namespace HaulBuilder
                     Already: Taken,
                     MinimumRadiusM,
                     FlowSlack,
-                    CrossRidges: false);
+                    CrossRidges: false,
+                    out Double ExtraBladeUpM);
                 if (Extra.Count == 0)
                 {
                     Taken.Add(Seed.Value);
@@ -1348,6 +1353,23 @@ namespace HaulBuilder
                     Taken.Add(Seed.Value);
                     continue;
                 }
+
+                // The cap is off when this is skipped, so the strip is inserted exactly as before.
+                if (SmallLoadRules.MaxBladeUpTransitM > 0.0)
+                {
+                    (Double X, Double Y) From = Grid.CellCenterXy(ExtraEnd.Bx, ExtraEnd.By);
+                    (Double X, Double Y) Onto = Grid.CellCenterXy(Start.Bx, Start.By);
+                    Double GapM = Distance(From, Onto) + ExtraBladeUpM;
+                    if (!BladeUpCap.Allows(BladeUpM, GapM))
+                    {
+                        Refund(Extra, CutLeft);
+                        Taken.Add(Seed.Value);
+                        continue;
+                    }
+
+                    BladeUpM += GapM;
+                }
+
                 Cut.InsertRange(0, Extra);
                 AddedCells += Extra.Count;
                 foreach (((Int32 Bx, Int32 By) Cell, Double DepthM) Entry in Extra)
@@ -1987,6 +2009,8 @@ namespace HaulBuilder
             Double OriginX = Seed.Bx + 0.5;
             Double OriginY = Seed.By + 0.5;
             Int32 LaneChanges = 0;
+            // Lane hops already accepted on this probe. The probe does not count a decline.
+            Double BladeUpM = 0.0;
             for (Int32 Step = 0; Step < MAX_TRACE_STEPS; Step += 1)
             {
                 if (LeftBcy <= VOLUME_TOLERANCE_BCY) break;
@@ -2027,6 +2051,8 @@ namespace HaulBuilder
                         MinimumRadiusM,
                         Grid,
                         Obstacles,
+                        ref BladeUpM,
+                        CountDecline: false,
                         out Int32 LandBx,
                         out Int32 LandBy))
                     {
@@ -3633,6 +3659,7 @@ namespace HaulBuilder
         /// When true, a fill keeps going across a short leftover ridge.
         /// The high cells are left for a later cut.
         /// </param>
+        /// <param name="BladeUpTransitM">Blade-up accepted between lanes of this ribbon, in metres. Zero when the cap is off.</param>
         /// <returns>Cells in drive order. Upstream growth is reversed so the seed is last.</returns>
         private static List<((Int32 Bx, Int32 By) Cell, Double DepthM)> Grow
             (
@@ -3654,9 +3681,11 @@ namespace HaulBuilder
             HashSet<(Int32 Bx, Int32 By)>? Already,
             Double MinimumRadiusM,
             Double FlowSlack,
-            Boolean CrossRidges
+            Boolean CrossRidges,
+            out Double BladeUpTransitM
             )
         {
+            BladeUpTransitM = 0.0;
             HashSet<(Int32 Bx, Int32 By)> Taken = new HashSet<(Int32 Bx, Int32 By)>();
             if (Already != null)
             {
@@ -3689,6 +3718,8 @@ namespace HaulBuilder
             Double OriginX = Seed.Bx + 0.5;
             Double OriginY = Seed.By + 0.5;
             Int32 LaneChanges = 0;
+            // Blade-up already accepted while this ribbon is growing. The cap reads it before the next lane.
+            Double BladeUpM = 0.0;
             // Still-high steps in a row. A finished cell clears the count,
             // so each leftover ridge is judged on its own.
             Int32 RidgeSteps = 0;
@@ -3735,6 +3766,8 @@ namespace HaulBuilder
                             MinimumRadiusM,
                             Grid,
                             Obstacles,
+                            ref BladeUpM,
+                            CountDecline: true,
                             out Int32 LandBx,
                             out Int32 LandBy))
                     {
@@ -3890,6 +3923,7 @@ namespace HaulBuilder
             FitToQuota(Away, Remaining, BcyPerDepthM, QuotaBcy);
             // Upstream was collected away from the haul. Drive it back toward the seed.
             if (Sign < 0.0) Away.Reverse();
+            BladeUpTransitM = BladeUpM;
             return Away;
         }
 
@@ -4013,7 +4047,8 @@ namespace HaulBuilder
                     Already: null,
                     MinimumRadiusM,
                     FlowSlack,
-                    CrossRidges);
+                    CrossRidges,
+                    out _);
                 if (Ribbon.Count == 0)
                 {
                     Arrival = AdjacentFill(FromCut, FillLeft, Grid, Tried);
@@ -4051,7 +4086,8 @@ namespace HaulBuilder
                     Already: null,
                     MinimumRadiusM,
                     FlowSlack,
-                    CrossRidges);
+                    CrossRidges,
+                    out _);
             }
             return new List<((Int32 Bx, Int32 By) Cell, Double DepthM)>();
         }

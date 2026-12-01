@@ -107,6 +107,18 @@ namespace HaulBuilder
         /// </summary>
         public Boolean ResidueSweep { get; set; }
 
+        /// <summary>
+        /// Gets or sets the most blade-up, in metres, a haul may drive between detached cut pieces while the bowl is growing.
+        /// Zero is off: every piece that today's search would add is still added. A haul is never split after it is built.
+        /// </summary>
+        public Double MaxBladeUpTransitM { get; set; }
+
+        /// <summary>
+        /// Gets or sets the straight-lineup length.
+        /// <see cref="HaulBuilder.LineupMode.Current"/> keeps today's equipment-length straights.
+        /// </summary>
+        public LineupMode LineupMode { get; set; }
+
         /// <summary>Gets or sets scraper capacity in loose cubic yards.</summary>
         public Double ScraperCapacityLcy { get; set; }
 

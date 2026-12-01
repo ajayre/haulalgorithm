@@ -24,7 +24,7 @@
     {
       "option": "MaxBladeUpTransitM",
       "traceValue": "30 m",
-      "reason": "No property at HEAD."
+      "reason": "The library now has MaxBladeUpTransitM, default 0. This file does not set it, so the cap stays off and the baseline fingerprint is unchanged. The 30 m in the Designer trace is not applied."
     },
     {
       "option": "FlowLoading",

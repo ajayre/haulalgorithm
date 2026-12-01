@@ -174,6 +174,8 @@ namespace HaulBuilder
         /// <param name="MinimumRadiusM">Tightest blade-down radius, in metres.</param>
         /// <param name="Grid">Field grid.</param>
         /// <param name="Obstacles">Exclusion obstacles.</param>
+        /// <param name="BladeUpM">Blade-up already accepted on this bowl, in metres. Increased when the lane is taken and the cap is on.</param>
+        /// <param name="CountDecline">True when a refusal is counted. A volume probe passes false.</param>
         /// <param name="LandBx">Column of the cell the turn lands on.</param>
         /// <param name="LandBy">Row of the cell the turn lands on.</param>
         /// <returns>True when the walk should continue on the next lane.</returns>
@@ -196,6 +198,8 @@ namespace HaulBuilder
             Double MinimumRadiusM,
             Grid Grid,
             ObstacleField Obstacles,
+            ref Double BladeUpM,
+            Boolean CountDecline,
             out Int32 LandBx,
             out Int32 LandBy
             )
@@ -275,6 +279,18 @@ namespace HaulBuilder
             if (!Found)
             {
                 return false;
+            }
+
+            // The cap is judged before the lane is taken. Zero skips this and the turn is unchanged.
+            if (SmallLoadRules.MaxBladeUpTransitM > 0.0)
+            {
+                Double GapM = BestDist * Grid.GridSizeM;
+                if (!BladeUpCap.Allows(BladeUpM, GapM, CountDecline))
+                {
+                    return false;
+                }
+
+                BladeUpM += GapM;
             }
 
             // The new lane is driven back the way we came, so the return check

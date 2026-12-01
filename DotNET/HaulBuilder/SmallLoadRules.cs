@@ -30,6 +30,9 @@ namespace HaulBuilder
         /// <summary>Most fragments one packed trip may visit.</summary>
         public const Int32 DEFAULT_MAX_FRAGMENTS_PER_TRIP = 8;
 
+        /// <summary>Entry straight used by <see cref="LineupMode.Join1m"/>, in metres.</summary>
+        internal const Double JOIN_LINEUP_M = 1.0;
+
         /// <summary>How many leftover headings may be swept before the rest is finished.</summary>
         public const Int32 DEFAULT_MAX_CLEANUP_SWEEPS = 2;
 
@@ -94,6 +97,44 @@ namespace HaulBuilder
         /// </summary>
         internal static Boolean ResidueSweep =>
             Ambient.Value?.ResidueSweep ?? false;
+
+        /// <summary>
+        /// Blade-up cap for this run, in metres.
+        /// Zero when no scope is set or the option is off, so a piece is added exactly as today.
+        /// </summary>
+        internal static Double MaxBladeUpTransitM =>
+            Ambient.Value?.MaxBladeUpTransitM ?? 0.0;
+
+        /// <summary>
+        /// True when this run draws a 1 m entry and no exit straight.
+        /// False when no scope is set, which keeps the equipment-length lineup.
+        /// </summary>
+        internal static Boolean Join1mLineup =>
+            Ambient.Value?.Join1m ?? false;
+
+        /// <summary>
+        /// Pieces this run left off a growing bowl because the cap could not reach them.
+        /// Zero when no scope is set.
+        /// </summary>
+        internal static Int32 PiecesDeclined =>
+            Ambient.Value?.PiecesDeclined ?? 0;
+
+        /// <summary>
+        /// Counts one piece the cap refused.
+        /// A run with no scope ignores the call. The haul already built is not split.
+        /// </summary>
+        internal static void AddDeclinedPiece
+            (
+            )
+        {
+            Snapshot? Current = Ambient.Value;
+            if (Current == null)
+            {
+                return;
+            }
+
+            Interlocked.Increment(ref Current.PiecesDeclined);
+        }
 
         /// <summary>
         /// Hauls a guidance repack left unpublished on this run.
@@ -322,6 +363,10 @@ namespace HaulBuilder
                     : 0.0,
                 PublishFloor = Options.MinTripLoadPct > 0.0 ? Options.MinTripLoadPct : 0.0,
                 ResidueSweep = Options.ResidueSweep,
+                MaxBladeUpTransitM = Options.MaxBladeUpTransitM > 0.0
+                    ? Options.MaxBladeUpTransitM
+                    : 0.0,
+                Join1m = Options.LineupMode == LineupMode.Join1m,
                 LandPlaneMaxMoveM = Options.Optimization.LandPlaneMaxMoveMm > 0.0
                     ? Options.Optimization.LandPlaneMaxMoveMm / 1000.0
                     : (DEFAULT_LAND_PLANE_MAX_MOVE_MM / 1000.0),
@@ -394,6 +439,15 @@ namespace HaulBuilder
 
             /// <summary>True when leftover scraper-depth cells are packed after the floor.</summary>
             public Boolean ResidueSweep;
+
+            /// <summary>Blade-up cap in metres. Zero does not limit a growing bowl.</summary>
+            public Double MaxBladeUpTransitM;
+
+            /// <summary>True when the 1 m join is drawn and exit straights are not.</summary>
+            public Boolean Join1m;
+
+            /// <summary>Pieces the cap left for another haul.</summary>
+            public Int32 PiecesDeclined;
 
             /// <summary>Hauls the guidance repack left unpublished.</summary>
             public Int32 UnpublishedHauls;

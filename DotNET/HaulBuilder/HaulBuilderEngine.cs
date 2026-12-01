@@ -855,6 +855,20 @@ namespace HaulBuilder
                     SmallLoadRules.UnpublishedBcy));
             }
 
+            // The lifecycle is already built. This only reads it.
+            BladeUpMeasure.Attach(Result);
+            Result.PiecesDeclinedByCap = SmallLoadRules.PiecesDeclined;
+            if (Opt.MaxBladeUpTransitM > 0.0)
+            {
+                Result.Messages.Add(String.Format(
+                    CultureInfo.InvariantCulture,
+                    "Blade-up cap {0:F0} m. Driven blade-up between cut pieces {1:F1} m, longest haul {2:F1} m. Pieces declined {3}.",
+                    Opt.MaxBladeUpTransitM,
+                    Result.BladeUpTotalM,
+                    Result.BladeUpMaxM,
+                    Result.PiecesDeclinedByCap));
+            }
+
             return Result;
         }
 
@@ -4327,6 +4341,8 @@ namespace HaulBuilder
                 GradeToleranceMm = Options.GradeToleranceMm,
                 MinTripLoadPct = Options.MinTripLoadPct,
                 ResidueSweep = Options.ResidueSweep,
+                MaxBladeUpTransitM = Options.MaxBladeUpTransitM,
+                LineupMode = Options.LineupMode,
                 ScraperCapacityLcy = Options.ScraperCapacityLcy,
                 SwellFactor = Options.SwellFactor,
                 CutFillRatio = Options.CutFillRatio,
@@ -4607,6 +4623,13 @@ namespace HaulBuilder
                 || (Options.MinTripLoadPct > 1.0))
                 throw new ArgumentOutOfRangeException(
                     nameof(Options.MinTripLoadPct));
+            if (!Double.IsFinite(Options.MaxBladeUpTransitM)
+                || (Options.MaxBladeUpTransitM < 0.0))
+                throw new ArgumentOutOfRangeException(
+                    nameof(Options.MaxBladeUpTransitM));
+            if (!Enum.IsDefined(Options.LineupMode))
+                throw new ArgumentOutOfRangeException(
+                    nameof(Options.LineupMode));
             Positive(Options.ScraperCapacityLcy,
                 nameof(Options.ScraperCapacityLcy));
             Positive(Options.SwellFactor, nameof(Options.SwellFactor));

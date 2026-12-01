@@ -7507,12 +7507,27 @@ namespace HaulBuilder
                     // The first fragment is taken even when it is heavier than the bowl.
                     Int32 Seed = HaveCursor ? NearestPiece(CutPieces, LastX, LastY) : 0;
                     TakePiece(CutPieces, Seed, TripCuts, ref Load, ref LastX, ref LastY);
+                    Double UsedBladeUpM = 0.0;
                     while ((CutPieces.Count > 0) && (Load < (BowlM3 - 1e-6)))
                     {
                         Int32 Next = NearestPiece(CutPieces, LastX, LastY);
                         if ((Load + CutPieces[Next].VolumeM3) > (BowlM3 + 1e-6))
                         {
                             break;
+                        }
+
+                        // Off skips this, so the next piece is taken exactly as it is today.
+                        if (SmallLoadRules.MaxBladeUpTransitM > 0.0)
+                        {
+                            Double Dx = CutPieces[Next].X - LastX;
+                            Double Dy = CutPieces[Next].Y - LastY;
+                            Double GapM = Math.Sqrt((Dx * Dx) + (Dy * Dy));
+                            if (!BladeUpCap.Allows(UsedBladeUpM, GapM))
+                            {
+                                break;
+                            }
+
+                            UsedBladeUpM += GapM;
                         }
 
                         TakePiece(CutPieces, Next, TripCuts, ref Load, ref LastX, ref LastY);

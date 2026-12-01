@@ -732,6 +732,7 @@ namespace HaulBuilder
             Double Load = Seed.LoadBcy;
             Double EndX = Seed.EndX;
             Double EndY = Seed.EndY;
+            Double UsedM = 0.0;
             Double Carry = SmallLoadRules.CARRY_LOAD_FRACTION * BowlBcy;
             Int32 FragmentCap = Math.Max(1, SmallLoadRules.MaxFragmentsPerTrip);
             Double Heading = Seed.HeadingDeg;
@@ -790,6 +791,17 @@ namespace HaulBuilder
                 if (!WorthTheDrive(ExtraM, Candidate.LoadBcy, BowlBcy, SoloS))
                 {
                     continue;
+                }
+
+                // Off skips this, so the fragment is added exactly as it is today.
+                if (SmallLoadRules.MaxBladeUpTransitM > 0.0)
+                {
+                    if (!BladeUpCap.Allows(UsedM, ExtraM))
+                    {
+                        continue;
+                    }
+
+                    UsedM += ExtraM;
                 }
 
                 Candidate.Used = true;
@@ -1764,6 +1776,7 @@ namespace HaulBuilder
             Double Load = Seed.LoadBcy;
             Double EndX = Seed.EndX;
             Double EndY = Seed.EndY;
+            Double UsedM = 0.0;
             Double Carry = SmallLoadRules.CARRY_LOAD_FRACTION * BowlBcy;
             Int32 FragmentCap = Math.Max(1, SmallLoadRules.MaxFragmentsPerTrip);
             Double Heading = Seed.HeadingDeg;
@@ -1807,6 +1820,17 @@ namespace HaulBuilder
                 if (!WorthTheDrive(ExtraM, Candidate.LoadBcy, BowlBcy, SoloS))
                 {
                     continue;
+                }
+
+                // Off skips this, so the piece is added exactly as it is today.
+                if (SmallLoadRules.MaxBladeUpTransitM > 0.0)
+                {
+                    if (!BladeUpCap.Allows(UsedM, ExtraM))
+                    {
+                        continue;
+                    }
+
+                    UsedM += ExtraM;
                 }
 
                 Candidate.Used = true;

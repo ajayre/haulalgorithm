@@ -1739,17 +1739,26 @@ namespace HaulBuilder
             Grid Field
             )
         {
+            Double EntryPreferredM = PreferredLineupM;
+            Double ExitPreferredM = PreferredLineupM;
+            if (SmallLoadRules.Join1mLineup)
+            {
+                // A 1 m join where the field has room. The exit straight is not drawn.
+                EntryPreferredM = Math.Min(PreferredLineupM, SmallLoadRules.JOIN_LINEUP_M);
+                ExitPreferredM = 0.0;
+            }
+
             CoveragePlanner.Run DriveRun = MinimumRadiusM > 0.0
                 ? RetreatForTurnClearance(
-                    Run, PreferredLineupM, MinimumRadiusM, SampleSpacingM, Field)
+                    Run, EntryPreferredM, ExitPreferredM, MinimumRadiusM, SampleSpacingM, Field)
                 : Run;
             Double HeadingRad = DriveRun.HeadingDeg * Math.PI / Constants.DEGREES_PER_HALF_TURN;
             Double UnitX = Math.Sin(HeadingRad);
             Double UnitY = Math.Cos(HeadingRad);
             Double EntryM = AvailableStraight(
-                DriveRun.StartXy, -UnitX, -UnitY, PreferredLineupM, SampleSpacingM, Field);
+                DriveRun.StartXy, -UnitX, -UnitY, EntryPreferredM, SampleSpacingM, Field);
             Double ExitM = AvailableStraight(
-                DriveRun.EndXy, UnitX, UnitY, PreferredLineupM, SampleSpacingM, Field);
+                DriveRun.EndXy, UnitX, UnitY, ExitPreferredM, SampleSpacingM, Field);
             return new SequencedRun(
                 DriveRun,
                 new ConnectorPlanner.Pose(
@@ -1767,12 +1776,55 @@ namespace HaulBuilder
         }
 
         /// <summary>
+        /// Puts a 1 m entry on a run that was already sequenced, and drops the exit straight.
+        /// The work centreline is not moved. Current mode does not call this.
+        /// </summary>
+        /// <param name="Source">Run whose poses are replaced.</param>
+        /// <param name="SampleSpacingM">Sample step used to measure the room ahead.</param>
+        /// <param name="Field">Field the straight must stay inside.</param>
+        /// <returns>The same work with the short join.</returns>
+        internal static SequencedRun ApplyJoin1mLineup
+            (
+            SequencedRun Source,
+            Double SampleSpacingM,
+            Grid Field
+            )
+        {
+            Double HeadingRad = Source.Run.HeadingDeg * Math.PI / Constants.DEGREES_PER_HALF_TURN;
+            Double UnitX = Math.Sin(HeadingRad);
+            Double UnitY = Math.Cos(HeadingRad);
+            Double EntryM = AvailableStraight(
+                Source.Run.StartXy,
+                -UnitX,
+                -UnitY,
+                SmallLoadRules.JOIN_LINEUP_M,
+                SampleSpacingM,
+                Field);
+            return new SequencedRun(
+                Source.Run,
+                new ConnectorPlanner.Pose(
+                    Source.Run.StartXy.X - (UnitX * EntryM),
+                    Source.Run.StartXy.Y - (UnitY * EntryM),
+                    Source.Run.HeadingDeg),
+                new ConnectorPlanner.Pose(
+                    Source.Run.EndXy.X,
+                    Source.Run.EndXy.Y,
+                    Source.Run.HeadingDeg),
+                EntryM,
+                0.0,
+                Source.StartCoverageShortfallM,
+                Source.EndCoverageShortfallM);
+        }
+
+        /// <summary>
         /// Moves work endpoints inward only as far as required to begin an in-field quarter turn.
+        /// The entry and the exit are measured separately. Passing the same length for both is today's retreat.
         /// </summary>
         private static CoveragePlanner.Run RetreatForTurnClearance
             (
             CoveragePlanner.Run Run,
-            Double PreferredLineupM,
+            Double EntryLineupM,
+            Double ExitLineupM,
             Double MinimumRadiusM,
             Double SampleSpacingM,
             Grid Field
@@ -1797,7 +1849,7 @@ namespace HaulBuilder
                 true,
                 Run.HeadingDeg,
                 MaximumTotalRetreatM,
-                PreferredLineupM,
+                EntryLineupM,
                 MinimumRadiusM,
                 SampleSpacingM,
                 Field);
@@ -1808,7 +1860,7 @@ namespace HaulBuilder
                 false,
                 Run.HeadingDeg,
                 Math.Max(0.0, MaximumTotalRetreatM - StartRetreatM),
-                PreferredLineupM,
+                ExitLineupM,
                 MinimumRadiusM,
                 SampleSpacingM,
                 Field);

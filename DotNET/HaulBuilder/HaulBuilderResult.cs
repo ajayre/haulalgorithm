@@ -113,6 +113,22 @@ namespace HaulBuilder
         public Double ResidueSweepBcy { get; set; }
 
         /// <summary>
+        /// Gets or sets blade-up driven between cut pieces, summed over the published hauls, in metres.
+        /// </summary>
+        public Double BladeUpTotalM { get; set; }
+
+        /// <summary>
+        /// Gets or sets the most blade-up one published haul drives between its cut pieces, in metres.
+        /// </summary>
+        public Double BladeUpMaxM { get; set; }
+
+        /// <summary>
+        /// Gets or sets how many detached pieces the blade-up cap left for another haul.
+        /// Zero when the cap is off. A finished haul is not split to produce this count.
+        /// </summary>
+        public Int32 PiecesDeclinedByCap { get; set; }
+
+        /// <summary>
         /// Gets or sets resolved engine options used for this run.
         /// </summary>
         public HaulBuilderOptions? Options { get; set; }

@@ -41,7 +41,7 @@ namespace ProfileReport
                 return Sequence(Args.Skip(1).ToArray());
             }
 
-            Console.Error.WriteLine("Use: ProfileReport run --name <field> --agd <path> --out <dir> [--settings <file> | --library-defaults] [--east-road] [--max-depth-mm <mm>] [--grade-tolerance-mm <mm>] [--min-trip-load-pct <fraction>] [--residue-sweep] [--expect <summary.json>]");
+            Console.Error.WriteLine("Use: ProfileReport run --name <field> --agd <path> --out <dir> [--settings <file> | --library-defaults] [--east-road] [--max-depth-mm <mm>] [--grade-tolerance-mm <mm>] [--min-trip-load-pct <fraction>] [--residue-sweep] [--max-blade-up-m <m>] [--lineup-mode Current|Join1m] [--expect <summary.json>]");
             Console.Error.WriteLine("  or: ProfileReport sequence --agd <path> --settings <file> --out <dir> --grade-tolerance-mm <mm> [--expect-first <summary>] [--expect-second <summary>]");
             Console.Error.WriteLine("  or: ProfileReport baseline --out <baseline.json> --shop2 <summary> --shop2-repeat <summary> --area-b <summary> --cross-road <summary> --area-c <summary>");
             return 1;
@@ -67,6 +67,8 @@ namespace ProfileReport
             String? GradeBandText = Optional(Args, "--grade-tolerance-mm");
             String? FloorText = Optional(Args, "--min-trip-load-pct");
             Boolean ResidueSweep = Has(Args, "--residue-sweep");
+            String? BladeUpText = Optional(Args, "--max-blade-up-m");
+            String? LineupText = Optional(Args, "--lineup-mode");
             String? Expect = Optional(Args, "--expect");
             if (LibraryDefaults && !String.IsNullOrWhiteSpace(SettingsPath))
             {
@@ -122,6 +124,22 @@ namespace ProfileReport
             if (ResidueSweep)
             {
                 Options.ResidueSweep = true;
+            }
+
+            if (!String.IsNullOrWhiteSpace(BladeUpText))
+            {
+                Options.MaxBladeUpTransitM = Double.Parse(BladeUpText, CultureInfo.InvariantCulture);
+            }
+
+            if (!String.IsNullOrWhiteSpace(LineupText))
+            {
+                if (!Enum.TryParse(LineupText, ignoreCase: true, out LineupMode Mode))
+                {
+                    Console.Error.WriteLine("Lineup mode must be Current or Join1m.");
+                    return 1;
+                }
+
+                Options.LineupMode = Mode;
             }
 
             if (EastRoad)
@@ -383,6 +401,11 @@ namespace ProfileReport
             Summary.GradeToleranceMm = Result.Options?.GradeToleranceMm ?? 0.0;
             Summary.MinTripLoadPct = Result.Options?.MinTripLoadPct ?? 0.0;
             Summary.ResidueSweep = Result.Options?.ResidueSweep ?? false;
+            Summary.MaxBladeUpTransitM = Result.Options?.MaxBladeUpTransitM ?? 0.0;
+            Summary.LineupMode = (Result.Options?.LineupMode ?? LineupMode.Current).ToString();
+            Summary.BladeUpTotalM = Result.BladeUpTotalM;
+            Summary.BladeUpMaxM = Result.BladeUpMaxM;
+            Summary.PiecesDeclined = Result.PiecesDeclinedByCap;
             Summary.UnpublishedHauls = Result.UnpublishedHaulCount;
             Summary.UnpublishedBcy = Result.UnpublishedLoadBcy;
             Summary.SweepHauls = Result.ResidueSweepHaulCount;
@@ -586,6 +609,11 @@ namespace ProfileReport
             Stats.AppendLine("grade_tolerance_mm=" + Summary.GradeToleranceMm.ToString("0.000", CultureInfo.InvariantCulture));
             Stats.AppendLine("min_trip_load_pct=" + Summary.MinTripLoadPct.ToString("0.000", CultureInfo.InvariantCulture));
             Stats.AppendLine("residue_sweep=" + (Summary.ResidueSweep ? "yes" : "no"));
+            Stats.AppendLine("max_blade_up_m=" + Summary.MaxBladeUpTransitM.ToString("0.000", CultureInfo.InvariantCulture));
+            Stats.AppendLine("lineup_mode=" + Summary.LineupMode);
+            Stats.AppendLine("blade_up_total_m=" + Summary.BladeUpTotalM.ToString("0.000", CultureInfo.InvariantCulture));
+            Stats.AppendLine("blade_up_max_m=" + Summary.BladeUpMaxM.ToString("0.000", CultureInfo.InvariantCulture));
+            Stats.AppendLine("pieces_declined=" + Summary.PiecesDeclined.ToString(CultureInfo.InvariantCulture));
             Stats.AppendLine("unpublished_hauls=" + Summary.UnpublishedHauls.ToString(CultureInfo.InvariantCulture));
             Stats.AppendLine("unpublished_bcy=" + Summary.UnpublishedBcy.ToString("0.000", CultureInfo.InvariantCulture));
             Stats.AppendLine("sweep_hauls=" + Summary.SweepHauls.ToString(CultureInfo.InvariantCulture));
@@ -1068,6 +1096,21 @@ namespace ProfileReport
 
         /// <summary>Gets or sets whether the residue sweep ran.</summary>
         public Boolean ResidueSweep { get; set; }
+
+        /// <summary>Gets or sets the blade-up cap in metres. Zero is off.</summary>
+        public Double MaxBladeUpTransitM { get; set; }
+
+        /// <summary>Gets or sets the lineup mode name. Current is today's straight.</summary>
+        public String LineupMode { get; set; } = "Current";
+
+        /// <summary>Gets or sets blade-up between cut pieces, summed over the hauls, in metres.</summary>
+        public Double BladeUpTotalM { get; set; }
+
+        /// <summary>Gets or sets the most blade-up one haul drives between its cut pieces, in metres.</summary>
+        public Double BladeUpMaxM { get; set; }
+
+        /// <summary>Gets or sets pieces the cap left for another haul.</summary>
+        public Int32 PiecesDeclined { get; set; }
 
         /// <summary>Gets or sets hauls the floor left unpublished.</summary>
         public Int32 UnpublishedHauls { get; set; }

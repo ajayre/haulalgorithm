@@ -2675,6 +2675,20 @@ namespace HaulBuilder
             {
                 Output.Add(ReverseSequencedRun(FillRuns[Index]));
             }
+
+            if (SmallLoadRules.Join1mLineup)
+            {
+                // Reversing the fill puts its entry straight on the grade exit.
+                // The grade keeps a 1 m entry where the field has room, and no exit straight.
+                for (Int32 Index = 0; Index < Output.Count; Index += 1)
+                {
+                    Output[Index] = RunSequencer.ApplyJoin1mLineup(
+                        Output[Index],
+                        SampleSpacingM,
+                        Field);
+                }
+            }
+
             return Output;
         }
 

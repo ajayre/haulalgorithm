@@ -59,6 +59,19 @@ namespace ProfileReport
         /// </summary>
         public Boolean? ResidueSweep { get; set; }
 
+        /// <summary>
+        /// Gets or sets the blade-up cap in metres.
+        /// Null leaves it off. The reference settings files omit it.
+        /// </summary>
+        public Double? MaxBladeUpTransitM { get; set; }
+
+        /// <summary>
+        /// Gets or sets the lineup mode name, <c>Current</c> or <c>Join1m</c>.
+        /// Null or empty leaves <see cref="LineupMode.Current"/>.
+        /// </summary>
+        [JsonPropertyName("lineupMode")]
+        public String? LineupModeName { get; set; }
+
         /// <summary>Gets or sets the tractor and price inputs. Null leaves diesel unset.</summary>
         public DieselSettings? Diesel { get; set; }
 
@@ -126,6 +139,22 @@ namespace ProfileReport
             if (ResidueSweep.HasValue)
             {
                 Options.ResidueSweep = ResidueSweep.Value;
+            }
+
+            if (MaxBladeUpTransitM.HasValue)
+            {
+                Options.MaxBladeUpTransitM = MaxBladeUpTransitM.Value;
+            }
+
+            if (!String.IsNullOrWhiteSpace(LineupModeName))
+            {
+                if (!Enum.TryParse(LineupModeName, ignoreCase: true, out LineupMode Mode))
+                {
+                    throw new InvalidOperationException(
+                        "Lineup mode must be Current or Join1m. Got " + LineupModeName);
+                }
+
+                Options.LineupMode = Mode;
             }
 
             if (Diesel != null)

@@ -3041,16 +3041,25 @@ static public class GuidancePlanner
         (Double X, Double Y) Last = Points[Points.Count - 1];
         (Double X, Double Y) Before = Points[Points.Count - 2];
         Double ExitHeadingDeg = RibbonHeading(Before, Last, Run.HeadingDeg);
+        Double EntryPreferredM = PlanningPreferredLineupM;
+        Double ExitPreferredM = PlanningPreferredLineupM;
+        if (SmallLoadRules.Join1mLineup)
+        {
+            // A 1 m join where the field has room. The exit straight is not drawn.
+            EntryPreferredM = Math.Min(EntryPreferredM, SmallLoadRules.JOIN_LINEUP_M);
+            ExitPreferredM = 0.0;
+        }
+
         Double EntryM = LineupRoom(
             Points[0],
             EntryHeadingDeg + Constants.DEGREES_PER_HALF_TURN,
-            PlanningPreferredLineupM,
+            EntryPreferredM,
             SpacingM,
             Grid);
         Double ExitM = LineupRoom(
             Last,
             ExitHeadingDeg,
-            PlanningPreferredLineupM,
+            ExitPreferredM,
             SpacingM,
             Grid);
         Double EntryRad = EntryHeadingDeg * Math.PI / Constants.DEGREES_PER_HALF_TURN;
