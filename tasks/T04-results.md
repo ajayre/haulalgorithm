@@ -131,4 +131,4 @@ The end-surface report now also stores land-plane cut, land-plane fill, the larg
 
 ## Commit
 
-Branch `profiles`. Hash and message are in the commit that contains this file.
+Branch `profiles`. Commit `2971e57fae2c1a5dd087d7e096844edeee091888`. Message: "Add an off-by-default grade band and measure leaving connectors, without changing the default haul lists."
