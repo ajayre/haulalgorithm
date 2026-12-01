@@ -221,4 +221,4 @@ Each Area C line is the same form as Area B: dumped volume divided by shrink 0.8
 
 ## Commit
 
-Branch `profiles`. Commit pending.
+Branch `profiles`. Commit `c56a05ff2ffc32b78c03c5271dcb8cc857ad38f6`. Message: "Make guidance joins tangent and check each haul is one balanced cycle, without changing which cells are hauled."
