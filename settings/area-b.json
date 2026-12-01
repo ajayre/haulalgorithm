@@ -14,7 +14,7 @@
     {
       "option": "GradeToleranceMm",
       "traceValue": "25 mm",
-      "reason": "No property at HEAD. Taken from the Area C trace because Area B has no trace of its own."
+      "reason": "The library has the option. This reference file leaves it at 0 so the finish fingerprint stays on the baseline. The Area C trace value is not applied."
     },
     {
       "option": "MinTripLoadPct publish floor",

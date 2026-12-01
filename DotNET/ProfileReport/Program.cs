@@ -58,6 +58,7 @@ namespace ProfileReport
             Boolean LibraryDefaults = Has(Args, "--library-defaults");
             String? SettingsPath = Optional(Args, "--settings");
             String? MaxDepthText = Optional(Args, "--max-depth-mm");
+            String? GradeBandText = Optional(Args, "--grade-tolerance-mm");
             String? Expect = Optional(Args, "--expect");
             if (LibraryDefaults && !String.IsNullOrWhiteSpace(SettingsPath))
             {
@@ -96,6 +97,11 @@ namespace ProfileReport
             if (!String.IsNullOrWhiteSpace(MaxDepthText))
             {
                 Options.MaxDepthMm = Double.Parse(MaxDepthText, CultureInfo.InvariantCulture);
+            }
+
+            if (!String.IsNullOrWhiteSpace(GradeBandText))
+            {
+                Options.GradeToleranceMm = Double.Parse(GradeBandText, CultureInfo.InvariantCulture);
             }
 
             if (EastRoad)
@@ -319,6 +325,11 @@ namespace ProfileReport
                 Summary.ResidueCells = Surface.ResidueBeyondToleranceCells;
                 Summary.LandPlaneBcy = Surface.LandPlaneBcy;
                 Summary.LandPlaneCells = Surface.LandPlaneCells;
+                Summary.LandPlaneCutBcy = Surface.LandPlaneCutBcy;
+                Summary.LandPlaneFillBcy = Surface.LandPlaneFillBcy;
+                Summary.LandPlaneMaxDeviationMm = Surface.LandPlaneMaxDeviationMm;
+                Summary.ResidueCutBcy = Surface.ResidueCutBcy;
+                Summary.ResidueFillBcy = Surface.ResidueFillBcy;
                 Summary.RoughnessMm = Surface.RoughnessMm;
                 Summary.RmsDeviationMm = Surface.RmsDeviationMm;
                 Summary.MaxAbsDeviationMm = Surface.MaxAbsDeviationMm;
@@ -329,6 +340,27 @@ namespace ProfileReport
                 Summary.HaulsWithCutAndNoDump = Surface.HaulsWithCutAndNoDump;
             }
 
+            if (Result.LeaveField != null)
+            {
+                Summary.LeavingConnectors = Result.LeaveField.ConnectorCount;
+                Summary.LeavingOutsideMetres = Result.LeaveField.OutsideMetres;
+                Summary.LeavingFarthestMetres = Result.LeaveField.FarthestMetres;
+                Summary.LeavingFarthestSide = Result.LeaveField.FarthestSide;
+                Summary.LeavingSides = Result.LeaveField.Sides;
+                Summary.LeavingNorth = Result.LeaveField.North;
+                Summary.LeavingEast = Result.LeaveField.East;
+                Summary.LeavingSouth = Result.LeaveField.South;
+                Summary.LeavingWest = Result.LeaveField.West;
+                Summary.WarningsIfLeavingForbidden = Result.LeaveField.WarningsIfLeavingForbidden;
+            }
+
+            if (Result.RoadPads != null)
+            {
+                Summary.MaxFieldAbsErrorMm = Result.RoadPads.MaxFieldAbsErrorMm;
+                Summary.MaxPanAbsErrorMm = Result.RoadPads.MaxPanAbsErrorMm;
+            }
+
+            Summary.GradeToleranceMm = Result.Options?.GradeToleranceMm ?? 0.0;
             if (EastRoad && (Error == null))
             {
                 // RequireFinish throws when a pan or field cell misses the tolerance, so a returned run passed.
@@ -519,6 +551,20 @@ namespace ProfileReport
             Stats.AppendLine("residue_cells=" + Summary.ResidueCells.ToString(CultureInfo.InvariantCulture));
             Stats.AppendLine("land_plane_bcy=" + Summary.LandPlaneBcy.ToString("0.000", CultureInfo.InvariantCulture));
             Stats.AppendLine("land_plane_cells=" + Summary.LandPlaneCells.ToString(CultureInfo.InvariantCulture));
+            Stats.AppendLine("land_plane_cut_bcy=" + Summary.LandPlaneCutBcy.ToString("0.000", CultureInfo.InvariantCulture));
+            Stats.AppendLine("land_plane_fill_bcy=" + Summary.LandPlaneFillBcy.ToString("0.000", CultureInfo.InvariantCulture));
+            Stats.AppendLine("land_plane_max_mm=" + Summary.LandPlaneMaxDeviationMm.ToString("0.000", CultureInfo.InvariantCulture));
+            Stats.AppendLine("residue_cut_bcy=" + Summary.ResidueCutBcy.ToString("0.000", CultureInfo.InvariantCulture));
+            Stats.AppendLine("residue_fill_bcy=" + Summary.ResidueFillBcy.ToString("0.000", CultureInfo.InvariantCulture));
+            Stats.AppendLine("grade_tolerance_mm=" + Summary.GradeToleranceMm.ToString("0.000", CultureInfo.InvariantCulture));
+            Stats.AppendLine("leaving_connectors=" + Summary.LeavingConnectors.ToString(CultureInfo.InvariantCulture));
+            Stats.AppendLine("leaving_outside_m=" + Summary.LeavingOutsideMetres.ToString("0.000", CultureInfo.InvariantCulture));
+            Stats.AppendLine("leaving_farthest_m=" + Summary.LeavingFarthestMetres.ToString("0.000", CultureInfo.InvariantCulture));
+            Stats.AppendLine("leaving_farthest_side=" + Summary.LeavingFarthestSide);
+            Stats.AppendLine("leaving_sides=" + Summary.LeavingSides);
+            Stats.AppendLine("warnings_if_leaving_forbidden=" + Summary.WarningsIfLeavingForbidden.ToString(CultureInfo.InvariantCulture));
+            Stats.AppendLine("max_field_error_mm=" + Summary.MaxFieldAbsErrorMm.ToString("0.000", CultureInfo.InvariantCulture));
+            Stats.AppendLine("max_pan_error_mm=" + Summary.MaxPanAbsErrorMm.ToString("0.000", CultureInfo.InvariantCulture));
             Stats.AppendLine("roughness_mm=" + Summary.RoughnessMm.ToString("0.000", CultureInfo.InvariantCulture));
             Stats.AppendLine("rms_deviation_mm=" + Summary.RmsDeviationMm.ToString("0.000", CultureInfo.InvariantCulture));
             Stats.AppendLine("max_abs_deviation_mm=" + Summary.MaxAbsDeviationMm.ToString("0.000", CultureInfo.InvariantCulture));
@@ -833,6 +879,60 @@ namespace ProfileReport
 
         /// <summary>Gets or sets cells inside the tolerance but off grade.</summary>
         public Int32 LandPlaneCells { get; set; }
+
+        /// <summary>Gets or sets land-plane cut in bank cubic yards.</summary>
+        public Double LandPlaneCutBcy { get; set; }
+
+        /// <summary>Gets or sets land-plane fill in bank cubic yards.</summary>
+        public Double LandPlaneFillBcy { get; set; }
+
+        /// <summary>Gets or sets the largest land-plane deviation in millimetres.</summary>
+        public Double LandPlaneMaxDeviationMm { get; set; }
+
+        /// <summary>Gets or sets residue cut in bank cubic yards.</summary>
+        public Double ResidueCutBcy { get; set; }
+
+        /// <summary>Gets or sets residue fill in bank cubic yards.</summary>
+        public Double ResidueFillBcy { get; set; }
+
+        /// <summary>Gets or sets the grade band used for the run, in millimetres. Zero is off.</summary>
+        public Double GradeToleranceMm { get; set; }
+
+        /// <summary>Gets or sets rebuilt connectors whose centreline leaves the field.</summary>
+        public Int32 LeavingConnectors { get; set; }
+
+        /// <summary>Gets or sets metres of those centrelines outside the field.</summary>
+        public Double LeavingOutsideMetres { get; set; }
+
+        /// <summary>Gets or sets the farthest outside point, in metres.</summary>
+        public Double LeavingFarthestMetres { get; set; }
+
+        /// <summary>Gets or sets the side of that farthest point.</summary>
+        public String LeavingFarthestSide { get; set; } = String.Empty;
+
+        /// <summary>Gets or sets the sides any leaving connector reached.</summary>
+        public String LeavingSides { get; set; } = String.Empty;
+
+        /// <summary>Gets or sets connectors that reach north of the field.</summary>
+        public Int32 LeavingNorth { get; set; }
+
+        /// <summary>Gets or sets connectors that reach east of the field.</summary>
+        public Int32 LeavingEast { get; set; }
+
+        /// <summary>Gets or sets connectors that reach south of the field.</summary>
+        public Int32 LeavingSouth { get; set; }
+
+        /// <summary>Gets or sets connectors that reach west of the field.</summary>
+        public Int32 LeavingWest { get; set; }
+
+        /// <summary>Gets or sets drivability warnings if leaving curves were refused. Negative when not measured.</summary>
+        public Int32 WarningsIfLeavingForbidden { get; set; } = -1;
+
+        /// <summary>Gets or sets the largest field-cell error the road finish check measured, in millimetres.</summary>
+        public Double MaxFieldAbsErrorMm { get; set; }
+
+        /// <summary>Gets or sets the largest pan-cell error the road finish check measured, in millimetres.</summary>
+        public Double MaxPanAbsErrorMm { get; set; }
 
         /// <summary>Gets or sets roughness in millimetres.</summary>
         public Double RoughnessMm { get; set; }

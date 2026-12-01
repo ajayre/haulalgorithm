@@ -129,6 +129,12 @@ namespace HaulBuilder
         /// <summary>Gets how many field cells finished more than the tolerance from the design.</summary>
         public Int32 FieldCellsOffDesign { get; internal set; }
 
+        /// <summary>Gets the largest absolute field-cell error the finish check measured, in millimetres.</summary>
+        public Double MaxFieldAbsErrorMm { get; internal set; }
+
+        /// <summary>Gets the largest absolute pan-cell error the finish check measured, in millimetres.</summary>
+        public Double MaxPanAbsErrorMm { get; internal set; }
+
         /// <summary>
         /// Gets the road-stage passes built after flow and before correcting.
         /// Null until that stage runs.

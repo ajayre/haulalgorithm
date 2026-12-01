@@ -14,7 +14,7 @@
     {
       "option": "GradeToleranceMm",
       "traceValue": "25 mm",
-      "reason": "No property at HEAD. The trace was written by the Designer DLL, which still has the grade band."
+      "reason": "The library has the option. This reference file leaves it at 0 so the finish fingerprint stays on the baseline. The Designer trace value is not applied."
     },
     {
       "option": "MinTripLoadPct publish floor",

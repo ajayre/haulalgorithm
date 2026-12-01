@@ -74,6 +74,68 @@ namespace HaulBuilder
             Ambient.Value?.MaxCleanupSweeps ?? DEFAULT_MAX_CLEANUP_SWEEPS;
 
         /// <summary>
+        /// Grade band in metres. A remaining cut or fill inside this is done.
+        /// Zero when no scope is set, or when the option is off, so a direct search keeps the old dust test.
+        /// </summary>
+        internal static Double GradeToleranceM =>
+            Ambient.Value?.GradeToleranceM ?? 0.0;
+
+        /// <summary>
+        /// Road tolerance in metres. Zero when this run has no road cells marked.
+        /// </summary>
+        internal static Double RoadToleranceM =>
+            Ambient.Value?.RoadToleranceM ?? 0.0;
+
+        /// <summary>
+        /// True when this cell is held to the road tolerance.
+        /// False when the run has no roads, or the scope is not set.
+        /// </summary>
+        /// <param name="By">Row.</param>
+        /// <param name="Bx">Column.</param>
+        /// <returns>True when the road tolerance applies.</returns>
+        internal static Boolean IsRoadCell
+            (
+            Int32 By,
+            Int32 Bx
+            )
+        {
+            Boolean[,] Mask = Ambient.Value?.RoadCell;
+            if (Mask == null)
+            {
+                return false;
+            }
+
+            if ((By < 0) || (Bx < 0) || (By >= Mask.GetLength(0)) || (Bx >= Mask.GetLength(1)))
+            {
+                return false;
+            }
+
+            return Mask[By, Bx];
+        }
+
+        /// <summary>
+        /// Holds the named cells to the road tolerance for the rest of this scope.
+        /// Open field keeps the grade band. A run with no scope ignores the call.
+        /// </summary>
+        /// <param name="RoadCell">True where the road tolerance replaces the grade band.</param>
+        /// <param name="ToleranceM">Road tolerance in metres.</param>
+        internal static void UseRoadTolerance
+            (
+            Boolean[,] RoadCell,
+            Double ToleranceM
+            )
+        {
+            Snapshot Current = Ambient.Value;
+            if (Current == null)
+            {
+                return;
+            }
+
+            Current.RoadCell = RoadCell;
+            Current.RoadToleranceM = ToleranceM > 0.0 ? ToleranceM : 0.0;
+        }
+
+        /// <summary>
         /// Land-plane band in metres. Cells no farther than this from target can be
         /// finished instead of hauled. Twenty-five millimetres when no scope is set.
         /// </summary>
@@ -205,6 +267,9 @@ namespace HaulBuilder
                 MaxCleanupSweeps = Options.Optimization.MaxCleanupSweeps < 0
                     ? DEFAULT_MAX_CLEANUP_SWEEPS
                     : Options.Optimization.MaxCleanupSweeps,
+                GradeToleranceM = Options.GradeToleranceMm > 0.0
+                    ? Options.GradeToleranceMm / 1000.0
+                    : 0.0,
                 LandPlaneMaxMoveM = Options.Optimization.LandPlaneMaxMoveMm > 0.0
                     ? Options.Optimization.LandPlaneMaxMoveMm / 1000.0
                     : (DEFAULT_LAND_PLANE_MAX_MOVE_MM / 1000.0),
@@ -268,6 +333,15 @@ namespace HaulBuilder
 
             /// <summary>Land-plane band in metres.</summary>
             public Double LandPlaneMaxMoveM;
+
+            /// <summary>Grade band in metres. Zero keeps the existing finish tolerance.</summary>
+            public Double GradeToleranceM;
+
+            /// <summary>Road tolerance in metres. Zero when no road cells are marked.</summary>
+            public Double RoadToleranceM;
+
+            /// <summary>True where the road tolerance replaces the grade band. Null when this run has no roads.</summary>
+            public Boolean[,]? RoadCell;
 
             /// <summary>Tractor and scraper length in metres.</summary>
             public Double EquipmentLengthM;

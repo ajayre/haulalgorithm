@@ -78,6 +78,13 @@ namespace HaulBuilder
         public List<DrivabilityIssue> DrivabilityIssues { get; set; }
 
         /// <summary>
+        /// Gets or sets how many repaired connectors leave the field, and how many
+        /// drivability warnings would return if those curves were refused.
+        /// Null when the run did not measure them.
+        /// </summary>
+        internal LeaveFieldMeasure.Report? LeaveField { get; set; }
+
+        /// <summary>
         /// Gets or sets hauls that are not one load, haul, dump, and return,
         /// or whose cut volume misses the dumped volume. Designer warns from these.
         /// </summary>

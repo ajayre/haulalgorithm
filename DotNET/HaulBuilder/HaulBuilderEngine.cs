@@ -50,6 +50,7 @@ namespace HaulBuilder
             };
 
             Interlocked.Increment(ref _ActiveRunCount);
+            LeaveFieldMeasure.Begin();
             Stopwatch TraceClock = Stopwatch.StartNew();
             Exception? TraceFailure = null;
             try
@@ -167,6 +168,8 @@ namespace HaulBuilder
             // The relative road surface does not depend on the field fit, so the
             // extra fill is reserved before flow and the early target leaves it unbuilt.
             RoadPadSurface? Roads = BeginRoads(Result, Grid, Field, Opt);
+            // Road cells stay on the finish tolerance. Open field uses the grade band when it is on.
+            GradeWork.BindRoadTolerance(Grid, Roads, Opt.ToleranceMm / Constants.MILLIMETERS_PER_METER);
 
             ObstacleField Obstacles = ResolveExclusions(Result, Field, Grid, Opt);
             Double BalanceThreshold = Obstacles.Active ? Double.PositiveInfinity : Balance.DEFAULT_IMBALANCE_THRESHOLD;
@@ -1519,6 +1522,25 @@ namespace HaulBuilder
             Double RadiusM = DiameterFt * Constants.HALF_SCALE * Constants.FEET_TO_METERS;
             List<DrivabilityIssue> Issues = DrivabilityCheck.Check(Result.LifecycleGuidance, RadiusM);
             Result.DrivabilityIssues = Issues;
+            Result.LeaveField = LeaveFieldMeasure.CurrentReport;
+            List<LifecyclePlanner.Segment>? Forbidden = Result.LifecycleGuidance?.LeavingForbiddenSegments;
+            if (Forbidden != null)
+            {
+                // The shadow lifecycle is the same hauls with leaving curves refused. It is not published.
+                LifecyclePlanner.Result Shadow = new LifecyclePlanner.Result(
+                    true,
+                    Forbidden,
+                    0,
+                    0.0,
+                    String.Empty);
+                Int32 ForbiddenWarnings = DrivabilityCheck.Check(Shadow, RadiusM).Count;
+                LeaveFieldMeasure.SetForbiddenWarnings(ForbiddenWarnings);
+            }
+
+            if (Result.LeaveField != null)
+            {
+                Result.Messages.Add(Result.LeaveField.Format());
+            }
             foreach (DrivabilityIssue Issue in Issues)
             {
                 Result.Messages.Add(Issue.Warning);
@@ -3874,7 +3896,7 @@ namespace HaulBuilder
                 ? Result.PassResult.Passes
                 : PlannedPasses.Passes;
             RoadPadBuild.RequireRoadBalance(Surface);
-            RoadPadBuild.RequireFinish(Survey, Grid, Surface, Finished, Opt.ToleranceMm);
+            RoadPadBuild.RequireFinish(Survey, Grid, Surface, Finished, Opt.ToleranceMm, Opt.GradeToleranceMm);
             Result.Messages.Add(RoadPadBuild.FormatReserveLine(Surface));
 
             // Field guidance and its clock were closed before these trips existed.
@@ -4052,6 +4074,7 @@ namespace HaulBuilder
         {
             Opt.MaxDepthMm = CanonicalMillimetres(Opt.MaxDepthMm);
             Opt.ToleranceMm = CanonicalMillimetres(Opt.ToleranceMm);
+            Opt.GradeToleranceMm = CanonicalMillimetres(Opt.GradeToleranceMm);
             Opt.Optimization.LandPlaneMaxMoveMm = CanonicalMillimetres(Opt.Optimization.LandPlaneMaxMoveMm);
             // A value that only looked positive because of leftover fractions is not a depth.
             if (!Double.IsFinite(Opt.MaxDepthMm) || (Opt.MaxDepthMm <= 0.0))
@@ -4098,6 +4121,7 @@ namespace HaulBuilder
                 AgdPath = Options.AgdPath,
                 GridSizeFt = Options.GridSizeFt,
                 ToleranceMm = Options.ToleranceMm,
+                GradeToleranceMm = Options.GradeToleranceMm,
                 ScraperCapacityLcy = Options.ScraperCapacityLcy,
                 SwellFactor = Options.SwellFactor,
                 CutFillRatio = Options.CutFillRatio,
@@ -4369,6 +4393,10 @@ namespace HaulBuilder
                 || (Options.ToleranceMm < 0.0))
                 throw new ArgumentOutOfRangeException(
                     nameof(Options.ToleranceMm));
+            if (!Double.IsFinite(Options.GradeToleranceMm)
+                || (Options.GradeToleranceMm < 0.0))
+                throw new ArgumentOutOfRangeException(
+                    nameof(Options.GradeToleranceMm));
             Positive(Options.ScraperCapacityLcy,
                 nameof(Options.ScraperCapacityLcy));
             Positive(Options.SwellFactor, nameof(Options.SwellFactor));

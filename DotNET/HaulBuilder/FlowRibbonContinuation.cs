@@ -129,6 +129,11 @@ namespace HaulBuilder
                 return;
             }
 
+            if (GradeWork.Reject(By, Bx, Have))
+            {
+                return;
+            }
+
             Double DepthM = Math.Min(Have, PassDepthCap(Have, MaxDepthM));
             Double Bcy = DepthM * BcyPerDepthM;
             if (Bcy > LeftBcy)
@@ -143,6 +148,7 @@ namespace HaulBuilder
             }
 
             Remaining[By, Bx] = Have - DepthM;
+            GradeWork.DropFinished(Remaining, By, Bx);
             LeftBcy -= Bcy;
             Output.Add(((Bx, By), DepthM));
         }
@@ -353,6 +359,11 @@ namespace HaulBuilder
                     }
 
                     if (Remaining[By, Bx] <= DEPTH_TOLERANCE_M)
+                    {
+                        continue;
+                    }
+
+                    if (GradeWork.Reject(By, Bx, Remaining[By, Bx]))
                     {
                         continue;
                     }
@@ -693,6 +704,11 @@ namespace HaulBuilder
                         continue;
                     }
 
+                    if (GradeWork.Reject(Cell.By, Cell.Bx, Have))
+                    {
+                        continue;
+                    }
+
                     Double DepthM = Math.Min(Have, PassDepthCap(Have, MaxDepthM));
                     Double Bcy = DepthM * BcyPerDepthM;
                     if (Bcy > Room)
@@ -788,7 +804,8 @@ namespace HaulBuilder
                     continue;
                 }
 
-                if (Remaining[Cell.By, Cell.Bx] > DEPTH_TOLERANCE_M)
+                if ((Remaining[Cell.By, Cell.Bx] > DEPTH_TOLERANCE_M)
+                    && !GradeWork.Reject(Cell.By, Cell.Bx, Remaining[Cell.By, Cell.Bx]))
                 {
                     return true;
                 }
@@ -824,7 +841,8 @@ namespace HaulBuilder
                 }
 
                 CountedDepth.TryGetValue(Cell, out Double TakenM);
-                if ((Remaining[Cell.By, Cell.Bx] - TakenM) > DEPTH_TOLERANCE_M)
+                if (((Remaining[Cell.By, Cell.Bx] - TakenM) > DEPTH_TOLERANCE_M)
+                    && !GradeWork.Reject(Cell.By, Cell.Bx, Remaining[Cell.By, Cell.Bx] - TakenM))
                 {
                     return true;
                 }

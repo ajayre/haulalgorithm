@@ -401,18 +401,45 @@ static public class GuidancePlanner
         Double DiameterFt = Options.MinimumTurningDiameterFt > 0.0
             ? Options.MinimumTurningDiameterFt
             : Constants.DEFAULT_TURNING_CIRCLE_FT;
-        LifecycleJoinRepair.Apply(
-            Segments,
-            DiameterFt * Constants.HALF_SCALE * Constants.FEET_TO_METERS,
-            Grid);
+        Double StitchRadiusM = DiameterFt * Constants.HALF_SCALE * Constants.FEET_TO_METERS;
+        List<LifecyclePlanner.Segment>? Forbidden = null;
+        if ((Head.Lifecycle.LeavingForbiddenSegments != null)
+            && (Tail.Lifecycle.LeavingForbiddenSegments != null))
+        {
+            // The shadow halves already refused leaving curves. The stitch join is refused the same way.
+            List<LifecyclePlanner.Segment> TailShadow =
+                LifecycleJoinRepair.CloneSegments(Tail.Lifecycle.LeavingForbiddenSegments);
+            for (Int32 Index = 0; Index < TailShadow.Count; Index += 1)
+            {
+                if (TailShadow[Index].RouteNumber > 0)
+                {
+                    TailShadow[Index].RouteNumber += HeadPassCount;
+                }
+            }
+
+            Forbidden = LifecycleJoinRepair.CloneSegments(Head.Lifecycle.LeavingForbiddenSegments);
+            Forbidden.AddRange(TailShadow);
+        }
+
+        LifecycleJoinRepair.Apply(Segments, StitchRadiusM, Grid);
+        if (Forbidden != null)
+        {
+            using (LeaveFieldMeasure.ForbidLeaving())
+            {
+                LifecycleJoinRepair.Apply(Forbidden, StitchRadiusM, Grid);
+            }
+        }
+
+        // The stitch repair can lengthen the join. Hours are checked against the repaired centreline.
         LifecyclePlanner.Result Lifecycle = new LifecyclePlanner.Result(
             Head.Lifecycle.Success && Tail.Lifecycle.Success,
             Segments,
             Head.Lifecycle.ManualAssistCount + Tail.Lifecycle.ManualAssistCount,
-            Head.Lifecycle.DistanceM + Tail.Lifecycle.DistanceM,
+            LifecyclePlanner.TotalDistance(Segments),
             Head.Lifecycle.Success
                 ? Tail.Lifecycle.FailureReason
                 : Head.Lifecycle.FailureReason);
+        Lifecycle.LeavingForbiddenSegments = Forbidden;
         GuidanceTiming.Result Timing = GuidanceTiming.Estimate(
             Lifecycle, new GuidanceTiming.Options(Options));
         GuidanceResult Guidance = BuildGuidanceResult(
@@ -462,6 +489,7 @@ static public class GuidancePlanner
             Routed.Lifecycle, new GuidanceTiming.Options(Options));
         GuidanceResult Guidance = BuildGuidanceResult(
             Routed.Lifecycle, Timing, Route, Grid, Field, HeadingDeg, Options);
+        Routed.Lifecycle.LeavingForbiddenSegments = Source.Lifecycle.LeavingForbiddenSegments;
         BuildResult Rerouted = new BuildResult(
             Routed.Lifecycle,
             Timing,

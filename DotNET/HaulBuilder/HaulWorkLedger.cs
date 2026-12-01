@@ -77,12 +77,14 @@ namespace HaulBuilder
                 for (Int32 Bx = 0; Bx < Grid.Width; Bx += 1)
                 {
                     if (!Grid.Valid[By, Bx]) continue;
+                    // A road cell is cut and filled to the road tolerance. The grade band stays on open field.
+                    Double Band = GradeWork.BandMetres(By, Bx, ToleranceM);
                     Double DeltaM = Grid.Existing[By, Bx] - Grid.Target[By, Bx];
-                    if (DeltaM > ToleranceM)
+                    if (DeltaM > Band)
                     {
                         Cut[By, Bx] = DeltaM;
                     }
-                    else if (DeltaM < -ToleranceM)
+                    else if (DeltaM < -Band)
                     {
                         Fill[By, Bx] = -DeltaM;
                     }
@@ -403,6 +405,13 @@ namespace HaulBuilder
                             }
                         }
                         RemainingM = Math.Max(0.0, RemainingM);
+                        // A remainder inside the grade band is done. It is not a deferred scraper scrap.
+                        if (GradeWork.BandIsOn
+                            && (RemainingM <= (GradeWork.BandMetres(By, Bx, this.ToleranceM) + DEPTH_TOLERANCE_M)))
+                        {
+                            RemainingM = 0.0;
+                        }
+
                         Int32 LayerIndex = (Int32)Math.Floor(
                             (Assigned[By, Bx] + DEPTH_TOLERANCE_M)
                             / MaximumDepthM);
@@ -456,9 +465,18 @@ namespace HaulBuilder
                     Boolean FillExcess = (AssignedFill[By, Bx]
                         > RequiredFillDepthM[By, Bx] + DEPTH_TOLERANCE_M)
                         && !WithinGradeBand(By, Bx, AssignedFill[By, Bx]);
+                    // Stopping inside the grade band is done, not a missing cut.
+                    Double CellBandM = GradeWork.BandMetres(By, Bx, this.ToleranceM);
+                    Boolean CutStoppedInBand = GradeWork.BandIsOn
+                        && (AssignedCut[By, Bx] <= (RequiredCutDepthM[By, Bx] + DEPTH_TOLERANCE_M))
+                        && (CutErrorM <= (CellBandM + DEPTH_TOLERANCE_M));
+                    Boolean FillStoppedInBand = GradeWork.BandIsOn
+                        && (AssignedFill[By, Bx] <= (RequiredFillDepthM[By, Bx] + DEPTH_TOLERANCE_M))
+                        && (FillErrorM <= (CellBandM + DEPTH_TOLERANCE_M));
                     if (CutExcess
                         || (!AllowDeferredWork
-                            && (CutErrorM > DEPTH_TOLERANCE_M)))
+                            && (CutErrorM > DEPTH_TOLERANCE_M)
+                            && !CutStoppedInBand))
                     {
                         Issues.Add(String.Format(
                             System.Globalization.CultureInfo.InvariantCulture,
@@ -467,7 +485,8 @@ namespace HaulBuilder
                     }
                     if (FillExcess
                         || (!AllowDeferredWork
-                            && (FillErrorM > DEPTH_TOLERANCE_M)))
+                            && (FillErrorM > DEPTH_TOLERANCE_M)
+                            && !FillStoppedInBand))
                     {
                         Issues.Add(String.Format(
                             System.Globalization.CultureInfo.InvariantCulture,
@@ -545,7 +564,7 @@ namespace HaulBuilder
                 return false;
             }
             Double DeltaM = this.Grid.Existing[By, Bx] - this.Grid.Target[By, Bx];
-            Double Room = this.ToleranceM - DeltaM;
+            Double Room = GradeWork.BandMetres(By, Bx, this.ToleranceM) - DeltaM;
             if (Room < 0.0)
             {
                 Room = 0.0;

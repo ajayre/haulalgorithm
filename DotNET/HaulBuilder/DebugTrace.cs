@@ -329,7 +329,16 @@ namespace HaulBuilder
             WriteLine(Text, 2, "Cells beyond 25 mm: " + Surface.CellsBeyond25Mm.ToString(CultureInfo.InvariantCulture));
             WriteLine(Text, 2, "Cells beyond 61 mm: " + Surface.CellsBeyond61Mm.ToString(CultureInfo.InvariantCulture));
             WriteLine(Text, 2, "Residue beyond tolerance: " + FormatNumber(Surface.ResidueBeyondToleranceBcy) + " BCY, " + Surface.ResidueBeyondToleranceCells.ToString(CultureInfo.InvariantCulture) + " cells");
+            WriteLine(Text, 2, "Residue cut: " + FormatNumber(Surface.ResidueCutBcy) + " BCY");
+            WriteLine(Text, 2, "Residue fill: " + FormatNumber(Surface.ResidueFillBcy) + " BCY");
             WriteLine(Text, 2, "Land plane: " + FormatNumber(Surface.LandPlaneBcy) + " BCY, " + Surface.LandPlaneCells.ToString(CultureInfo.InvariantCulture) + " cells");
+            WriteLine(Text, 2, "Land plane cut: " + FormatNumber(Surface.LandPlaneCutBcy) + " BCY");
+            WriteLine(Text, 2, "Land plane fill: " + FormatNumber(Surface.LandPlaneFillBcy) + " BCY");
+            WriteLine(Text, 2, "Land plane max deviation: " + FormatNumber(Surface.LandPlaneMaxDeviationMm) + " mm");
+            if (Result.LeaveField != null)
+            {
+                WriteLine(Text, 2, Result.LeaveField.Format());
+            }
             WriteLine(Text, 2, "Cut: " + FormatNumber(Surface.CutBcy) + " BCY");
             WriteLine(Text, 2, "Dumped: " + FormatNumber(Surface.DumpedBcy) + " BCY");
             WriteLine(Text, 2, "Mean load: " + FormatNumber(Surface.MeanLoadPercent) + " %");

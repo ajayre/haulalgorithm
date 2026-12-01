@@ -261,6 +261,13 @@ namespace HaulBuilder
 
             /// <summary>Gets an explicit failure reason.</summary>
             public String FailureReason { get; }
+
+            /// <summary>
+            /// Gets or sets the same lifecycle repaired without curves that leave the mask.
+            /// Null when leaving the field is allowed, or the build failed before the repair.
+            /// The published <see cref="Segments"/> are not this list.
+            /// </summary>
+            internal List<Segment>? LeavingForbiddenSegments { get; set; }
         }
 
         /// <summary>
@@ -495,7 +502,22 @@ namespace HaulBuilder
 
             // Joins are rebuilt after the haul list is already fixed. Cells and lineup
             // lengths stay. Only a blade-up connector that the radius check would reject moves.
+            // The shadow copy refuses a curve that leaves the mask, so the warning count can be compared.
+            List<Segment>? Forbidden = null;
+            if (!GuidanceOptions.LeaveFieldAllowed)
+            {
+                Forbidden = LifecycleJoinRepair.CloneSegments(Segments);
+            }
+
             LifecycleJoinRepair.Apply(Segments, MinimumRadiusM, Field);
+            if (Forbidden != null)
+            {
+                using (LeaveFieldMeasure.ForbidLeaving())
+                {
+                    LifecycleJoinRepair.Apply(Forbidden, MinimumRadiusM, Field);
+                }
+            }
+
             Int32 AssistAfterRepair = 0;
             foreach (Segment Repaired in Segments)
             {
@@ -505,8 +527,10 @@ namespace HaulBuilder
                 }
             }
 
-            return new Result(true, Segments, AssistAfterRepair,
+            Result Built = new Result(true, Segments, AssistAfterRepair,
                 TotalDistance(Segments), String.Empty);
+            Built.LeavingForbiddenSegments = Forbidden;
+            return Built;
         }
 
         /// <summary>
@@ -3116,7 +3140,9 @@ namespace HaulBuilder
         }
 
         /// <summary>Computes total segment distance without counting shared endpoints twice.</summary>
-        private static Double TotalDistance
+        /// <param name="Segments">Lifecycle polylines, after any join repair.</param>
+        /// <returns>Centreline length in metres.</returns>
+        internal static Double TotalDistance
             (
             List<Segment> Segments
             )

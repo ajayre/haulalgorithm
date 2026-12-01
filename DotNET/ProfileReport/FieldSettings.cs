@@ -41,6 +41,12 @@ namespace ProfileReport
         /// </summary>
         public Double? ToleranceMm { get; set; }
 
+        /// <summary>
+        /// Gets or sets the grade band in millimetres.
+        /// Null leaves it off. The reference settings files omit it.
+        /// </summary>
+        public Double? GradeToleranceMm { get; set; }
+
         /// <summary>Gets or sets the tractor and price inputs. Null leaves diesel unset.</summary>
         public DieselSettings? Diesel { get; set; }
 
@@ -93,6 +99,11 @@ namespace ProfileReport
             if (ToleranceMm.HasValue)
             {
                 Options.ToleranceMm = ToleranceMm.Value;
+            }
+
+            if (GradeToleranceMm.HasValue)
+            {
+                Options.GradeToleranceMm = GradeToleranceMm.Value;
             }
 
             if (Diesel != null)

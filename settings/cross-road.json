@@ -14,7 +14,7 @@
     {
       "option": "GradeToleranceMm",
       "traceValue": "25 mm",
-      "reason": "No property at HEAD."
+      "reason": "The library has the option. This reference file leaves it at 0. The band-on run passes 25 mm on the command line."
     },
     {
       "option": "MinTripLoadPct publish floor",

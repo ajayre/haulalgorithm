@@ -45,6 +45,7 @@ namespace HaulBuilder.Tests
                 nameof(HaulBuilderOptions.FillSpeedMph),
                 nameof(HaulBuilderOptions.FlowArrowStrideCells),
                 nameof(HaulBuilderOptions.GradeSpeedMph),
+                nameof(HaulBuilderOptions.GradeToleranceMm),
                 nameof(HaulBuilderOptions.GridSizeFt),
                 nameof(HaulBuilderOptions.Guidance),
                 nameof(HaulBuilderOptions.IncludeAnimationFrames),

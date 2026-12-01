@@ -79,6 +79,21 @@ namespace HaulBuilder
         /// <summary>Gets cells counted in <see cref="LandPlaneBcy"/>.</summary>
         public Int32 LandPlaneCells { get; private set; }
 
+        /// <summary>Gets land-plane cut, in bank cubic yards. Planned ground still above the design, inside the band.</summary>
+        public Double LandPlaneCutBcy { get; private set; }
+
+        /// <summary>Gets land-plane fill, in bank cubic yards. Planned ground still below the design, inside the band.</summary>
+        public Double LandPlaneFillBcy { get; private set; }
+
+        /// <summary>Gets the largest absolute land-plane deviation, in millimetres. Residue is not included.</summary>
+        public Double LandPlaneMaxDeviationMm { get; private set; }
+
+        /// <summary>Gets residue cut, in bank cubic yards. Planned ground still above the band.</summary>
+        public Double ResidueCutBcy { get; private set; }
+
+        /// <summary>Gets residue fill, in bank cubic yards. Planned ground still below the band.</summary>
+        public Double ResidueFillBcy { get; private set; }
+
         /// <summary>Gets the sum of published cut-cell volumes, in bank cubic yards.</summary>
         public Double CutBcy { get; private set; }
 
@@ -114,12 +129,14 @@ namespace HaulBuilder
 
             Double Bowl = BowlBcy(Result.Options);
             Double Tolerance = Result.Options?.ToleranceMm ?? 0.0;
+            Double GradeBand = Result.Options?.GradeToleranceMm ?? 0.0;
             Result.EndSurface = Measure(
                 Result.Grid,
                 Result.Route?.OrderedPasses,
                 Tolerance,
                 Bowl,
-                Result.RoadPads);
+                Result.RoadPads,
+                GradeBand);
         }
 
         /// <summary>
@@ -150,6 +167,7 @@ namespace HaulBuilder
         /// <param name="ToleranceMm">Finish tolerance in millimetres.</param>
         /// <param name="BowlBcy">Bowl capacity in bank cubic yards.</param>
         /// <param name="Roads">Road surface whose blade moves belong on the end surface. Null when the run built no road.</param>
+        /// <param name="GradeBandMm">Grade band in millimetres. Zero keeps the finish tolerance as the land-plane line.</param>
         /// <returns>The deviation report.</returns>
         internal static EndSurfaceReport Measure
             (
@@ -157,7 +175,8 @@ namespace HaulBuilder
             IReadOnlyList<Pass>? Passes,
             Double ToleranceMm,
             Double BowlBcy,
-            RoadPadSurface? Roads
+            RoadPadSurface? Roads,
+            Double GradeBandMm = 0.0
             )
         {
             if (Grid == null)
@@ -168,7 +187,7 @@ namespace HaulBuilder
             Double[,] End = Replay(Grid, Passes, Roads);
             EndSurfaceReport Report = new EndSurfaceReport();
             AccumulateHauls(Report, Grid, Passes, BowlBcy);
-            AccumulateSurface(Report, Grid, End, ToleranceMm);
+            AccumulateSurface(Report, Grid, End, ToleranceMm, GradeBandMm, Roads);
             return Report;
         }
 
@@ -408,13 +427,17 @@ namespace HaulBuilder
         /// <param name="Report">Report being filled.</param>
         /// <param name="Grid">Validity mask and the design target.</param>
         /// <param name="End">Planned end elevation.</param>
-        /// <param name="ToleranceMm">Finish tolerance in millimetres.</param>
+        /// <param name="ToleranceMm">Finish tolerance in millimetres. Road cells always use this.</param>
+        /// <param name="GradeBandMm">Grade band in millimetres. Zero uses <paramref name="ToleranceMm"/> on every cell.</param>
+        /// <param name="Roads">Road surface. Null when the run built no road.</param>
         private static void AccumulateSurface
             (
             EndSurfaceReport Report,
             Grid Grid,
             Double[,] End,
-            Double ToleranceMm
+            Double ToleranceMm,
+            Double GradeBandMm,
+            RoadPadSurface? Roads
             )
         {
             Double SumSq = 0.0;
@@ -422,6 +445,7 @@ namespace HaulBuilder
             Int32 Edges = 0;
             Double MaxAbs = 0.0;
             Double CellBcyPerMetre = Grid.AreaM2 * Constants.M3_TO_CY;
+            Double PlaneMax = 0.0;
             Double[] RowMm = new Double[Grid.Width];
             Boolean[] RowOk = new Boolean[Grid.Width];
             Double[] PreviousMm = new Double[Grid.Width];
@@ -453,21 +477,50 @@ namespace HaulBuilder
                         MaxAbs = Abs;
                     }
 
-                    // A cell inside the tolerance is done for the scraper. What remains is the land plane.
+                    // Road cells stay on the finish tolerance. Open field uses the grade band when it is on.
+                    Double LimitMm = ToleranceMm;
+                    if ((GradeBandMm > 0.0) && !IsRoadCell(Roads, By, Bx))
+                    {
+                        LimitMm = GradeBandMm;
+                    }
+
+                    Double Volume = (Abs / Constants.MILLIMETERS_PER_METER) * CellBcyPerMetre;
+                    // A cell inside the limit is done for the scraper. What remains is the land plane.
                     if (Abs <= ON_GRADE_MM)
                     {
                         Report.OnGradeCells += 1;
                     }
-                    else if (Abs > ToleranceMm)
+                    else if (Abs > LimitMm)
                     {
                         Report.CellsBeyondTolerance += 1;
                         Report.ResidueBeyondToleranceCells += 1;
-                        Report.ResidueBeyondToleranceBcy += (Abs / Constants.MILLIMETERS_PER_METER) * CellBcyPerMetre;
+                        Report.ResidueBeyondToleranceBcy += Volume;
+                        if (Mm > 0.0)
+                        {
+                            Report.ResidueCutBcy += Volume;
+                        }
+                        else
+                        {
+                            Report.ResidueFillBcy += Volume;
+                        }
                     }
                     else
                     {
                         Report.LandPlaneCells += 1;
-                        Report.LandPlaneBcy += (Abs / Constants.MILLIMETERS_PER_METER) * CellBcyPerMetre;
+                        Report.LandPlaneBcy += Volume;
+                        if (Abs > PlaneMax)
+                        {
+                            PlaneMax = Abs;
+                        }
+
+                        if (Mm > 0.0)
+                        {
+                            Report.LandPlaneCutBcy += Volume;
+                        }
+                        else
+                        {
+                            Report.LandPlaneFillBcy += Volume;
+                        }
                     }
 
                     if (Abs > BAND_25_MM)
@@ -506,6 +559,7 @@ namespace HaulBuilder
             }
 
             Report.MaxAbsDeviationMm = MaxAbs;
+            Report.LandPlaneMaxDeviationMm = PlaneMax;
             Report.NeighborPairs = Edges;
             if (Report.ValidCells > 0)
             {
@@ -516,6 +570,33 @@ namespace HaulBuilder
             {
                 Report.RoughnessMm = Math.Sqrt(EdgeSq / Edges);
             }
+        }
+
+        /// <summary>
+        /// True when the finish check holds this cell to the road tolerance.
+        /// </summary>
+        /// <param name="Roads">Road surface. Null is open field.</param>
+        /// <param name="By">Row.</param>
+        /// <param name="Bx">Column.</param>
+        /// <returns>True for a pan cell or an owned road or pad cell.</returns>
+        private static Boolean IsRoadCell
+            (
+            RoadPadSurface? Roads,
+            Int32 By,
+            Int32 Bx
+            )
+        {
+            if (Roads == null)
+            {
+                return false;
+            }
+
+            if ((By < 0) || (Bx < 0) || (By >= Roads.PanM.GetLength(0)) || (Bx >= Roads.PanM.GetLength(1)))
+            {
+                return false;
+            }
+
+            return (Roads.PanM[By, Bx] > 1e-5) || (Roads.OwnerIndex[By, Bx] >= 0);
         }
 
         /// <summary>Sums bank volume of a cell list.</summary>

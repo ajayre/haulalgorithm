@@ -261,6 +261,9 @@ namespace HaulBuilder
             Double MaxDepthM = Grid.MaxDepthMm / Constants.MILLIMETERS_PER_METER;
             Double[,] CutLeft = (Double[,])Ledger.RequiredCutDepthM.Clone();
             Double[,] FillLeft = (Double[,])Ledger.RequiredFillDepthM.Clone();
+            // Cells already inside the grade band are done. A trace must miss them.
+            GradeWork.ReleaseFinished(CutLeft);
+            GradeWork.ReleaseFinished(FillLeft);
             (Double[,] Fx, Double[,] Fy) = Smooth(Flow, Grid);
             ObstacleField Active = Obstacles ?? EMPTY_OBSTACLES;
             List<Pass> Passes = new List<Pass>();
@@ -313,6 +316,9 @@ namespace HaulBuilder
                 && (Sum(FillLeft, Grid) > DEPTH_TOLERANCE_M))
             {
                 Rounds += 1;
+                // A cut or dump that left a cell inside the band has finished that cell.
+                GradeWork.ReleaseFinished(CutLeft);
+                GradeWork.ReleaseFinished(FillLeft);
                 Pass Next = TryNextFlowPass(
                     Grid,
                     Flow,
@@ -405,6 +411,10 @@ namespace HaulBuilder
                     break;
                 }
             }
+            // Thin-cut, cleanup, and the later stages share these arrays. A remainder
+            // inside the band is a miss for them too.
+            GradeWork.ReleaseFinished(CutLeft);
+            GradeWork.ReleaseFinished(FillLeft);
             if (SelectByCost && (State == HaulSearchState.Hauling))
             {
                 // The cut or the fill is gone. Correcting still covers what remains.
@@ -437,6 +447,8 @@ namespace HaulBuilder
                 if (State == HaulSearchState.ThinCut)
                 {
                     ThinCutStartsAtRoute = Passes.Count + 1;
+                    GradeWork.ReleaseFinished(CutLeft);
+                    GradeWork.ReleaseFinished(FillLeft);
                     ThinCutStop ThinStop = ThinCut.Run(
                         Grid, Ledger, CutLeft, FillLeft, MaximumLoadBcy, Passes, Arrows.ArrowX, Arrows.ArrowY);
                     State = ThinCut.Handoff(ThinStop);
@@ -446,6 +458,8 @@ namespace HaulBuilder
                         CorrectingStartsAtRoute = Passes.Count + 1;
                         Int32 Mark = Passes.Count;
                         RunBeforeCorrecting(BeforeCorrecting, Passes, CutLeft, FillLeft, Ledger);
+                        GradeWork.ReleaseFinished(CutLeft);
+                        GradeWork.ReleaseFinished(FillLeft);
                         Correcting.Apply(
                             Grid,
                             Flow,
@@ -475,6 +489,8 @@ namespace HaulBuilder
                 (Double[,] ArrowX, Double[,] ArrowY) Arrows = SmoothedArrows(Flow, Grid);
                 Int32 Mark = Passes.Count;
                 RunBeforeCorrecting(BeforeCorrecting, Passes, CutLeft, FillLeft, Ledger);
+                GradeWork.ReleaseFinished(CutLeft);
+                GradeWork.ReleaseFinished(FillLeft);
                 Correcting.Apply(
                     Grid,
                     Flow,
@@ -2347,6 +2363,7 @@ namespace HaulBuilder
             if (InsideObstacle(Grid, Obstacles, Bx, By)) return;
             Double Have = Remaining[By, Bx];
             if (Have <= DEPTH_TOLERANCE_M) return;
+            if (GradeWork.Reject(By, Bx, Have)) return;
             Double DepthM = Math.Min(Have, PassDepthCap(Have, MaxDepthM));
             Double Bcy = DepthM * BcyPerDepthM;
             if (Bcy > LeftBcy)
@@ -4803,6 +4820,8 @@ namespace HaulBuilder
             if (InsideObstacle(Grid, Obstacles, Bx, By)) return;
             Double Have = Remaining[By, Bx];
             if (Have <= DEPTH_TOLERANCE_M) return;
+            // Under the grade band the cell is done, so the blade does not cut it.
+            if (GradeWork.Reject(By, Bx, Have)) return;
             Double DepthM = Math.Min(Have, PassDepthCap(Have, MaxDepthM));
             Double Bcy = DepthM * BcyPerDepthM;
             if (Bcy > LeftBcy)
@@ -4812,6 +4831,8 @@ namespace HaulBuilder
             }
             if (DepthM <= DEPTH_TOLERANCE_M) return;
             Remaining[By, Bx] = Have - DepthM;
+            // The sliver left inside the band is land-plane work, not the next hit.
+            GradeWork.DropFinished(Remaining, By, Bx);
             LeftBcy -= Bcy;
             Taken.Add((Bx, By));
             Output.Add(((Bx, By), DepthM));

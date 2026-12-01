@@ -754,6 +754,7 @@ namespace HaulBuilder
             {
                 ((Int32 Bx, Int32 By) Cell, Double DepthM) Entry = Cells[Index];
                 Remaining[Entry.Cell.By, Entry.Cell.Bx] -= Entry.DepthM;
+                GradeWork.DropFinished(Remaining, Entry.Cell.By, Entry.Cell.Bx);
             }
         }
 

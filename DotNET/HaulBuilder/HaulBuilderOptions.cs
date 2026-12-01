@@ -85,6 +85,14 @@ namespace HaulBuilder
         /// <summary>Gets or sets finishing tolerance in millimetres.</summary>
         public Double ToleranceMm { get; set; }
 
+        /// <summary>
+        /// Gets or sets the grade band in millimetres.
+        /// Zero is off: a cell is scraper work under the existing <see cref="ToleranceMm"/>.
+        /// Above zero, a cell is done when its remaining cut or fill is within this band.
+        /// Road cells keep <see cref="ToleranceMm"/> either way.
+        /// </summary>
+        public Double GradeToleranceMm { get; set; }
+
         /// <summary>Gets or sets scraper capacity in loose cubic yards.</summary>
         public Double ScraperCapacityLcy { get; set; }
 

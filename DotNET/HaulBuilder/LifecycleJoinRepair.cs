@@ -16,6 +16,34 @@ namespace HaulBuilder
         private const Int32 MAX_REPAIRS = 4000;
 
         /// <summary>
+        /// Copies a lifecycle so a second repair can refuse curves that leave the field.
+        /// Point lists are copied. The source segments are not shared.
+        /// </summary>
+        /// <param name="Source">Segments in drive order.</param>
+        /// <returns>The copy.</returns>
+        internal static List<LifecyclePlanner.Segment> CloneSegments
+            (
+            List<LifecyclePlanner.Segment> Source
+            )
+        {
+            List<LifecyclePlanner.Segment> Copy = new List<LifecyclePlanner.Segment>(Source.Count);
+            for (Int32 Index = 0; Index < Source.Count; Index += 1)
+            {
+                LifecyclePlanner.Segment Segment = Source[Index];
+                List<(Double X, Double Y)> Points = new List<(Double X, Double Y)>(Segment.Points);
+                LifecyclePlanner.Segment Cloned = new LifecyclePlanner.Segment(
+                    Segment.Phase,
+                    Segment.BladeDown,
+                    Points,
+                    Segment.Loaded);
+                Cloned.RouteNumber = Segment.RouteNumber;
+                Copy.Add(Cloned);
+            }
+
+            return Copy;
+        }
+
+        /// <summary>
         /// Replaces undrivable blade-up joins with a tangent connector.
         /// Segments that are already within the join allowance are left alone.
         /// </summary>
@@ -324,6 +352,7 @@ namespace HaulBuilder
             }
 
             Segments.Insert(Span.Left + 1, Rebuilt);
+            LeaveFieldMeasure.NoteConnector(Field, Path, RouteNumber, Phase);
             return true;
         }
 
@@ -454,8 +483,9 @@ namespace HaulBuilder
                     ref Best,
                     ref BestLength);
             }
-            else if (Best == null)
+            else if ((Best == null) && !LeaveFieldMeasure.RejectsOutsidePaths)
             {
+                // No in-field tangent curve. The shortest word is kept even when it leaves the mask.
                 Consider(
                     SampleWord(Connected, Start, End, RadiusM),
                     Start,

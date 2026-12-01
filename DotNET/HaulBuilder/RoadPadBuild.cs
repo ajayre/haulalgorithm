@@ -2944,7 +2944,8 @@ namespace HaulBuilder
         /// <param name="Grid">Grid size, the valid mask, and the cell area.</param>
         /// <param name="Surface">Pan target, field design, open ends, casing, and the blade moves.</param>
         /// <param name="Passes">Every pass, including the road stage and correcting.</param>
-        /// <param name="ToleranceMm">Finish tolerance in millimetres.</param>
+        /// <param name="ToleranceMm">Finish tolerance in millimetres. Pan and owned road cells always use this.</param>
+        /// <param name="GradeBandMm">Grade band in millimetres. Zero holds every field cell to <paramref name="ToleranceMm"/>.</param>
         /// <exception cref="InvalidOperationException">A checked cell finished outside the tolerance.</exception>
         internal static void RequireFinish
             (
@@ -2952,10 +2953,15 @@ namespace HaulBuilder
             Grid Grid,
             RoadPadSurface Surface,
             IReadOnlyList<Pass> Passes,
-            Double ToleranceMm
+            Double ToleranceMm,
+            Double GradeBandMm = 0.0
             )
         {
             Double ToleranceM = ToleranceMm / Constants.MILLIMETERS_PER_METER;
+            // A band at or under the finish tolerance does not loosen the check.
+            Double GradeBandM = GradeBandMm > ToleranceMm
+                ? (GradeBandMm / Constants.MILLIMETERS_PER_METER)
+                : ToleranceM;
             Double[,] Elevation = (Double[,])Survey.Clone();
             ApplyPasses(Elevation, Passes);
             ApplyCells(Elevation, Surface.BladeCuts, -1.0);
@@ -2964,6 +2970,7 @@ namespace HaulBuilder
             Double WorstHigh = 0.0;
             Int32 WorstHighBx = 0;
             Int32 WorstHighBy = 0;
+            Double WorstField = 0.0;
             for (Int32 By = 0; By < Grid.Height; By += 1)
             {
                 for (Int32 Bx = 0; Bx < Grid.Width; Bx += 1)
@@ -2974,7 +2981,16 @@ namespace HaulBuilder
                     }
 
                     Double Off = Elevation[By, Bx] - Surface.FieldDesignM[By, Bx];
-                    if (Math.Abs(Off) <= (ToleranceM + FINISH_COMPARE_SLACK_M))
+                    Double AbsOff = Math.Abs(Off);
+                    if (AbsOff > WorstField)
+                    {
+                        WorstField = AbsOff;
+                    }
+
+                    // An owned road cell keeps the road tolerance. Open field may stop at the grade band.
+                    Boolean RoadCell = Surface.OwnerIndex[By, Bx] >= 0;
+                    Double LimitM = RoadCell ? ToleranceM : GradeBandM;
+                    if (AbsOff <= (LimitM + FINISH_COMPARE_SLACK_M))
                     {
                         continue;
                     }
@@ -2990,6 +3006,7 @@ namespace HaulBuilder
             }
 
             Surface.FieldCellsOffDesign = HighCount;
+            Surface.MaxFieldAbsErrorMm = WorstField * Constants.MILLIMETERS_PER_METER;
             if (HighCount > 0)
             {
                 throw new InvalidOperationException(String.Format(
@@ -3088,6 +3105,7 @@ namespace HaulBuilder
             Double AboveBcy = 0.0;
             Double BelowBcy = 0.0;
             Double Worst = 0.0;
+            Double WorstAny = 0.0;
             Double WorstSigned = 0.0;
             Int32 WorstBx = 0;
             Int32 WorstBy = 0;
@@ -3109,6 +3127,11 @@ namespace HaulBuilder
                     // Positive means the finished ground is still high.
                     Double Signed = Elevation[By, Bx] - Target;
                     Double Error = Math.Abs(Signed);
+                    if (Error > WorstAny)
+                    {
+                        WorstAny = Error;
+                    }
+
                     if (Error <= (ToleranceM + FINISH_COMPARE_SLACK_M))
                     {
                         continue;
@@ -3134,6 +3157,7 @@ namespace HaulBuilder
                 }
             }
 
+            Surface.MaxPanAbsErrorMm = WorstAny * Constants.MILLIMETERS_PER_METER;
             if (Cells.Count == 0)
             {
                 return null;

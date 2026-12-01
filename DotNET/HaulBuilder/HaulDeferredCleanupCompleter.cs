@@ -252,10 +252,13 @@ namespace HaulBuilder
             Double ReachM = SmallLoadRules.ReachMetres(
                 SmallLoadRules.MultiPassReachFt,
                 TurningCircleFt);
+            // Sub-band scraps are not a scraper haul. The caller still strips them off the published trips.
+            List<((Int32 Bx, Int32 By) Cell, Double DepthM)> PackCut = GradeWork.OnlyScraper(CutCells);
+            List<((Int32 Bx, Int32 By) Cell, Double DepthM)> PackFill = GradeWork.OnlyScraper(FillCells);
             LeftoverPacker.CellPackResult Packed = LeftoverPacker.PackCells(
                 Grid,
-                CutCells,
-                FillCells,
+                PackCut,
+                PackFill,
                 MaximumLoadBcy,
                 ReachM);
             if ((Packed.UnusedCut.Count > 0) || (Packed.UnusedFill.Count > 0))
