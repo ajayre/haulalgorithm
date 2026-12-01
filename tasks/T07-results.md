@@ -115,6 +115,18 @@ Shop 2 `Join1m` has the same four counts as Shop 2 Finish. The volume buckets ar
 - Slow gate: `DotNET/HaulBuilder.Tests/bin/T07slow/net8.0`.
 - ProfileReport: `DotNET/ProfileReport/bin/T07`.
 
+## Final-build re-run
+
+The first Area B, Area C, cross-road Finish, and Area C Intermediate summaries were written before the last Join1m change. Those four were run again from commit `9042dc539f017ae9ecc0b022a6f2301e78992946`, which is that change plus this results file. The binary is `DotNET/ProfileReport/bin/T07final`. Each new summary records that commit as `buildCommit`.
+
+Finish fingerprints match `output/profiles/baseline/baseline.json`. Hours match the table above to the recorded digit.
+
+- Area B: `5b499caabcd365b78d6be286ffa8d087049de0323de9a63aacfbe68e6589754b`, 6.077 h.
+- Area C: `31992f7ccfb17e6dc27c5c727b2a229bfe2e847d58a1074eb5d12829fe2d7605`, 11.193 h.
+- Cross-road: `9684d1c26909969ca86e23e87f9c22825238ec457f20aee668f6ae0fcfec3216`, 191.122 h.
+
+Area C Intermediate is unchanged by the tangent-turn rebuild. That field had no drivability warning for the rebuild to move. Deterministic hours 3.646, scheduled 4.557, drivability 0, cycle violations 0, residue 105.97 BCY / 261 cells. Fingerprint `ef0a798e725abc866910354c245082e0e4864fede19e02cc3cd2516c9e36d4c0`. The repeat in the same process returned the same hash.
+
 ## Commit
 
 Branch `profiles`. Commit `ea11cc9b08ed5817b2eb892d1f1af4c81ada98e7`. Message: "Add Finish and Intermediate planning profiles, and keep Join1m joins tangent, without changing the default haul lists."
