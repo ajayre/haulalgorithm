@@ -117,4 +117,4 @@ Shop 2 `Join1m` has the same four counts as Shop 2 Finish. The volume buckets ar
 
 ## Commit
 
-Branch `profiles`. Commit `PENDING`.
+Branch `profiles`. Commit `ea11cc9b08ed5817b2eb892d1f1af4c81ada98e7`. Message: "Add Finish and Intermediate planning profiles, and keep Join1m joins tangent, without changing the default haul lists."
