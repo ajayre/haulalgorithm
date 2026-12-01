@@ -397,8 +397,9 @@ namespace HaulBuilder
             WriteLine(Text, 2, "Guidance distance: " + FormatNumber(Timing.DistanceM) + " m (loaded " + FormatNumber(Timing.LoadedDistanceM) + " m, unloaded " + FormatNumber(Timing.UnloadedDistanceM) + " m)");
             WriteLine(Text, 2, "Guidance time: " + FormatNumber(Timing.TotalSeconds / 3600.0) + " h");
             WriteLine(Text, 2, "Curvature-limited distance: " + FormatNumber(Timing.CurvatureLimitedDistanceM) + " m");
-            WriteLine(Text, 2, "Minimum curve radius: " + FormatNumber(Timing.MinimumObservedCurveRadiusM) + " m");
-            WriteLine(Text, 2, "Curves tighter than the tractor: " + Timing.BelowMinimumRadiusVertexCount.ToString(CultureInfo.InvariantCulture));
+            // The same window the drivability check uses. The timing chord radius is not this number.
+            WriteLine(Text, 2, "Minimum curve radius: " + FormatNumber(Result.WindowMinimumRadiusM) + " m");
+            WriteLine(Text, 2, "Curves tighter than the tractor: " + CountOf(Result.DrivabilityIssues));
             foreach (KeyValuePair<LifecyclePlanner.Phase, Double> Phase in Timing.PhaseSeconds)
             {
                 Timing.PhaseDistanceM.TryGetValue(Phase.Key, out Double DistanceM);

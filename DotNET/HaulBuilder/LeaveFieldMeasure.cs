@@ -55,7 +55,50 @@ namespace HaulBuilder
         }
 
         /// <summary>
-        /// Records one rebuilt connector when any of its centreline leaves the mask.
+        /// Records every connector on the published lifecycle that leaves the mask.
+        /// Transit, the return, the grade turn, and a manual assist are connectors.
+        /// A lineup or a blade-down run is not. The shadow repair does not call this.
+        /// </summary>
+        /// <param name="Field">Field mask. Null records nothing.</param>
+        /// <param name="Segments">Published lifecycle in drive order. Null records nothing.</param>
+        internal static void NoteLifecycle
+            (
+            Grid? Field,
+            IReadOnlyList<LifecyclePlanner.Segment>? Segments
+            )
+        {
+            if ((Field == null) || (Segments == null) || (ShadowDepth.Value > 0))
+            {
+                return;
+            }
+
+            foreach (LifecyclePlanner.Segment Segment in Segments)
+            {
+                if ((Segment == null) || (Segment.Points == null) || !IsConnector(Segment.Phase))
+                {
+                    continue;
+                }
+
+                NoteConnector(Field, Segment.Points, Segment.RouteNumber, Segment.Phase);
+            }
+        }
+
+        /// <summary>True for a blade-up connector the guidance drives between work.</summary>
+        /// <param name="Phase">Lifecycle phase.</param>
+        /// <returns>True for transit, return, turnaround, and operator alignment.</returns>
+        private static Boolean IsConnector
+            (
+            LifecyclePlanner.Phase Phase
+            )
+        {
+            return (Phase == LifecyclePlanner.Phase.Transit)
+                || (Phase == LifecyclePlanner.Phase.TransitToNextCut)
+                || (Phase == LifecyclePlanner.Phase.TurnToGrade)
+                || (Phase == LifecyclePlanner.Phase.ManualAssist);
+        }
+
+        /// <summary>
+        /// Records one connector when any of its centreline leaves the mask.
         /// A connector that stays inside is ignored. The shadow repair does not record.
         /// </summary>
         /// <param name="Field">Field mask.</param>

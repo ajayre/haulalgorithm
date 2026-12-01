@@ -118,9 +118,22 @@ namespace HaulBuilder
         public Double BladeUpTotalM { get; set; }
 
         /// <summary>
-        /// Gets or sets the most blade-up one published haul drives between its cut pieces, in metres.
+        /// Gets or sets the longest single blade-up hop between two consecutive cut pieces, in metres.
+        /// A haul with several hops can total more than this. The cap is compared with this hop.
         /// </summary>
         public Double BladeUpMaxM { get; set; }
+
+        /// <summary>
+        /// Gets or sets the most blade-up one published haul drives between its cut pieces, in metres.
+        /// This is the sum of that haul's hops. It is not the cap.
+        /// </summary>
+        public Double BladeUpHaulMaxM { get; set; }
+
+        /// <summary>
+        /// Gets or sets the tightest radius the drivability window measured, in metres.
+        /// Positive infinity when no window had a heading change.
+        /// </summary>
+        public Double WindowMinimumRadiusM { get; set; } = Double.PositiveInfinity;
 
         /// <summary>
         /// Gets or sets how many detached pieces the blade-up cap left for another haul.

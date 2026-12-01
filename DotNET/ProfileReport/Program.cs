@@ -199,6 +199,7 @@ namespace ProfileReport
             }
 
             Clock.Stop();
+            MeasurementDump.Write(Result, OutDir);
             FieldSummary Summary = BuildSummary(
                 Name,
                 Agd,
@@ -445,6 +446,7 @@ namespace ProfileReport
             Summary.LineupMode = (Result.Options?.LineupMode ?? LineupMode.Current).ToString();
             Summary.BladeUpTotalM = Result.BladeUpTotalM;
             Summary.BladeUpMaxM = Result.BladeUpMaxM;
+            Summary.BladeUpHaulMaxM = Result.BladeUpHaulMaxM;
             Summary.PiecesDeclined = Result.PiecesDeclinedByCap;
             Summary.UnpublishedHauls = Result.UnpublishedHaulCount;
             Summary.UnpublishedBcy = Result.UnpublishedLoadBcy;
@@ -665,6 +667,7 @@ namespace ProfileReport
             Stats.AppendLine("lineup_mode=" + Summary.LineupMode);
             Stats.AppendLine("blade_up_total_m=" + Summary.BladeUpTotalM.ToString("0.000", CultureInfo.InvariantCulture));
             Stats.AppendLine("blade_up_max_m=" + Summary.BladeUpMaxM.ToString("0.000", CultureInfo.InvariantCulture));
+            Stats.AppendLine("blade_up_haul_max_m=" + Summary.BladeUpHaulMaxM.ToString("0.000", CultureInfo.InvariantCulture));
             Stats.AppendLine("pieces_declined=" + Summary.PiecesDeclined.ToString(CultureInfo.InvariantCulture));
             Stats.AppendLine("unpublished_hauls=" + Summary.UnpublishedHauls.ToString(CultureInfo.InvariantCulture));
             Stats.AppendLine("unpublished_bcy=" + Summary.UnpublishedBcy.ToString("0.000", CultureInfo.InvariantCulture));
@@ -1221,8 +1224,11 @@ namespace ProfileReport
         /// <summary>Gets or sets blade-up between cut pieces, summed over the hauls, in metres.</summary>
         public Double BladeUpTotalM { get; set; }
 
-        /// <summary>Gets or sets the most blade-up one haul drives between its cut pieces, in metres.</summary>
+        /// <summary>Gets or sets the longest single driven blade-up hop between two cut pieces, in metres.</summary>
         public Double BladeUpMaxM { get; set; }
+
+        /// <summary>Gets or sets the most blade-up one haul drives between its cut pieces, in metres.</summary>
+        public Double BladeUpHaulMaxM { get; set; }
 
         /// <summary>Gets or sets pieces the cap left for another haul.</summary>
         public Int32 PiecesDeclined { get; set; }

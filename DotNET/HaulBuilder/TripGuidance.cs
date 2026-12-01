@@ -7506,6 +7506,7 @@ namespace HaulBuilder
                 {
                     // The first fragment is taken even when it is heavier than the bowl.
                     Int32 Seed = HaveCursor ? NearestPiece(CutPieces, LastX, LastY) : 0;
+                    List<((Int32 Bx, Int32 By) Cell, Double DepthM)> PreviousCells = CutPieces[Seed].Cells;
                     TakePiece(CutPieces, Seed, TripCuts, ref Load, ref LastX, ref LastY);
                     Double UsedBladeUpM = 0.0;
                     while ((CutPieces.Count > 0) && (Load < (BowlM3 - 1e-6)))
@@ -7517,11 +7518,13 @@ namespace HaulBuilder
                         }
 
                         // Off skips this, so the next piece is taken exactly as it is today.
+                        // The cap is the driven hop, not the straight line between centroids.
                         if (SmallLoadRules.MaxBladeUpTransitM > 0.0)
                         {
-                            Double Dx = CutPieces[Next].X - LastX;
-                            Double Dy = CutPieces[Next].Y - LastY;
-                            Double GapM = Math.Sqrt((Dx * Dx) + (Dy * Dy));
+                            Double GapM = BladeUpCap.DrivenBetweenCells(
+                                Grid,
+                                PreviousCells,
+                                CutPieces[Next].Cells);
                             if (!BladeUpCap.Allows(UsedBladeUpM, GapM))
                             {
                                 break;
@@ -7530,6 +7533,7 @@ namespace HaulBuilder
                             UsedBladeUpM += GapM;
                         }
 
+                        PreviousCells = CutPieces[Next].Cells;
                         TakePiece(CutPieces, Next, TripCuts, ref Load, ref LastX, ref LastY);
                     }
                 }

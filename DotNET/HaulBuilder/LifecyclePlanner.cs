@@ -264,7 +264,8 @@ namespace HaulBuilder
 
             /// <summary>
             /// Gets or sets the same lifecycle repaired without curves that leave the mask.
-            /// Null when leaving the field is allowed, or the build failed before the repair.
+            /// Built even when leaving is allowed, so the warning count can be compared.
+            /// Null when the build failed before the repair.
             /// The published <see cref="Segments"/> are not this list.
             /// </summary>
             internal List<Segment>? LeavingForbiddenSegments { get; set; }
@@ -502,20 +503,13 @@ namespace HaulBuilder
 
             // Joins are rebuilt after the haul list is already fixed. Cells and lineup
             // lengths stay. Only a blade-up connector that the radius check would reject moves.
-            // The shadow copy refuses a curve that leaves the mask, so the warning count can be compared.
-            List<Segment>? Forbidden = null;
-            if (!GuidanceOptions.LeaveFieldAllowed)
-            {
-                Forbidden = LifecycleJoinRepair.CloneSegments(Segments);
-            }
-
+            // The shadow copy always refuses a curve that leaves the mask, so the warning
+            // count can be compared even when the published path is allowed to leave.
+            List<Segment> Forbidden = LifecycleJoinRepair.CloneSegments(Segments);
             LifecycleJoinRepair.Apply(Segments, MinimumRadiusM, Field);
-            if (Forbidden != null)
+            using (LeaveFieldMeasure.ForbidLeaving())
             {
-                using (LeaveFieldMeasure.ForbidLeaving())
-                {
-                    LifecycleJoinRepair.Apply(Forbidden, MinimumRadiusM, Field);
-                }
+                LifecycleJoinRepair.Apply(Forbidden, MinimumRadiusM, Field);
             }
 
             Int32 AssistAfterRepair = 0;

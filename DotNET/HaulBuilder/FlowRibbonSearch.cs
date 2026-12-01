@@ -1334,7 +1334,7 @@ namespace HaulBuilder
                     MinimumRadiusM,
                     FlowSlack,
                     CrossRidges: false,
-                    out Double ExtraBladeUpM);
+                    out _);
                 if (Extra.Count == 0)
                 {
                     Taken.Add(Seed.Value);
@@ -1354,12 +1354,11 @@ namespace HaulBuilder
                     continue;
                 }
 
-                // The cap is off when this is skipped, so the strip is inserted exactly as before.
+                // The strip's own lane changes were already declined inside Grow.
+                // This hop is the driven path from the end of the strip onto the ribbon.
                 if (SmallLoadRules.MaxBladeUpTransitM > 0.0)
                 {
-                    (Double X, Double Y) From = Grid.CellCenterXy(ExtraEnd.Bx, ExtraEnd.By);
-                    (Double X, Double Y) Onto = Grid.CellCenterXy(Start.Bx, Start.By);
-                    Double GapM = Distance(From, Onto) + ExtraBladeUpM;
+                    Double GapM = BladeUpCap.DrivenBetweenCells(Grid, Extra, Cut);
                     if (!BladeUpCap.Allows(BladeUpM, GapM))
                     {
                         Refund(Extra, CutLeft);

@@ -41,8 +41,10 @@ namespace HaulBuilder.Tests
             {
                 Assert.Equal(30.0, SmallLoadRules.MaxBladeUpTransitM);
                 Assert.True(SmallLoadRules.Join1mLineup);
+                // The cap is one hop. Ten metres already driven does not shrink the next hop.
                 Assert.True(BladeUpCap.Allows(10.0, 20.0));
-                Assert.False(BladeUpCap.Allows(10.0, 25.0));
+                Assert.True(BladeUpCap.Allows(10.0, 25.0));
+                Assert.False(BladeUpCap.Allows(0.0, 31.0));
                 Assert.Equal(1, SmallLoadRules.PiecesDeclined);
             }
 
@@ -148,9 +150,59 @@ namespace HaulBuilder.Tests
                 Piece(LifecyclePlanner.Phase.LineupCut, false, 1.0, 2),
                 Piece(LifecyclePlanner.Phase.Cut, true, 4.0, 2),
             };
-            (Double TotalM, Double MaxM) = BladeUpMeasure.BetweenCuts(Segments);
+            (Double TotalM, Double MaxGapM, Double MaxHaulM) = BladeUpMeasure.BetweenCuts(Segments);
             Assert.Equal(15.0, TotalM, 6);
-            Assert.Equal(10.0, MaxM, 6);
+            Assert.Equal(10.0, MaxGapM, 6);
+            Assert.Equal(10.0, MaxHaulM, 6);
+        }
+
+        /// <summary>
+        /// The longest figure is one hop. Two hops on one haul are not added into it.
+        /// </summary>
+        [Fact]
+        public void Measure_LongestGapIsOneHop
+            (
+            )
+        {
+            List<LifecyclePlanner.Segment> Segments = new List<LifecyclePlanner.Segment>
+            {
+                Piece(LifecyclePlanner.Phase.Cut, true, 4.0, 1),
+                Piece(LifecyclePlanner.Phase.Transit, false, 4.0, 1),
+                Piece(LifecyclePlanner.Phase.Cut, true, 4.0, 1),
+                Piece(LifecyclePlanner.Phase.Transit, false, 9.0, 1),
+                Piece(LifecyclePlanner.Phase.Cut, true, 4.0, 1),
+            };
+            (Double TotalM, Double MaxGapM, Double MaxHaulM) = BladeUpMeasure.BetweenCuts(Segments);
+            Assert.Equal(13.0, TotalM, 6);
+            Assert.Equal(9.0, MaxGapM, 6);
+            Assert.Equal(13.0, MaxHaulM, 6);
+        }
+
+        /// <summary>
+        /// A short same-direction hop still drives the equipment-length lineups.
+        /// Those lineups make the hop longer than a 30 m cap. Join1m does not.
+        /// </summary>
+        [Fact]
+        public void DrivenGap_IncludesTheLineup
+            (
+            )
+        {
+            HaulBuilderOptions Current = new HaulBuilderOptions();
+            Current.MaxBladeUpTransitM = 30.0;
+            using (SmallLoadRules.Push(Current))
+            {
+                Double HopM = BladeUpCap.DrivenMetres(0.0, 0.0, 1.0, 0.0, 10.0, 0.0, 1.0, 0.0);
+                Assert.True(HopM > 30.0);
+            }
+
+            HaulBuilderOptions Short = new HaulBuilderOptions();
+            Short.MaxBladeUpTransitM = 30.0;
+            Short.LineupMode = LineupMode.Join1m;
+            using (SmallLoadRules.Push(Short))
+            {
+                Double HopM = BladeUpCap.DrivenMetres(0.0, 0.0, 1.0, 0.0, 10.0, 0.0, 1.0, 0.0);
+                Assert.InRange(HopM, 9.5, 10.5);
+            }
         }
 
         /// <summary>True when the haul still has that cell.</summary>

@@ -361,7 +361,6 @@ namespace HaulBuilder
             }
 
             Segments.Insert(Span.Left + 1, Rebuilt);
-            LeaveFieldMeasure.NoteConnector(Field, Path, RouteNumber, Phase);
             return true;
         }
 

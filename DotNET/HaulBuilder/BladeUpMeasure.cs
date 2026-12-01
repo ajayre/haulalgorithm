@@ -10,7 +10,7 @@ namespace HaulBuilder
     internal static class BladeUpMeasure
     {
         /// <summary>
-        /// Writes the total and the longest haul onto the result.
+        /// Writes the total, the longest hop, and the longest haul onto the result.
         /// A run with no lifecycle records zero.
         /// </summary>
         /// <param name="Result">Run that receives the figures.</param>
@@ -24,9 +24,11 @@ namespace HaulBuilder
                 return;
             }
 
-            (Double TotalM, Double MaxM) = BetweenCuts(Result.LifecycleGuidance?.Segments);
+            (Double TotalM, Double MaxGapM, Double MaxHaulM) =
+                BetweenCuts(Result.LifecycleGuidance?.Segments);
             Result.BladeUpTotalM = TotalM;
-            Result.BladeUpMaxM = MaxM;
+            Result.BladeUpMaxM = MaxGapM;
+            Result.BladeUpHaulMaxM = MaxHaulM;
         }
 
         /// <summary>
@@ -34,15 +36,17 @@ namespace HaulBuilder
         /// The haul to the fill, the grade, and the return to the next haul are not included.
         /// </summary>
         /// <param name="Segments">Lifecycle segments in drive order. Null is an empty plan.</param>
-        /// <returns>The total across hauls, and the most one haul drives.</returns>
-        internal static (Double TotalM, Double MaxM) BetweenCuts
+        /// <returns>
+        /// The total across hauls, the longest single hop, and the most one haul drives.
+        /// </returns>
+        internal static (Double TotalM, Double MaxGapM, Double MaxHaulM) BetweenCuts
             (
             IReadOnlyList<LifecyclePlanner.Segment>? Segments
             )
         {
             if ((Segments == null) || (Segments.Count == 0))
             {
-                return (0.0, 0.0);
+                return (0.0, 0.0, 0.0);
             }
 
             Dictionary<Int32, List<LifecyclePlanner.Segment>> ByRoute =
@@ -65,31 +69,39 @@ namespace HaulBuilder
             }
 
             Double TotalM = 0.0;
-            Double MaxM = 0.0;
+            Double MaxGapM = 0.0;
+            Double MaxHaulM = 0.0;
             foreach (List<LifecyclePlanner.Segment> Group in ByRoute.Values)
             {
-                Double HaulM = OneHaul(Group);
+                (Double HaulM, Double GapM) = OneHaul(Group);
                 TotalM += HaulM;
-                if (HaulM > MaxM)
+                if (GapM > MaxGapM)
                 {
-                    MaxM = HaulM;
+                    MaxGapM = GapM;
+                }
+
+                // The cap is one hop. The haul total is reported beside it, not used as the cap.
+                if (HaulM > MaxHaulM)
+                {
+                    MaxHaulM = HaulM;
                 }
             }
 
-            return (TotalM, MaxM);
+            return (TotalM, MaxGapM, MaxHaulM);
         }
 
         /// <summary>
         /// Blade-up metres between the cut pieces of one haul.
         /// </summary>
         /// <param name="Segments">That haul's segments, in drive order.</param>
-        /// <returns>The metres. Zero when the haul has one cut piece.</returns>
-        private static Double OneHaul
+        /// <returns>The sum of the hops, and the longest one hop. Both are zero when the haul has one cut piece.</returns>
+        private static (Double SumM, Double MaxGapM) OneHaul
             (
             List<LifecyclePlanner.Segment> Segments
             )
         {
             Double HaulM = 0.0;
+            Double MaxGapM = 0.0;
             Double PendingM = 0.0;
             Boolean AfterCut = false;
             foreach (LifecyclePlanner.Segment Segment in Segments)
@@ -100,6 +112,10 @@ namespace HaulBuilder
                     if (AfterCut)
                     {
                         HaulM += PendingM;
+                        if (PendingM > MaxGapM)
+                        {
+                            MaxGapM = PendingM;
+                        }
                     }
 
                     PendingM = 0.0;
@@ -119,7 +135,7 @@ namespace HaulBuilder
                 }
             }
 
-            return HaulM;
+            return (HaulM, MaxGapM);
         }
 
         /// <summary>

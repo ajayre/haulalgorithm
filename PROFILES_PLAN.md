@@ -90,3 +90,7 @@ T05 `MinTripLoadPct` publish floor + `ResidueSweep`
 T06 `MaxBladeUpTransitM` (growth-time only)
 T07 `LineupMode = Join1m` — test on both profiles
 T08 `PlanProfile` presets + predicted-surface export; Area C Intermediate acceptance run
+
+## Roles (standing rule, from Andy)
+The architect (Claude) decides every algorithm change and fix. The implementer (Grok) measures, implements exactly the decided changes, runs builds and tests, and reports. If the implementer's evidence points to a different fix, it reports it as a question for the architect and does not implement it.
+

@@ -732,6 +732,7 @@ namespace HaulBuilder
             Double Load = Seed.LoadBcy;
             Double EndX = Seed.EndX;
             Double EndY = Seed.EndY;
+            List<((Int32 Bx, Int32 By) Cell, Double DepthM)> PreviousCut = Seed.Cut;
             Double UsedM = 0.0;
             Double Carry = SmallLoadRules.CARRY_LOAD_FRACTION * BowlBcy;
             Int32 FragmentCap = Math.Max(1, SmallLoadRules.MaxFragmentsPerTrip);
@@ -793,15 +794,16 @@ namespace HaulBuilder
                     continue;
                 }
 
-                // Off skips this, so the fragment is added exactly as it is today.
+                // The time test uses the straight gap. The cap uses the path the blade-up drive will take.
                 if (SmallLoadRules.MaxBladeUpTransitM > 0.0)
                 {
-                    if (!BladeUpCap.Allows(UsedM, ExtraM))
+                    Double DrivenM = BladeUpCap.DrivenBetweenCells(Grid, PreviousCut, Candidate.Cut);
+                    if (!BladeUpCap.Allows(UsedM, DrivenM))
                     {
                         continue;
                     }
 
-                    UsedM += ExtraM;
+                    UsedM += DrivenM;
                 }
 
                 Candidate.Used = true;
@@ -809,6 +811,7 @@ namespace HaulBuilder
                 Load += Candidate.LoadBcy;
                 EndX = Candidate.EndX;
                 EndY = Candidate.EndY;
+                PreviousCut = Candidate.Cut;
             }
 
             if ((Members.Count == 1) && (Seed.Source != null))
@@ -1776,6 +1779,7 @@ namespace HaulBuilder
             Double Load = Seed.LoadBcy;
             Double EndX = Seed.EndX;
             Double EndY = Seed.EndY;
+            List<((Int32 Bx, Int32 By) Cell, Double DepthM)> PreviousCells = Seed.Cells;
             Double UsedM = 0.0;
             Double Carry = SmallLoadRules.CARRY_LOAD_FRACTION * BowlBcy;
             Int32 FragmentCap = Math.Max(1, SmallLoadRules.MaxFragmentsPerTrip);
@@ -1822,15 +1826,16 @@ namespace HaulBuilder
                     continue;
                 }
 
-                // Off skips this, so the piece is added exactly as it is today.
+                // The time test uses the straight gap. The cap uses the path the blade-up drive will take.
                 if (SmallLoadRules.MaxBladeUpTransitM > 0.0)
                 {
-                    if (!BladeUpCap.Allows(UsedM, ExtraM))
+                    Double DrivenM = BladeUpCap.DrivenBetweenCells(Grid, PreviousCells, Candidate.Cells);
+                    if (!BladeUpCap.Allows(UsedM, DrivenM))
                     {
                         continue;
                     }
 
-                    UsedM += ExtraM;
+                    UsedM += DrivenM;
                 }
 
                 Candidate.Used = true;
@@ -1838,6 +1843,7 @@ namespace HaulBuilder
                 Load += Candidate.LoadBcy;
                 EndX = Candidate.EndX;
                 EndY = Candidate.EndY;
+                PreviousCells = Candidate.Cells;
             }
 
             return Group;

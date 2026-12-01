@@ -864,10 +864,11 @@ namespace HaulBuilder
             {
                 Result.Messages.Add(String.Format(
                     CultureInfo.InvariantCulture,
-                    "Blade-up cap {0:F0} m. Driven blade-up between cut pieces {1:F1} m, longest haul {2:F1} m. Pieces declined {3}.",
+                    "Blade-up cap {0:F0} m. Longest single driven gap {1:F1} m, longest per-haul total {2:F1} m, total driven blade-up {3:F1} m. Pieces declined {4}.",
                     Opt.MaxBladeUpTransitM,
-                    Result.BladeUpTotalM,
                     Result.BladeUpMaxM,
+                    Result.BladeUpHaulMaxM,
+                    Result.BladeUpTotalM,
                     Result.PiecesDeclinedByCap));
             }
 
@@ -1597,8 +1598,14 @@ namespace HaulBuilder
                 ? Options.MinimumTurningDiameterFt
                 : Constants.DEFAULT_TURNING_CIRCLE_FT;
             Double RadiusM = DiameterFt * Constants.HALF_SCALE * Constants.FEET_TO_METERS;
-            List<DrivabilityIssue> Issues = DrivabilityCheck.Check(Result.LifecycleGuidance, RadiusM);
+            DrivabilityCheck.CurveInspection Curves =
+                DrivabilityCheck.Inspect(Result.LifecycleGuidance, RadiusM);
+            List<DrivabilityIssue> Issues = Curves.Issues;
             Result.DrivabilityIssues = Issues;
+            Result.WindowMinimumRadiusM = Curves.MinimumRadiusM;
+            // Every connector the published guidance drives, including a Current lineup
+            // the join repair left in place. A rebuilt connector is not a special case.
+            LeaveFieldMeasure.NoteLifecycle(Result.Grid, Result.LifecycleGuidance?.Segments);
             Result.LeaveField = LeaveFieldMeasure.CurrentReport;
             List<LifecyclePlanner.Segment>? Forbidden = Result.LifecycleGuidance?.LeavingForbiddenSegments;
             if (Forbidden != null)

@@ -281,10 +281,22 @@ namespace HaulBuilder
                 return false;
             }
 
-            // The cap is judged before the lane is taken. Zero skips this and the turn is unchanged.
+            // The cap is the path the tractor drives onto the next lane, lineups included.
+            // A straight cell hop is shorter than that path. Zero skips this and the turn is unchanged.
             if (SmallLoadRules.MaxBladeUpTransitM > 0.0)
             {
-                Double GapM = BestDist * Grid.GridSizeM;
+                Double FromX = Grid.MinX + (X * Grid.GridSizeM);
+                Double FromY = Grid.MinY + (Y * Grid.GridSizeM);
+                (Double X, Double Y) Landing = Grid.CellCenterXy(LandBx, LandBy);
+                Double GapM = BladeUpCap.DrivenMetres(
+                    FromX,
+                    FromY,
+                    Hx,
+                    Hy,
+                    Landing.X,
+                    Landing.Y,
+                    -Hx,
+                    -Hy);
                 if (!BladeUpCap.Allows(BladeUpM, GapM, CountDecline))
                 {
                     return false;

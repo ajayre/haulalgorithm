@@ -137,6 +137,44 @@ namespace HaulBuilder.Tests
             return MakeGrid(20.0, 50, 40);
         }
 
+        /// <summary>
+        /// A connector the join repair did not rebuild still counts when it leaves the mask.
+        /// A cut on the same centreline does not. That is the Current lineup path.
+        /// </summary>
+        [Fact]
+        public void NoteLifecycle_CountsEveryLeavingConnector
+            (
+            )
+        {
+            Grid Field = MakeGrid();
+            LifecyclePlanner.Segment Transit = new LifecyclePlanner.Segment(
+                LifecyclePlanner.Phase.Transit,
+                false,
+                new List<(Double X, Double Y)>
+                {
+                    (10.0, 10.0),
+                    (-10.0, 10.0),
+                });
+            Transit.RouteNumber = 4;
+            LifecyclePlanner.Segment Cut = new LifecyclePlanner.Segment(
+                LifecyclePlanner.Phase.Cut,
+                true,
+                new List<(Double X, Double Y)>
+                {
+                    (10.0, 10.0),
+                    (-10.0, 10.0),
+                });
+            Cut.RouteNumber = 4;
+            LeaveFieldMeasure.Begin();
+            LeaveFieldMeasure.NoteLifecycle(
+                Field,
+                new List<LifecyclePlanner.Segment> { Transit, Cut });
+
+            Assert.Equal(1, LeaveFieldMeasure.CurrentReport.ConnectorCount);
+            Assert.True(LeaveFieldMeasure.CurrentReport.OutsideMetres > 0.0);
+            Assert.Equal(4, LeaveFieldMeasure.CurrentReport.FarthestRoute);
+        }
+
         /// <summary>Creates an all-valid field of the given cell size.</summary>
         /// <param name="GridM">Cell size in metres.</param>
         /// <param name="Width">Cells across.</param>
