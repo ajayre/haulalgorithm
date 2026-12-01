@@ -405,6 +405,14 @@ namespace HaulBuilder
         /// Used only when <see cref="EnableDebugTrace"/> is true. The parent folder is created
         /// if it does not exist. An empty path is rejected when the trace is on.
         /// </summary>
-        public String DebugTracePath { get; set; }
+        public String DebugTracePath { get; set; } = String.Empty;
+
+        /// <summary>
+        /// Gets or sets an optional AGD path for the planned end surface.
+        /// Empty means the run does not write that file. The planner does not read it.
+        /// The file is written when the run leaves, including a run that throws after the hauls exist,
+        /// so the surface those hauls reached is not discarded with the exception.
+        /// </summary>
+        public String PredictedSurfaceAgdPath { get; set; } = String.Empty;
     }
 }

@@ -1,0 +1,586 @@
+using System.Globalization;
+using System.Text;
+
+namespace HaulBuilder
+{
+    /// <summary>
+    /// Deviation of the planned end surface from the design, and a roughness of that deviation.
+    /// Built from the published hauls. Planning does not read it.
+    /// </summary>
+    public sealed class EndSurfaceReport
+    {
+        /// <summary>
+        /// Absolute deviation at or under this, in millimetres, is treated as on grade.
+        /// It matches the slack the road finish check already ignores.
+        /// </summary>
+        private const Double ON_GRADE_MM = 0.000001;
+
+        /// <summary>Second band the task asks to count, in millimetres.</summary>
+        private const Double BAND_25_MM = 25.0;
+
+        /// <summary>Third band the task asks to count, in millimetres. This is also the default depth cap.</summary>
+        private const Double BAND_61_MM = 61.0;
+
+        /// <summary>
+        /// Initializes a report. Callers use Measure.
+        /// </summary>
+        private EndSurfaceReport
+            (
+            )
+        {
+        }
+
+        /// <summary>Gets how many valid cells were scored.</summary>
+        public Int32 ValidCells { get; private set; }
+
+        /// <summary>Gets cells whose absolute deviation is inside the on-grade slack.</summary>
+        public Int32 OnGradeCells { get; private set; }
+
+        /// <summary>Gets the root-mean-square deviation, in millimetres.</summary>
+        public Double RmsDeviationMm { get; private set; }
+
+        /// <summary>Gets the largest absolute deviation, in millimetres.</summary>
+        public Double MaxAbsDeviationMm { get; private set; }
+
+        /// <summary>
+        /// Gets the roughness, in millimetres.
+        /// Root-mean-square of the deviation difference across each shared edge of two valid cells.
+        /// Each edge is counted once.
+        /// </summary>
+        public Double RoughnessMm { get; private set; }
+
+        /// <summary>Gets how many edges were used for <see cref="RoughnessMm"/>.</summary>
+        public Int32 NeighborPairs { get; private set; }
+
+        /// <summary>Gets cells with absolute deviation greater than the finish tolerance.</summary>
+        public Int32 CellsBeyondTolerance { get; private set; }
+
+        /// <summary>Gets cells with absolute deviation greater than 25 mm.</summary>
+        public Int32 CellsBeyond25Mm { get; private set; }
+
+        /// <summary>Gets cells with absolute deviation greater than 61 mm.</summary>
+        public Int32 CellsBeyond61Mm { get; private set; }
+
+        /// <summary>
+        /// Gets the bank volume of cells beyond the finish tolerance, in BCY.
+        /// Volume is the absolute elevation error times the cell area.
+        /// </summary>
+        public Double ResidueBeyondToleranceBcy { get; private set; }
+
+        /// <summary>Gets cells counted in <see cref="ResidueBeyondToleranceBcy"/>. Same as <see cref="CellsBeyondTolerance"/>.</summary>
+        public Int32 ResidueBeyondToleranceCells { get; private set; }
+
+        /// <summary>
+        /// Gets the bank volume still off grade but inside the finish tolerance, in BCY.
+        /// That remainder is land-plane work.
+        /// </summary>
+        public Double LandPlaneBcy { get; private set; }
+
+        /// <summary>Gets cells counted in <see cref="LandPlaneBcy"/>.</summary>
+        public Int32 LandPlaneCells { get; private set; }
+
+        /// <summary>Gets the sum of published cut-cell volumes, in bank cubic yards.</summary>
+        public Double CutBcy { get; private set; }
+
+        /// <summary>Gets the sum of published fill-cell volumes, in bank cubic yards. This is the elevation placed, not loose volume.</summary>
+        public Double DumpedBcy { get; private set; }
+
+        /// <summary>Gets the mean of each haul's load as a percent of the bowl. Zero when the bowl is not positive.</summary>
+        public Double MeanLoadPercent { get; private set; }
+
+        /// <summary>Gets hauls that cut at least one cell and dump on none.</summary>
+        public Int32 HaulsWithCutAndNoDump { get; private set; }
+
+        /// <summary>
+        /// Stores <see cref="HaulBuilderResult.EndSurface"/>.
+        /// A run with no grid leaves the report null.
+        /// </summary>
+        /// <param name="Result">Finished or failed run. Not null.</param>
+        public static void Attach
+            (
+            HaulBuilderResult Result
+            )
+        {
+            if (Result == null)
+            {
+                throw new ArgumentNullException(nameof(Result));
+            }
+
+            if (Result.Grid == null)
+            {
+                Result.EndSurface = null;
+                return;
+            }
+
+            Double Bowl = BowlBcy(Result.Options);
+            Double Tolerance = Result.Options?.ToleranceMm ?? 0.0;
+            Result.EndSurface = Measure(
+                Result.Grid,
+                Result.Route?.OrderedPasses,
+                Tolerance,
+                Bowl,
+                Result.RoadPads);
+        }
+
+        /// <summary>
+        /// Scores one grid. Passes are optional: with none, the score is the survey against the design.
+        /// </summary>
+        /// <param name="Grid">Survey in <see cref="Grid.Existing"/> and design in <see cref="Grid.Target"/>.</param>
+        /// <param name="Passes">Published hauls. Null means the survey is the end surface.</param>
+        /// <param name="ToleranceMm">Finish tolerance in millimetres.</param>
+        /// <param name="BowlBcy">Bowl capacity in bank cubic yards, for the mean load. Zero skips the percent.</param>
+        /// <returns>The deviation report.</returns>
+        public static EndSurfaceReport Measure
+            (
+            Grid Grid,
+            IReadOnlyList<Pass>? Passes,
+            Double ToleranceMm,
+            Double BowlBcy
+            )
+        {
+            return Measure(Grid, Passes, ToleranceMm, BowlBcy, Roads: null);
+        }
+
+        /// <summary>
+        /// Scores one grid, including road-stage blade moves when a road surface is supplied.
+        /// The blade lists are not scraper hauls. The road finish check applies them after the hauls.
+        /// </summary>
+        /// <param name="Grid">Survey and design.</param>
+        /// <param name="Passes">Published hauls.</param>
+        /// <param name="ToleranceMm">Finish tolerance in millimetres.</param>
+        /// <param name="BowlBcy">Bowl capacity in bank cubic yards.</param>
+        /// <param name="Roads">Road surface whose blade moves belong on the end surface. Null when the run built no road.</param>
+        /// <returns>The deviation report.</returns>
+        internal static EndSurfaceReport Measure
+            (
+            Grid Grid,
+            IReadOnlyList<Pass>? Passes,
+            Double ToleranceMm,
+            Double BowlBcy,
+            RoadPadSurface? Roads
+            )
+        {
+            if (Grid == null)
+            {
+                throw new ArgumentNullException(nameof(Grid));
+            }
+
+            Double[,] End = Replay(Grid, Passes, Roads);
+            EndSurfaceReport Report = new EndSurfaceReport();
+            AccumulateHauls(Report, Grid, Passes, BowlBcy);
+            AccumulateSurface(Report, Grid, End, ToleranceMm);
+            return Report;
+        }
+
+        /// <summary>
+        /// Writes the planned end surface as an AGD.
+        /// Benchmark rows are copied from the source file. Then one 3GRD row per valid cell.
+        /// Existing is the planned elevation. Proposed is the design. Cut-fill is proposed minus existing.
+        /// </summary>
+        /// <param name="Result">Run whose grid and published hauls are written. The grid is not changed.</param>
+        /// <param name="DestinationPath">AGD file to create. The parent folder is created.</param>
+        public static void WriteAgd
+            (
+            HaulBuilderResult Result,
+            String DestinationPath
+            )
+        {
+            if (Result == null)
+            {
+                throw new ArgumentNullException(nameof(Result));
+            }
+
+            if (Result.Grid == null)
+            {
+                throw new InvalidOperationException("The run has no grid, so the end surface cannot be written.");
+            }
+
+            if (String.IsNullOrWhiteSpace(DestinationPath))
+            {
+                throw new ArgumentException("The predicted AGD path is required.", nameof(DestinationPath));
+            }
+
+            String? SourcePath = Result.Options?.AgdPath;
+            if (String.IsNullOrWhiteSpace(SourcePath) || !File.Exists(SourcePath))
+            {
+                throw new InvalidOperationException("The source AGD is required so benchmark rows can be copied.");
+            }
+
+            Grid Grid = Result.Grid;
+            Double[,] End = Replay(Grid, Result.Route?.OrderedPasses, Result.RoadPads);
+            String[] Source = File.ReadAllLines(SourcePath);
+            String Header = (Source.Length > 0)
+                ? Source[0]
+                : "Latitude (deg), Longitude (deg), Elevation Existing(m), Elevation Proposed(m), CutFill(m), Code, Comments";
+            List<String> Lines = new List<String>
+            {
+                Header,
+            };
+            for (Int32 Row = 1; Row < Source.Length; Row += 1)
+            {
+                // Benchmarks stay in the source's own words so a surveyor can still find them.
+                if (IsBenchmark(Source[Row]))
+                {
+                    Lines.Add(Source[Row]);
+                }
+            }
+
+            for (Int32 By = 0; By < Grid.Height; By += 1)
+            {
+                for (Int32 Bx = 0; Bx < Grid.Width; Bx += 1)
+                {
+                    if (!Grid.Valid[By, Bx])
+                    {
+                        continue;
+                    }
+
+                    Double Planned = End[By, Bx];
+                    Double Design = Grid.Target[By, Bx];
+                    if (Double.IsNaN(Planned) || Double.IsNaN(Design))
+                    {
+                        continue;
+                    }
+
+                    (Double Lat, Double Lon) Geographic = Agd.LatLonFromUtm(
+                        Grid.CenterX[By, Bx],
+                        Grid.CenterY[By, Bx],
+                        Grid.Zone,
+                        Grid.IsNorthern);
+                    Double CutFill = Design - Planned;
+                    Lines.Add(String.Format(
+                        CultureInfo.InvariantCulture,
+                        "{0:0.00000000}, {1:0.00000000}, {2:0.000000}, {3:0.000000}, {4:0.000000}, 3GRD, ",
+                        Geographic.Lat,
+                        Geographic.Lon,
+                        Planned,
+                        Design,
+                        CutFill));
+                }
+            }
+
+            String? Folder = Path.GetDirectoryName(Path.GetFullPath(DestinationPath));
+            if (!String.IsNullOrEmpty(Folder))
+            {
+                Directory.CreateDirectory(Folder);
+            }
+
+            File.WriteAllLines(DestinationPath, Lines, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        }
+
+        /// <summary>
+        /// Copies the survey and applies published cuts, fills, and any road blade moves.
+        /// Cut lowers the ground. Fill raises it. The survey grid is not written.
+        /// </summary>
+        /// <param name="Grid">Survey elevations.</param>
+        /// <param name="Passes">Published hauls. Null applies nothing.</param>
+        /// <param name="Roads">Blade moves applied after the hauls. Null applies none.</param>
+        /// <returns>Planned end elevation, same shape as the survey.</returns>
+        private static Double[,] Replay
+            (
+            Grid Grid,
+            IReadOnlyList<Pass>? Passes,
+            RoadPadSurface? Roads
+            )
+        {
+            Double[,] End = (Double[,])Grid.Existing.Clone();
+            if (Passes != null)
+            {
+                for (Int32 Index = 0; Index < Passes.Count; Index += 1)
+                {
+                    Pass? Trip = Passes[Index];
+                    if (Trip == null)
+                    {
+                        continue;
+                    }
+
+                    Apply(End, Grid, Trip.CutCells, -1.0);
+                    Apply(End, Grid, Trip.FillCells, 1.0);
+                }
+            }
+
+            if (Roads != null)
+            {
+                Apply(End, Grid, Roads.BladeCuts, -1.0);
+                Apply(End, Grid, Roads.BladeFills, 1.0);
+            }
+
+            return End;
+        }
+
+        /// <summary>
+        /// Adds a signed depth onto cells that sit on the grid and have a number.
+        /// </summary>
+        /// <param name="End">Elevation being updated.</param>
+        /// <param name="Grid">Grid size used to reject a cell outside the array.</param>
+        /// <param name="Cells">Cells and depths. Null is ignored.</param>
+        /// <param name="Sign">-1 for cut, +1 for fill.</param>
+        private static void Apply
+            (
+            Double[,] End,
+            Grid Grid,
+            List<((Int32 Bx, Int32 By) Cell, Double DepthM)>? Cells,
+            Double Sign
+            )
+        {
+            if (Cells == null)
+            {
+                return;
+            }
+
+            for (Int32 Index = 0; Index < Cells.Count; Index += 1)
+            {
+                ((Int32 Bx, Int32 By) Cell, Double DepthM) Entry = Cells[Index];
+                if ((Entry.Cell.Bx < 0)
+                    || (Entry.Cell.By < 0)
+                    || (Entry.Cell.Bx >= Grid.Width)
+                    || (Entry.Cell.By >= Grid.Height))
+                {
+                    continue;
+                }
+
+                Double Elevation = End[Entry.Cell.By, Entry.Cell.Bx];
+                if (Double.IsNaN(Elevation) || Double.IsNaN(Entry.DepthM))
+                {
+                    continue;
+                }
+
+                End[Entry.Cell.By, Entry.Cell.Bx] = Elevation + (Sign * Entry.DepthM);
+            }
+        }
+
+        /// <summary>
+        /// Sums haul volumes and the mean load. This does not touch the surface.
+        /// </summary>
+        /// <param name="Report">Report being filled.</param>
+        /// <param name="Grid">Cell area.</param>
+        /// <param name="Passes">Published hauls.</param>
+        /// <param name="Bowl">Bowl in bank cubic yards.</param>
+        private static void AccumulateHauls
+            (
+            EndSurfaceReport Report,
+            Grid Grid,
+            IReadOnlyList<Pass>? Passes,
+            Double Bowl
+            )
+        {
+            if ((Passes == null) || (Passes.Count == 0))
+            {
+                return;
+            }
+
+            Double AreaFactor = Grid.AreaM2 * Constants.M3_TO_CY;
+            Double LoadSum = 0.0;
+            Int32 LoadCount = 0;
+            for (Int32 Index = 0; Index < Passes.Count; Index += 1)
+            {
+                Pass? Trip = Passes[Index];
+                if (Trip == null)
+                {
+                    continue;
+                }
+
+                Report.CutBcy += Volume(Trip.CutCells, AreaFactor);
+                Report.DumpedBcy += Volume(Trip.FillCells, AreaFactor);
+                Int32 Cuts = Trip.CutCells?.Count ?? 0;
+                Int32 Fills = Trip.FillCells?.Count ?? 0;
+                if ((Cuts > 0) && (Fills == 0))
+                {
+                    Report.HaulsWithCutAndNoDump += 1;
+                }
+
+                if (Bowl > 0.0)
+                {
+                    LoadSum += 100.0 * Trip.LoadBcy / Bowl;
+                    LoadCount += 1;
+                }
+            }
+
+            if (LoadCount > 0)
+            {
+                Report.MeanLoadPercent = LoadSum / LoadCount;
+            }
+        }
+
+        /// <summary>
+        /// Scores every valid cell and each edge to the east and to the north.
+        /// Deviation is planned elevation minus the design target, in millimetres.
+        /// </summary>
+        /// <param name="Report">Report being filled.</param>
+        /// <param name="Grid">Validity mask and the design target.</param>
+        /// <param name="End">Planned end elevation.</param>
+        /// <param name="ToleranceMm">Finish tolerance in millimetres.</param>
+        private static void AccumulateSurface
+            (
+            EndSurfaceReport Report,
+            Grid Grid,
+            Double[,] End,
+            Double ToleranceMm
+            )
+        {
+            Double SumSq = 0.0;
+            Double EdgeSq = 0.0;
+            Int32 Edges = 0;
+            Double MaxAbs = 0.0;
+            Double CellBcyPerMetre = Grid.AreaM2 * Constants.M3_TO_CY;
+            Double[] RowMm = new Double[Grid.Width];
+            Boolean[] RowOk = new Boolean[Grid.Width];
+            Double[] PreviousMm = new Double[Grid.Width];
+            Boolean[] PreviousOk = new Boolean[Grid.Width];
+
+            for (Int32 By = 0; By < Grid.Height; By += 1)
+            {
+                Array.Clear(RowOk);
+                for (Int32 Bx = 0; Bx < Grid.Width; Bx += 1)
+                {
+                    if (!Grid.Valid[By, Bx])
+                    {
+                        continue;
+                    }
+
+                    Double Planned = End[By, Bx];
+                    Double Design = Grid.Target[By, Bx];
+                    if (Double.IsNaN(Planned) || Double.IsNaN(Design))
+                    {
+                        continue;
+                    }
+
+                    Double Mm = (Planned - Design) * Constants.MILLIMETERS_PER_METER;
+                    Double Abs = Math.Abs(Mm);
+                    Report.ValidCells += 1;
+                    SumSq += Mm * Mm;
+                    if (Abs > MaxAbs)
+                    {
+                        MaxAbs = Abs;
+                    }
+
+                    // A cell inside the tolerance is done for the scraper. What remains is the land plane.
+                    if (Abs <= ON_GRADE_MM)
+                    {
+                        Report.OnGradeCells += 1;
+                    }
+                    else if (Abs > ToleranceMm)
+                    {
+                        Report.CellsBeyondTolerance += 1;
+                        Report.ResidueBeyondToleranceCells += 1;
+                        Report.ResidueBeyondToleranceBcy += (Abs / Constants.MILLIMETERS_PER_METER) * CellBcyPerMetre;
+                    }
+                    else
+                    {
+                        Report.LandPlaneCells += 1;
+                        Report.LandPlaneBcy += (Abs / Constants.MILLIMETERS_PER_METER) * CellBcyPerMetre;
+                    }
+
+                    if (Abs > BAND_25_MM)
+                    {
+                        Report.CellsBeyond25Mm += 1;
+                    }
+
+                    if (Abs > BAND_61_MM)
+                    {
+                        Report.CellsBeyond61Mm += 1;
+                    }
+
+                    RowMm[Bx] = Mm;
+                    RowOk[Bx] = true;
+                    if ((Bx > 0) && RowOk[Bx - 1])
+                    {
+                        Double Diff = Mm - RowMm[Bx - 1];
+                        EdgeSq += Diff * Diff;
+                        Edges += 1;
+                    }
+
+                    if (PreviousOk[Bx])
+                    {
+                        Double Diff = Mm - PreviousMm[Bx];
+                        EdgeSq += Diff * Diff;
+                        Edges += 1;
+                    }
+                }
+
+                Double[] SwapMm = PreviousMm;
+                Boolean[] SwapOk = PreviousOk;
+                PreviousMm = RowMm;
+                PreviousOk = RowOk;
+                RowMm = SwapMm;
+                RowOk = SwapOk;
+            }
+
+            Report.MaxAbsDeviationMm = MaxAbs;
+            Report.NeighborPairs = Edges;
+            if (Report.ValidCells > 0)
+            {
+                Report.RmsDeviationMm = Math.Sqrt(SumSq / Report.ValidCells);
+            }
+
+            if (Edges > 0)
+            {
+                Report.RoughnessMm = Math.Sqrt(EdgeSq / Edges);
+            }
+        }
+
+        /// <summary>Sums bank volume of a cell list.</summary>
+        /// <param name="Cells">Cells and depths. Null is zero.</param>
+        /// <param name="AreaFactor">Bank cubic yards per metre of depth.</param>
+        /// <returns>Volume in bank cubic yards.</returns>
+        private static Double Volume
+            (
+            List<((Int32 Bx, Int32 By) Cell, Double DepthM)>? Cells,
+            Double AreaFactor
+            )
+        {
+            if (Cells == null)
+            {
+                return 0.0;
+            }
+
+            Double Sum = 0.0;
+            for (Int32 Index = 0; Index < Cells.Count; Index += 1)
+            {
+                Sum += Cells[Index].DepthM * AreaFactor;
+            }
+
+            return Sum;
+        }
+
+        /// <summary>Bowl capacity from the run options, or zero when swell is not usable.</summary>
+        /// <param name="Options">Options that carry capacity and swell. Null returns zero.</param>
+        /// <returns>Bank cubic yards.</returns>
+        private static Double BowlBcy
+            (
+            HaulBuilderOptions? Options
+            )
+        {
+            if ((Options == null) || (Options.SwellFactor <= 0.0) || !Double.IsFinite(Options.SwellFactor))
+            {
+                return 0.0;
+            }
+
+            return Options.ScraperCapacityLcy / Options.SwellFactor;
+        }
+
+        /// <summary>
+        /// True when the AGD code column is a benchmark, using the same letters as the parser.
+        /// </summary>
+        /// <param name="Line">One source row, not the header.</param>
+        /// <returns>True for a benchmark row.</returns>
+        private static Boolean IsBenchmark
+            (
+            String Line
+            )
+        {
+            if (String.IsNullOrWhiteSpace(Line))
+            {
+                return false;
+            }
+
+            String[] Parts = Line.Split(',');
+            if (Parts.Length <= 5)
+            {
+                return false;
+            }
+
+            String Code = Parts[5].Trim().ToUpperInvariant();
+            return Code.Contains("MB", StringComparison.Ordinal) || Code.Contains("BM", StringComparison.Ordinal);
+        }
+    }
+}

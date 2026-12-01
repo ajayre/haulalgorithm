@@ -73,6 +73,26 @@ namespace HaulBuilder
             finally
             {
                 TraceClock.Stop();
+                try
+                {
+                    // These figures are not read by the search. On a run that throws
+                    // before bowl close, the fingerprint is the haul list at the throw.
+                    PlanFingerprint.Attach(Result);
+                    EndSurfaceReport.Attach(Result);
+                    if (!String.IsNullOrWhiteSpace(Opt.PredictedSurfaceAgdPath))
+                    {
+                        EndSurfaceReport.WriteAgd(Result, Opt.PredictedSurfaceAgdPath);
+                    }
+                }
+                catch (Exception ReportError)
+                {
+                    Result.Messages.Add(
+                        "Plan report was not built: "
+                        + ReportError.GetType().Name
+                        + ": "
+                        + ReportError.Message);
+                }
+
                 if (Opt.EnableDebugTrace)
                 {
                     try
@@ -4036,6 +4056,7 @@ namespace HaulBuilder
                 RandomSeed = Options.RandomSeed,
                 EnableDebugTrace = Options.EnableDebugTrace,
                 DebugTracePath = Options.DebugTracePath,
+                PredictedSurfaceAgdPath = Options.PredictedSurfaceAgdPath,
                 RoadNrcsMinRoadbedFt = Options.RoadNrcsMinRoadbedFt,
                 RoadMinLanes = Options.RoadMinLanes,
                 RoadHeightFt = Options.RoadHeightFt,

@@ -1,0 +1,721 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+using HaulBuilder;
+
+namespace ProfileReport
+{
+    /// <summary>
+    /// Runs one reference field, or merges those runs into the baseline file.
+    /// Planning options stay at the library defaults except the debug trace and, for the cross-road field, the road.
+    /// </summary>
+    internal static class Program
+    {
+        /// <summary>
+        /// Dispatches <c>run</c> or <c>baseline</c>.
+        /// </summary>
+        /// <param name="Args">Command and flags.</param>
+        /// <returns>Zero on success, 1 on a failed run, 2 when two fingerprints differ.</returns>
+        private static Int32 Main
+            (
+            String[] Args
+            )
+        {
+            if ((Args.Length == 0) || String.Equals(Args[0], "run", StringComparison.OrdinalIgnoreCase))
+            {
+                return Run(Args.Skip(1).ToArray());
+            }
+
+            if (String.Equals(Args[0], "baseline", StringComparison.OrdinalIgnoreCase))
+            {
+                return Baseline(Args.Skip(1).ToArray());
+            }
+
+            Console.Error.WriteLine("Use: ProfileReport run --name <field> --agd <path> --out <dir> [--east-road] [--expect <summary.json>]");
+            Console.Error.WriteLine("  or: ProfileReport baseline --out <baseline.json> --shop2 <summary> --shop2-repeat <summary> --area-b <summary> --cross-road <summary> --area-c <summary>");
+            return 1;
+        }
+
+        /// <summary>
+        /// Plans one field and writes the trace, the predicted surface, stats, and summary.json.
+        /// </summary>
+        /// <param name="Args">Flags after the run command.</param>
+        /// <returns>Zero, 1, or 2.</returns>
+        private static Int32 Run
+            (
+            String[] Args
+            )
+        {
+            String Name = Required(Args, "--name");
+            String Agd = Path.GetFullPath(Required(Args, "--agd"));
+            String OutDir = Path.GetFullPath(Required(Args, "--out"));
+            Boolean EastRoad = Has(Args, "--east-road");
+            String? Expect = Optional(Args, "--expect");
+            if (!File.Exists(Agd))
+            {
+                Console.Error.WriteLine("AGD not found: " + Agd);
+                return 1;
+            }
+
+            Directory.CreateDirectory(OutDir);
+            HaulBuilderOptions Options = new HaulBuilderOptions
+            {
+                AgdPath = Agd,
+                EnableDebugTrace = true,
+                DebugTracePath = Path.Combine(OutDir, "trace.txt"),
+                PredictedSurfaceAgdPath = Path.Combine(OutDir, "predicted.agd"),
+            };
+            if (EastRoad)
+            {
+                EastRoadField.Apply(Options);
+            }
+
+            Console.WriteLine("Running " + Name + " -> " + OutDir);
+            Stopwatch Clock = Stopwatch.StartNew();
+            HaulBuilderResult? Result = null;
+            String? Error = null;
+            try
+            {
+                Result = new HaulBuilderEngine().Run(Options, Progress());
+            }
+            catch (Exception Ex)
+            {
+                Error = Ex.GetType().Name + ": " + Ex.Message;
+                Console.Error.WriteLine(Error);
+            }
+
+            Clock.Stop();
+            FieldSummary Summary = BuildSummary(Name, Agd, OutDir, EastRoad, Result, Error, Clock.Elapsed.TotalSeconds);
+            if (Result == null)
+            {
+                // The engine still writes the trace and the surface file before the exception leaves.
+                FillFromTrace(Summary, Path.Combine(OutDir, "trace.txt"));
+                Summary.PlanNote =
+                    "The run threw before it returned. Hours were not built. "
+                    + "The fingerprint is the haul list at the throw, before bowl close.";
+            }
+
+            if ((Result != null) && (Result.Grid != null))
+            {
+                try
+                {
+                    EndSurfaceReport.WriteAgd(Result, Path.Combine(OutDir, "predicted.agd"));
+                }
+                catch (Exception Ex)
+                {
+                    Summary.PredictedAgdError = Ex.GetType().Name + ": " + Ex.Message;
+                    Console.Error.WriteLine("Predicted AGD was not written: " + Summary.PredictedAgdError);
+                }
+            }
+
+            WriteTexts(OutDir, Result, Summary);
+            String SummaryPath = Path.Combine(OutDir, "summary.json");
+            File.WriteAllText(SummaryPath, JsonSerializer.Serialize(Summary, JsonOptions()), new UTF8Encoding(false));
+            Console.WriteLine(String.Format(
+                CultureInfo.InvariantCulture,
+                "Done {0}. hauls={1} fingerprint={2} roughness={3:F3} mm",
+                Name,
+                Summary.Hauls,
+                Summary.Fingerprint,
+                Summary.RoughnessMm));
+            if (Error != null)
+            {
+                return 1;
+            }
+
+            if (!String.IsNullOrEmpty(Expect))
+            {
+                FieldSummary Other = JsonSerializer.Deserialize<FieldSummary>(File.ReadAllText(Expect), JsonOptions())
+                    ?? throw new InvalidOperationException("Expected summary was empty.");
+                if (!String.Equals(Other.Fingerprint, Summary.Fingerprint, StringComparison.Ordinal))
+                {
+                    Console.Error.WriteLine("Fingerprint mismatch.");
+                    Console.Error.WriteLine("  this:   " + Summary.Fingerprint);
+                    Console.Error.WriteLine("  expect: " + Other.Fingerprint);
+                    return 2;
+                }
+
+                Console.WriteLine("Fingerprint matches " + Expect);
+            }
+
+            return 0;
+        }
+
+        /// <summary>
+        /// Writes baseline.json from the four field summaries and records whether the Shop 2 repeat matched.
+        /// </summary>
+        /// <param name="Args">Flags after the baseline command.</param>
+        /// <returns>Zero when the repeat matches, 2 when it does not.</returns>
+        private static Int32 Baseline
+            (
+            String[] Args
+            )
+        {
+            String Out = Path.GetFullPath(Required(Args, "--out"));
+            FieldSummary Shop2 = ReadSummary(Required(Args, "--shop2"));
+            FieldSummary Repeat = ReadSummary(Required(Args, "--shop2-repeat"));
+            FieldSummary AreaB = ReadSummary(Required(Args, "--area-b"));
+            FieldSummary Cross = ReadSummary(Required(Args, "--cross-road"));
+            FieldSummary AreaC = ReadSummary(Required(Args, "--area-c"));
+            Boolean Match = String.Equals(Shop2.Fingerprint, Repeat.Fingerprint, StringComparison.Ordinal)
+                && !String.IsNullOrEmpty(Shop2.Fingerprint);
+            BaselineFile FileBody = new BaselineFile
+            {
+                BuildCommit = PlanFingerprint.BuildCommit,
+                Shop2Deterministic = Match,
+                Shop2RepeatFingerprint = Repeat.Fingerprint,
+                Fields = new Dictionary<String, FieldSummary>
+                {
+                    ["shop2"] = Shop2,
+                    ["areaB"] = AreaB,
+                    ["crossRoad"] = Cross,
+                    ["areaC"] = AreaC,
+                },
+            };
+            String? Folder = Path.GetDirectoryName(Out);
+            if (!String.IsNullOrEmpty(Folder))
+            {
+                Directory.CreateDirectory(Folder);
+            }
+
+            File.WriteAllText(Out, JsonSerializer.Serialize(FileBody, JsonOptions()), new UTF8Encoding(false));
+            Console.WriteLine("Wrote " + Out + (Match ? " (Shop 2 repeat matches)." : " (Shop 2 repeat does not match)."));
+            return Match ? 0 : 2;
+        }
+
+        /// <summary>Reads one summary.json.</summary>
+        /// <param name="Path">Path of the summary.</param>
+        /// <returns>The summary.</returns>
+        private static FieldSummary ReadSummary
+            (
+            String Path
+            )
+        {
+            return JsonSerializer.Deserialize<FieldSummary>(File.ReadAllText(Path), JsonOptions())
+                ?? throw new InvalidOperationException("Empty summary: " + Path);
+        }
+
+        /// <summary>Copies the result figures into the summary row.</summary>
+        /// <param name="Name">Field key.</param>
+        /// <param name="Agd">Full AGD path.</param>
+        /// <param name="OutDir">Output directory.</param>
+        /// <param name="EastRoad">Whether the east-road placement was applied.</param>
+        /// <param name="Result">Run result, or null when the engine threw before returning.</param>
+        /// <param name="Error">Exception text, or null.</param>
+        /// <param name="WallSeconds">Wall-clock seconds.</param>
+        /// <returns>The summary.</returns>
+        private static FieldSummary BuildSummary
+            (
+            String Name,
+            String Agd,
+            String OutDir,
+            Boolean EastRoad,
+            HaulBuilderResult? Result,
+            String? Error,
+            Double WallSeconds
+            )
+        {
+            FieldSummary Summary = new FieldSummary
+            {
+                Name = Name,
+                AgdPath = Agd,
+                AgdSha256 = File.Exists(Agd) ? PlanFingerprint.HashFile(Agd) : String.Empty,
+                BuildCommit = PlanFingerprint.BuildCommit,
+                OutputDirectory = OutDir,
+                EastRoad = EastRoad,
+                WallClockSeconds = WallSeconds,
+                Error = Error,
+                RoadFinish = EastRoad ? "fail" : "not checked",
+            };
+            if (Result == null)
+            {
+                return Summary;
+            }
+
+            Summary.Fingerprint = Result.PlanFingerprint ?? String.Empty;
+            Summary.Hauls = Result.Route?.OrderedPasses?.Count ?? 0;
+            Summary.DrivabilityWarnings = Result.DrivabilityIssues?.Count ?? 0;
+            if (Result.Metrics != null)
+            {
+                Summary.DeterministicHours = Result.Metrics.DeterministicHours;
+                Summary.ScheduledHours = Result.Metrics.ScheduledHours;
+            }
+
+            if (Result.DieselEstimate != null)
+            {
+                Summary.DieselCost = Result.DieselEstimate.TotalCost;
+                Summary.MeanDieselLoadPercent = Result.DieselEstimate.AverageLoadPercent;
+            }
+
+            EndSurfaceReport? Surface = Result.EndSurface;
+            if (Surface != null)
+            {
+                Summary.MeanLoadPercent = Surface.MeanLoadPercent;
+                Summary.CutBcy = Surface.CutBcy;
+                Summary.DumpedBcy = Surface.DumpedBcy;
+                Summary.ResidueBcy = Surface.ResidueBeyondToleranceBcy;
+                Summary.ResidueCells = Surface.ResidueBeyondToleranceCells;
+                Summary.LandPlaneBcy = Surface.LandPlaneBcy;
+                Summary.LandPlaneCells = Surface.LandPlaneCells;
+                Summary.RoughnessMm = Surface.RoughnessMm;
+                Summary.RmsDeviationMm = Surface.RmsDeviationMm;
+                Summary.MaxAbsDeviationMm = Surface.MaxAbsDeviationMm;
+                Summary.CellsBeyondTolerance = Surface.CellsBeyondTolerance;
+                Summary.CellsBeyond25Mm = Surface.CellsBeyond25Mm;
+                Summary.CellsBeyond61Mm = Surface.CellsBeyond61Mm;
+                Summary.ValidCells = Surface.ValidCells;
+                Summary.HaulsWithCutAndNoDump = Surface.HaulsWithCutAndNoDump;
+            }
+
+            if (EastRoad && (Error == null))
+            {
+                // RequireFinish throws when a pan or field cell misses the tolerance, so a returned run passed.
+                Summary.RoadFinish = "pass";
+            }
+            else if (EastRoad)
+            {
+                Summary.RoadFinish = "fail";
+            }
+
+            return Summary;
+        }
+
+        /// <summary>
+        /// Copies fingerprint and surface figures out of a trace when the engine threw.
+        /// Hours are left at zero: they are built only after guidance returns.
+        /// </summary>
+        /// <param name="Summary">Row to fill. Fingerprint is replaced only when the trace has one.</param>
+        /// <param name="TracePath">Debug trace written by the failed run.</param>
+        private static void FillFromTrace
+            (
+            FieldSummary Summary,
+            String TracePath
+            )
+        {
+            if (!File.Exists(TracePath))
+            {
+                return;
+            }
+
+            foreach (String Line in File.ReadLines(TracePath))
+            {
+                String Trimmed = Line.Trim();
+                if (TryValue(Trimmed, "Plan fingerprint: ", out String Fingerprint)
+                    && !String.Equals(Fingerprint, "not built", StringComparison.Ordinal)
+                    && String.IsNullOrEmpty(Summary.Fingerprint))
+                {
+                    Summary.Fingerprint = Fingerprint;
+                }
+                else if (TryValue(Trimmed, "Published hauls: ", out String Hauls))
+                {
+                    Summary.Hauls = Int32.Parse(Hauls, CultureInfo.InvariantCulture);
+                }
+                else if (TryValue(Trimmed, "End surface cells: ", out String Cells))
+                {
+                    Summary.ValidCells = Int32.Parse(Cells, CultureInfo.InvariantCulture);
+                }
+                else if (TryValue(Trimmed, "RMS deviation: ", out String Rms))
+                {
+                    Summary.RmsDeviationMm = ParseLeadingNumber(Rms);
+                }
+                else if (TryValue(Trimmed, "Max absolute deviation: ", out String MaxAbs))
+                {
+                    Summary.MaxAbsDeviationMm = ParseLeadingNumber(MaxAbs);
+                }
+                else if (TryValue(Trimmed, "Roughness: ", out String Roughness))
+                {
+                    Summary.RoughnessMm = ParseLeadingNumber(Roughness);
+                }
+                else if (TryValue(Trimmed, "Cells beyond tolerance: ", out String Beyond))
+                {
+                    Summary.CellsBeyondTolerance = Int32.Parse(Beyond, CultureInfo.InvariantCulture);
+                }
+                else if (TryValue(Trimmed, "Cells beyond 25 mm: ", out String Beyond25))
+                {
+                    Summary.CellsBeyond25Mm = Int32.Parse(Beyond25, CultureInfo.InvariantCulture);
+                }
+                else if (TryValue(Trimmed, "Cells beyond 61 mm: ", out String Beyond61))
+                {
+                    Summary.CellsBeyond61Mm = Int32.Parse(Beyond61, CultureInfo.InvariantCulture);
+                }
+                else if (TryValue(Trimmed, "Residue beyond tolerance: ", out String Residue))
+                {
+                    Summary.ResidueBcy = ParseLeadingNumber(Residue);
+                    Summary.ResidueCells = ParseTrailingCount(Residue);
+                }
+                else if (TryValue(Trimmed, "Land plane: ", out String LandPlane))
+                {
+                    Summary.LandPlaneBcy = ParseLeadingNumber(LandPlane);
+                    Summary.LandPlaneCells = ParseTrailingCount(LandPlane);
+                }
+                else if (TryValue(Trimmed, "Cut: ", out String Cut))
+                {
+                    Summary.CutBcy = ParseLeadingNumber(Cut);
+                }
+                else if (TryValue(Trimmed, "Dumped: ", out String Dumped))
+                {
+                    Summary.DumpedBcy = ParseLeadingNumber(Dumped);
+                }
+                else if (TryValue(Trimmed, "Mean load: ", out String Load))
+                {
+                    Summary.MeanLoadPercent = ParseLeadingNumber(Load);
+                }
+                else if (TryValue(Trimmed, "Hauls with cut and no dump: ", out String NoDump))
+                {
+                    Summary.HaulsWithCutAndNoDump = Int32.Parse(NoDump, CultureInfo.InvariantCulture);
+                }
+                else if (TryValue(Trimmed, "Drivability warnings: ", out String Drivability))
+                {
+                    Summary.DrivabilityWarnings = Int32.Parse(Drivability, CultureInfo.InvariantCulture);
+                }
+            }
+        }
+
+        /// <summary>Reads the text after a fixed label.</summary>
+        /// <param name="Line">One trimmed trace line.</param>
+        /// <param name="Label">Label including the trailing space.</param>
+        /// <param name="Value">The remainder of the line.</param>
+        /// <returns>True when the line starts with the label.</returns>
+        private static Boolean TryValue
+            (
+            String Line,
+            String Label,
+            out String Value
+            )
+        {
+            if (!Line.StartsWith(Label, StringComparison.Ordinal))
+            {
+                Value = String.Empty;
+                return false;
+            }
+
+            Value = Line.Substring(Label.Length).Trim();
+            return true;
+        }
+
+        /// <summary>Parses the first number on a trace value such as "15.9714 mm".</summary>
+        /// <param name="Text">Value after the label.</param>
+        /// <returns>The number.</returns>
+        private static Double ParseLeadingNumber
+            (
+            String Text
+            )
+        {
+            Int32 End = 0;
+            while ((End < Text.Length) && (Text[End] == '-' || Text[End] == '.' || Char.IsDigit(Text[End])))
+            {
+                End += 1;
+            }
+
+            return Double.Parse(Text.Substring(0, End), CultureInfo.InvariantCulture);
+        }
+
+        /// <summary>Parses the cell count at the end of a "BCY, N cells" value.</summary>
+        /// <param name="Text">Value after the label.</param>
+        /// <returns>The integer before "cells".</returns>
+        private static Int32 ParseTrailingCount
+            (
+            String Text
+            )
+        {
+            Int32 CellsAt = Text.LastIndexOf(" cells", StringComparison.Ordinal);
+            if (CellsAt < 0)
+            {
+                return 0;
+            }
+
+            Int32 Start = Text.LastIndexOf(' ', CellsAt - 1);
+            String Count = Start < 0 ? Text.Substring(0, CellsAt) : Text.Substring(Start + 1, CellsAt - Start - 1);
+            return Int32.Parse(Count, CultureInfo.InvariantCulture);
+        }
+
+        /// <summary>Writes stats.txt and messages.txt beside the summary.</summary>
+        /// <param name="OutDir">Output directory.</param>
+        /// <param name="Result">Run result, or null.</param>
+        /// <param name="Summary">Figures already copied off the result.</param>
+        private static void WriteTexts
+            (
+            String OutDir,
+            HaulBuilderResult? Result,
+            FieldSummary Summary
+            )
+        {
+            StringBuilder Stats = new StringBuilder();
+            Stats.AppendLine("name=" + Summary.Name);
+            Stats.AppendLine("agd=" + Summary.AgdPath);
+            Stats.AppendLine("agd_sha256=" + Summary.AgdSha256);
+            Stats.AppendLine("build_commit=" + Summary.BuildCommit);
+            Stats.AppendLine("fingerprint=" + Summary.Fingerprint);
+            Stats.AppendLine("hauls=" + Summary.Hauls.ToString(CultureInfo.InvariantCulture));
+            Stats.AppendLine("deterministic_hours=" + Summary.DeterministicHours.ToString("0.000", CultureInfo.InvariantCulture));
+            Stats.AppendLine("scheduled_hours=" + Summary.ScheduledHours.ToString("0.000", CultureInfo.InvariantCulture));
+            Stats.AppendLine("diesel_cost=" + (Summary.DieselCost.HasValue ? Summary.DieselCost.Value.ToString("0.00", CultureInfo.InvariantCulture) : "not calculated"));
+            Stats.AppendLine("mean_load_percent=" + Summary.MeanLoadPercent.ToString("0.0", CultureInfo.InvariantCulture));
+            Stats.AppendLine("cut_bcy=" + Summary.CutBcy.ToString("0.000", CultureInfo.InvariantCulture));
+            Stats.AppendLine("dumped_bcy=" + Summary.DumpedBcy.ToString("0.000", CultureInfo.InvariantCulture));
+            Stats.AppendLine("residue_bcy=" + Summary.ResidueBcy.ToString("0.000", CultureInfo.InvariantCulture));
+            Stats.AppendLine("residue_cells=" + Summary.ResidueCells.ToString(CultureInfo.InvariantCulture));
+            Stats.AppendLine("land_plane_bcy=" + Summary.LandPlaneBcy.ToString("0.000", CultureInfo.InvariantCulture));
+            Stats.AppendLine("land_plane_cells=" + Summary.LandPlaneCells.ToString(CultureInfo.InvariantCulture));
+            Stats.AppendLine("roughness_mm=" + Summary.RoughnessMm.ToString("0.000", CultureInfo.InvariantCulture));
+            Stats.AppendLine("rms_deviation_mm=" + Summary.RmsDeviationMm.ToString("0.000", CultureInfo.InvariantCulture));
+            Stats.AppendLine("max_abs_deviation_mm=" + Summary.MaxAbsDeviationMm.ToString("0.000", CultureInfo.InvariantCulture));
+            Stats.AppendLine("cells_beyond_tolerance=" + Summary.CellsBeyondTolerance.ToString(CultureInfo.InvariantCulture));
+            Stats.AppendLine("cells_beyond_25mm=" + Summary.CellsBeyond25Mm.ToString(CultureInfo.InvariantCulture));
+            Stats.AppendLine("cells_beyond_61mm=" + Summary.CellsBeyond61Mm.ToString(CultureInfo.InvariantCulture));
+            Stats.AppendLine("drivability_warnings=" + Summary.DrivabilityWarnings.ToString(CultureInfo.InvariantCulture));
+            Stats.AppendLine("hauls_with_cut_and_no_dump=" + Summary.HaulsWithCutAndNoDump.ToString(CultureInfo.InvariantCulture));
+            Stats.AppendLine("road_finish=" + Summary.RoadFinish);
+            Stats.AppendLine("east_road=" + (Summary.EastRoad ? "yes" : "no"));
+            Stats.AppendLine("wall_clock_s=" + Summary.WallClockSeconds.ToString("0.0", CultureInfo.InvariantCulture));
+            if (!String.IsNullOrEmpty(Summary.PlanNote))
+            {
+                Stats.AppendLine("plan_note=" + Summary.PlanNote);
+            }
+
+            if (!String.IsNullOrEmpty(Summary.Error))
+            {
+                Stats.AppendLine("error=" + Summary.Error);
+            }
+
+            File.WriteAllText(Path.Combine(OutDir, "stats.txt"), Stats.ToString(), new UTF8Encoding(false));
+            IEnumerable<String> Messages = Result?.Messages ?? new List<String>();
+            File.WriteAllLines(Path.Combine(OutDir, "messages.txt"), Messages, new UTF8Encoding(false));
+        }
+
+        /// <summary>Progress printer that skips a repeated phase line.</summary>
+        /// <returns>The progress sink.</returns>
+        private static IProgress<GuidanceBuildProgress> Progress
+            (
+            )
+        {
+            String Last = String.Empty;
+            Object Gate = new Object();
+            return new Progress<GuidanceBuildProgress>(Snapshot =>
+            {
+                String Line = String.Format(
+                    CultureInfo.InvariantCulture,
+                    "{0:0}% {1} {2}/{3}",
+                    Snapshot.PercentComplete,
+                    Snapshot.Phase,
+                    Snapshot.Completed,
+                    Snapshot.Total);
+                lock (Gate)
+                {
+                    if (String.Equals(Last, Line, StringComparison.Ordinal))
+                    {
+                        return;
+                    }
+
+                    Last = Line;
+                }
+
+                Console.WriteLine(Line);
+            });
+        }
+
+        /// <summary>JSON options shared by the summary and the baseline file.</summary>
+        /// <returns>Indented camel-case options.</returns>
+        private static JsonSerializerOptions JsonOptions
+            (
+            )
+        {
+            return new JsonSerializerOptions
+            {
+                WriteIndented = true,
+                PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+                DefaultIgnoreCondition = JsonIgnoreCondition.Never,
+            };
+        }
+
+        /// <summary>Reads a required <c>--flag value</c> pair.</summary>
+        /// <param name="Args">Argument list.</param>
+        /// <param name="Flag">Flag including the dashes.</param>
+        /// <returns>The value.</returns>
+        private static String Required
+            (
+            String[] Args,
+            String Flag
+            )
+        {
+            String? Value = Optional(Args, Flag);
+            if (String.IsNullOrWhiteSpace(Value))
+            {
+                throw new ArgumentException("Missing " + Flag);
+            }
+
+            return Value;
+        }
+
+        /// <summary>Reads an optional flag value.</summary>
+        /// <param name="Args">Argument list.</param>
+        /// <param name="Flag">Flag including the dashes.</param>
+        /// <returns>The value, or null when the flag is absent.</returns>
+        private static String? Optional
+            (
+            String[] Args,
+            String Flag
+            )
+        {
+            for (Int32 Index = 0; Index < Args.Length - 1; Index += 1)
+            {
+                if (String.Equals(Args[Index], Flag, StringComparison.OrdinalIgnoreCase))
+                {
+                    return Args[Index + 1];
+                }
+            }
+
+            return null;
+        }
+
+        /// <summary>True when a switch flag is present.</summary>
+        /// <param name="Args">Argument list.</param>
+        /// <param name="Flag">Flag including the dashes.</param>
+        /// <returns>True when the flag is present.</returns>
+        private static Boolean Has
+            (
+            String[] Args,
+            String Flag
+            )
+        {
+            for (Int32 Index = 0; Index < Args.Length; Index += 1)
+            {
+                if (String.Equals(Args[Index], Flag, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// One reference-field row. Property names become the baseline JSON.
+    /// </summary>
+    public sealed class FieldSummary
+    {
+        /// <summary>Gets or sets the field key.</summary>
+        public String Name { get; set; } = String.Empty;
+
+        /// <summary>Gets or sets the AGD path that was planned.</summary>
+        public String AgdPath { get; set; } = String.Empty;
+
+        /// <summary>Gets or sets the SHA-256 of that AGD.</summary>
+        public String AgdSha256 { get; set; } = String.Empty;
+
+        /// <summary>Gets or sets the commit that compiled the planner.</summary>
+        public String BuildCommit { get; set; } = String.Empty;
+
+        /// <summary>Gets or sets the output directory.</summary>
+        public String OutputDirectory { get; set; } = String.Empty;
+
+        /// <summary>Gets or sets the published-haul fingerprint.</summary>
+        public String Fingerprint { get; set; } = String.Empty;
+
+        /// <summary>Gets or sets how many hauls were published.</summary>
+        public Int32 Hauls { get; set; }
+
+        /// <summary>Gets or sets deterministic hours.</summary>
+        public Double DeterministicHours { get; set; }
+
+        /// <summary>Gets or sets scheduled hours.</summary>
+        public Double ScheduledHours { get; set; }
+
+        /// <summary>Gets or sets the diesel cost in dollars. Null when diesel inputs were not set.</summary>
+        public Double? DieselCost { get; set; }
+
+        /// <summary>Gets or sets the diesel model's average load percent. Null when diesel was not priced.</summary>
+        public Double? MeanDieselLoadPercent { get; set; }
+
+        /// <summary>Gets or sets the mean haul load as a percent of the bowl.</summary>
+        public Double MeanLoadPercent { get; set; }
+
+        /// <summary>Gets or sets published cut volume in bank cubic yards.</summary>
+        public Double CutBcy { get; set; }
+
+        /// <summary>Gets or sets published fill volume in bank cubic yards.</summary>
+        public Double DumpedBcy { get; set; }
+
+        /// <summary>Gets or sets end-surface volume beyond the finish tolerance, in BCY.</summary>
+        public Double ResidueBcy { get; set; }
+
+        /// <summary>Gets or sets cells beyond the finish tolerance.</summary>
+        public Int32 ResidueCells { get; set; }
+
+        /// <summary>Gets or sets end-surface volume inside the tolerance but off grade, in BCY.</summary>
+        public Double LandPlaneBcy { get; set; }
+
+        /// <summary>Gets or sets cells inside the tolerance but off grade.</summary>
+        public Int32 LandPlaneCells { get; set; }
+
+        /// <summary>Gets or sets roughness in millimetres.</summary>
+        public Double RoughnessMm { get; set; }
+
+        /// <summary>Gets or sets RMS deviation in millimetres.</summary>
+        public Double RmsDeviationMm { get; set; }
+
+        /// <summary>Gets or sets the largest absolute deviation in millimetres.</summary>
+        public Double MaxAbsDeviationMm { get; set; }
+
+        /// <summary>Gets or sets cells beyond the finish tolerance.</summary>
+        public Int32 CellsBeyondTolerance { get; set; }
+
+        /// <summary>Gets or sets cells beyond 25 mm.</summary>
+        public Int32 CellsBeyond25Mm { get; set; }
+
+        /// <summary>Gets or sets cells beyond 61 mm.</summary>
+        public Int32 CellsBeyond61Mm { get; set; }
+
+        /// <summary>Gets or sets valid cells scored.</summary>
+        public Int32 ValidCells { get; set; }
+
+        /// <summary>Gets or sets drivability warnings.</summary>
+        public Int32 DrivabilityWarnings { get; set; }
+
+        /// <summary>Gets or sets hauls that cut and do not dump.</summary>
+        public Int32 HaulsWithCutAndNoDump { get; set; }
+
+        /// <summary>Gets or sets whether the east road was added.</summary>
+        public Boolean EastRoad { get; set; }
+
+        /// <summary>Gets or sets the road finish-check outcome.</summary>
+        public String RoadFinish { get; set; } = "not checked";
+
+        /// <summary>Gets or sets wall-clock seconds.</summary>
+        public Double WallClockSeconds { get; set; }
+
+        /// <summary>Gets or sets the exception text when the run did not return.</summary>
+        public String? Error { get; set; }
+
+        /// <summary>
+        /// Gets or sets a note when the fingerprint is not the returned plan.
+        /// Empty when the engine returned the plan after bowl close.
+        /// </summary>
+        public String PlanNote { get; set; } = String.Empty;
+
+        /// <summary>Gets or sets an error from writing the predicted AGD.</summary>
+        public String? PredictedAgdError { get; set; }
+    }
+
+    /// <summary>
+    /// The baseline file later tasks compare against. One entry per reference field.
+    /// </summary>
+    public sealed class BaselineFile
+    {
+        /// <summary>Gets or sets the commit that wrote the file.</summary>
+        public String BuildCommit { get; set; } = String.Empty;
+
+        /// <summary>Gets or sets whether the second Shop 2 run hashed the same as the first.</summary>
+        public Boolean Shop2Deterministic { get; set; }
+
+        /// <summary>Gets or sets the second Shop 2 fingerprint.</summary>
+        public String Shop2RepeatFingerprint { get; set; } = String.Empty;
+
+        /// <summary>Gets or sets the four reference fields.</summary>
+        public Dictionary<String, FieldSummary> Fields { get; set; } = new Dictionary<String, FieldSummary>();
+    }
+}

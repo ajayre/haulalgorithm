@@ -66,6 +66,37 @@
     <Copy SourceFiles="$(NativeDylib)" DestinationFolder="$(OutputPath)" SkipUnchangedFiles="true" Condition="Exists('$(NativeDylib)')" />
   </Target>
 
+  <PropertyGroup>
+    <CoreCompileDependsOn>$(CoreCompileDependsOn);StampBuildCommit</CoreCompileDependsOn>
+  </PropertyGroup>
+
+  <Target Name="StampBuildCommit">
+    <Exec Command="git rev-parse HEAD" WorkingDirectory="$(MSBuildThisFileDirectory)" ConsoleToMSBuild="true" IgnoreExitCode="true" StandardOutputImportance="low">
+      <Output TaskParameter="ConsoleOutput" PropertyName="HaulGitCommit" />
+    </Exec>
+    <PropertyGroup>
+      <HaulGitCommit>$([System.String]::Copy('$(HaulGitCommit)').Trim())</HaulGitCommit>
+      <HaulGitCommit Condition="'$(HaulGitCommit)' == ''">unknown</HaulGitCommit>
+    </PropertyGroup>
+    <ItemGroup>
+      <_BuildIdentityLine Include="namespace HaulBuilder" />
+      <_BuildIdentityLine Include="{" />
+      <_BuildIdentityLine Include="    /// &lt;summary&gt;" />
+      <_BuildIdentityLine Include="    /// Commit of the source tree that compiled this assembly." />
+      <_BuildIdentityLine Include="    /// &lt;/summary&gt;" />
+      <_BuildIdentityLine Include="    internal static class BuildIdentity" />
+      <_BuildIdentityLine Include="    {" />
+      <_BuildIdentityLine Include="        /// &lt;summary&gt;Full git commit hash, or unknown when git did not answer.&lt;/summary&gt;" />
+      <_BuildIdentityLine Include="        internal const string Commit = &quot;$(HaulGitCommit)&quot;%3B" />
+      <_BuildIdentityLine Include="    }" />
+      <_BuildIdentityLine Include="}" />
+    </ItemGroup>
+    <WriteLinesToFile File="$(IntermediateOutputPath)BuildIdentity.g.cs" Lines="@(_BuildIdentityLine)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <ItemGroup>
+      <Compile Include="$(IntermediateOutputPath)BuildIdentity.g.cs" />
+    </ItemGroup>
+  </Target>
+
   <Target Name="BuildNativeKdTree" BeforeTargets="Build">
 
     <Message Importance="high" Text="Building native haul_kdtree..." />

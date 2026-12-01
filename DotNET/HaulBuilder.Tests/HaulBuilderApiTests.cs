@@ -67,6 +67,7 @@ namespace HaulBuilder.Tests
                 nameof(HaulBuilderOptions.PadSlopeAwayPct),
                 nameof(HaulBuilderOptions.PixelsPerCell),
                 nameof(HaulBuilderOptions.Ponding),
+                nameof(HaulBuilderOptions.PredictedSurfaceAgdPath),
                 nameof(HaulBuilderOptions.PivotAnimationStride),
                 nameof(HaulBuilderOptions.PivotCenter),
                 nameof(HaulBuilderOptions.PivotClearanceFt),

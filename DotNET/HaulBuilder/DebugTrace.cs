@@ -54,7 +54,7 @@ namespace HaulBuilder
         {
             String FullPath = ResolvePath(Options.DebugTracePath);
             StringBuilder Text = new StringBuilder();
-            WriteHeader(Text, FullPath, Failure, Elapsed);
+            WriteHeader(Text, FullPath, Failure, Elapsed, Options, Result);
             WriteLine(Text, 0, "Options");
             WriteObject(Text, Options, 2);
             WriteDecisions(Text, Result);
@@ -117,30 +117,88 @@ namespace HaulBuilder
             return FullPath;
         }
 
-        /// <summary>Writes the title, outcome, clock, and file path.</summary>
+        /// <summary>Writes the title, the build identity, the input file, the outcome, and the clock.</summary>
         /// <param name="Text">Trace being built.</param>
         /// <param name="FullPath">Trace file path.</param>
         /// <param name="Failure">Exception that stopped the run, or null.</param>
         /// <param name="Elapsed">Wall-clock time of the run.</param>
+        /// <param name="Options">Options used for the run, including the AGD path.</param>
+        /// <param name="Result">Result that may already hold the plan fingerprint.</param>
         private static void WriteHeader
             (
             StringBuilder Text,
             String FullPath,
             Exception? Failure,
-            TimeSpan Elapsed
+            TimeSpan Elapsed,
+            HaulBuilderOptions Options,
+            HaulBuilderResult Result
             )
         {
             WriteLine(Text, 0, "Haul Builder debug trace");
+            WriteLine(Text, 0, "Build commit: " + PlanFingerprint.BuildCommit);
+            WriteLine(Text, 0, "AGD file: " + AgdFullPath(Options.AgdPath));
+            WriteLine(Text, 0, "AGD SHA-256: " + AgdSha256(Options.AgdPath));
             WriteLine(Text, 0, "Status: " + ((Failure == null) ? "completed" : "failed"));
             WriteLine(Text, 0, "Written: " + DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + " UTC");
             WriteLine(Text, 0, "Wall clock: " + Elapsed.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture) + " s");
             WriteLine(Text, 0, "Trace file: " + FullPath);
+            if (!String.IsNullOrEmpty(Result.PlanFingerprint))
+            {
+                WriteLine(Text, 0, "Plan fingerprint: " + Result.PlanFingerprint);
+            }
+
             if (Failure != null)
             {
                 WriteLine(Text, 0, "Failure: " + Failure.GetType().Name + ": " + Failure.Message);
             }
 
             Text.AppendLine();
+        }
+
+        /// <summary>Full path of the AGD, or the original text when it cannot be resolved.</summary>
+        /// <param name="PathText">Path from the options.</param>
+        /// <returns>The path to print.</returns>
+        private static String AgdFullPath
+            (
+            String? PathText
+            )
+        {
+            if (String.IsNullOrWhiteSpace(PathText))
+            {
+                return "not set";
+            }
+
+            try
+            {
+                return Path.GetFullPath(PathText);
+            }
+            catch (Exception Ex) when (Ex is ArgumentException || Ex is NotSupportedException || Ex is PathTooLongException)
+            {
+                return PathText;
+            }
+        }
+
+        /// <summary>SHA-256 of the AGD bytes, or a short reason when the file cannot be hashed.</summary>
+        /// <param name="PathText">Path from the options.</param>
+        /// <returns>Lower-case hex, or an explanation.</returns>
+        private static String AgdSha256
+            (
+            String? PathText
+            )
+        {
+            if (String.IsNullOrWhiteSpace(PathText) || !File.Exists(PathText))
+            {
+                return "not available";
+            }
+
+            try
+            {
+                return PlanFingerprint.HashFile(PathText);
+            }
+            catch (Exception Ex) when (Ex is IOException || Ex is UnauthorizedAccessException)
+            {
+                return "not available";
+            }
         }
 
         /// <summary>Writes every message the run recorded, in order.</summary>
@@ -234,7 +292,48 @@ namespace HaulBuilder
             WriteLine(Text, 2, "Manual assists: " + (Result.LifecycleGuidance == null ? "not built" : Result.LifecycleGuidance.ManualAssistCount.ToString(CultureInfo.InvariantCulture)));
             WriteGuidanceTime(Text, Result);
             WriteDiesel(Text, Result);
+            WriteSurface(Text, Result);
             WriteIssues(Text, Result);
+        }
+
+        /// <summary>Writes the plan fingerprint and the end-surface deviation when they were built.</summary>
+        /// <param name="Text">Trace being built.</param>
+        /// <param name="Result">Result that may hold the report.</param>
+        private static void WriteSurface
+            (
+            StringBuilder Text,
+            HaulBuilderResult Result
+            )
+        {
+            if (String.IsNullOrEmpty(Result.PlanFingerprint))
+            {
+                WriteLine(Text, 2, "Plan fingerprint: not built");
+            }
+            else
+            {
+                WriteLine(Text, 2, "Plan fingerprint: " + Result.PlanFingerprint);
+            }
+
+            EndSurfaceReport? Surface = Result.EndSurface;
+            if (Surface == null)
+            {
+                WriteLine(Text, 2, "End surface: not built");
+                return;
+            }
+
+            WriteLine(Text, 2, "End surface cells: " + Surface.ValidCells.ToString(CultureInfo.InvariantCulture));
+            WriteLine(Text, 2, "RMS deviation: " + FormatNumber(Surface.RmsDeviationMm) + " mm");
+            WriteLine(Text, 2, "Max absolute deviation: " + FormatNumber(Surface.MaxAbsDeviationMm) + " mm");
+            WriteLine(Text, 2, "Roughness: " + FormatNumber(Surface.RoughnessMm) + " mm");
+            WriteLine(Text, 2, "Cells beyond tolerance: " + Surface.CellsBeyondTolerance.ToString(CultureInfo.InvariantCulture));
+            WriteLine(Text, 2, "Cells beyond 25 mm: " + Surface.CellsBeyond25Mm.ToString(CultureInfo.InvariantCulture));
+            WriteLine(Text, 2, "Cells beyond 61 mm: " + Surface.CellsBeyond61Mm.ToString(CultureInfo.InvariantCulture));
+            WriteLine(Text, 2, "Residue beyond tolerance: " + FormatNumber(Surface.ResidueBeyondToleranceBcy) + " BCY, " + Surface.ResidueBeyondToleranceCells.ToString(CultureInfo.InvariantCulture) + " cells");
+            WriteLine(Text, 2, "Land plane: " + FormatNumber(Surface.LandPlaneBcy) + " BCY, " + Surface.LandPlaneCells.ToString(CultureInfo.InvariantCulture) + " cells");
+            WriteLine(Text, 2, "Cut: " + FormatNumber(Surface.CutBcy) + " BCY");
+            WriteLine(Text, 2, "Dumped: " + FormatNumber(Surface.DumpedBcy) + " BCY");
+            WriteLine(Text, 2, "Mean load: " + FormatNumber(Surface.MeanLoadPercent) + " %");
+            WriteLine(Text, 2, "Hauls with cut and no dump: " + Surface.HaulsWithCutAndNoDump.ToString(CultureInfo.InvariantCulture));
         }
 
         /// <summary>Writes guidance distance and phase time when guidance was timed.</summary>

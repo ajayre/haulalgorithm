@@ -263,6 +263,18 @@ namespace HaulBuilder
         public HaulAnalysisMetrics? Metrics { get; set; }
 
         /// <summary>
+        /// Gets or sets the SHA-256 of the published haul list.
+        /// Empty when the route was not fingerprinted. Reporting only: planning does not read it.
+        /// </summary>
+        public String PlanFingerprint { get; set; } = String.Empty;
+
+        /// <summary>
+        /// Gets or sets the end-of-plan deviation and roughness report.
+        /// Null when the grid was not built. Reporting only: planning does not read it.
+        /// </summary>
+        public EndSurfaceReport? EndSurface { get; set; }
+
+        /// <summary>
         /// Gets or sets optional pivot geometry.
         /// </summary>
         public Pivot.PivotGeometry? PivotGeometry { get; set; }
