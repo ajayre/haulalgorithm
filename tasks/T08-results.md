@@ -95,7 +95,7 @@ Andy's leave-field count is 173 / 4506.4 m / 20.70 m, not 191 / 5.3 km / 15.6 m.
 Each directory has `stats.txt`, `trace.txt`, `summary.json`, and `measurement.txt`.
 
 ## Commit
-Branch `profiles`. Hash and message are filled in after the commit.
+Branch `profiles`. Work commit `ec57738`, message "Report blade-up as one driven hop, and judge curves over one turning radius."
 
 ## Processes
 No `testhost` or `dotnet` process was left running after the suite, the reference runs, and the debug-trace re-run.
