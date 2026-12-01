@@ -9,6 +9,18 @@ namespace HaulBuilder
     /// </summary>
     public sealed class EndSurfaceReport
     {
+        /// <summary>Comment for a cell on the design, within the on-grade slack.</summary>
+        internal const String STATUS_SCRAPER_DONE = "scraper-done";
+
+        /// <summary>Comment for a cell inside the band but off the design.</summary>
+        internal const String STATUS_LAND_PLANE = "land plane";
+
+        /// <summary>Comment for a cell beyond the band or the finish tolerance that the plan did not finish.</summary>
+        internal const String STATUS_RESIDUE = "residue not planned";
+
+        /// <summary>Comment for a road or pad cell.</summary>
+        internal const String STATUS_ROAD = "road";
+
         /// <summary>
         /// Absolute deviation at or under this, in millimetres, is treated as on grade.
         /// It matches the slack the road finish check already ignores.
@@ -87,6 +99,21 @@ namespace HaulBuilder
 
         /// <summary>Gets the largest absolute land-plane deviation, in millimetres. Residue is not included.</summary>
         public Double LandPlaneMaxDeviationMm { get; private set; }
+
+        /// <summary>Gets the largest absolute residue deviation, in millimetres. Land plane is not included.</summary>
+        public Double ResidueMaxDeviationMm { get; private set; }
+
+        /// <summary>Gets grid rows whose predicted comment is <c>scraper-done</c>.</summary>
+        public Int32 StatusScraperDone { get; private set; }
+
+        /// <summary>Gets grid rows whose predicted comment is <c>land plane</c>.</summary>
+        public Int32 StatusLandPlane { get; private set; }
+
+        /// <summary>Gets grid rows whose predicted comment is <c>residue not planned</c>.</summary>
+        public Int32 StatusResidue { get; private set; }
+
+        /// <summary>Gets grid rows whose predicted comment is <c>road</c>.</summary>
+        public Int32 StatusRoad { get; private set; }
 
         /// <summary>Gets residue cut, in bank cubic yards. Planned ground still above the band.</summary>
         public Double ResidueCutBcy { get; private set; }
@@ -227,6 +254,8 @@ namespace HaulBuilder
 
             Grid Grid = Result.Grid;
             Double[,] End = Replay(Grid, Result.Route?.OrderedPasses, Result.RoadPads);
+            Double Tolerance = Result.Options?.ToleranceMm ?? 0.0;
+            Double GradeBand = Result.Options?.GradeToleranceMm ?? 0.0;
             String[] Source = File.ReadAllLines(SourcePath);
             String Header = (Source.Length > 0)
                 ? Source[0]
@@ -266,14 +295,21 @@ namespace HaulBuilder
                         Grid.Zone,
                         Grid.IsNorthern);
                     Double CutFill = Design - Planned;
+                    String Status = CellStatus(
+                        Planned,
+                        Design,
+                        Tolerance,
+                        GradeBand,
+                        IsRoadCell(Result.RoadPads, By, Bx));
                     Lines.Add(String.Format(
                         CultureInfo.InvariantCulture,
-                        "{0:0.00000000}, {1:0.00000000}, {2:0.000000}, {3:0.000000}, {4:0.000000}, 3GRD, ",
+                        "{0:0.00000000}, {1:0.00000000}, {2:0.000000}, {3:0.000000}, {4:0.000000}, 3GRD, {5}",
                         Geographic.Lat,
                         Geographic.Lon,
                         Planned,
                         Design,
-                        CutFill));
+                        CutFill,
+                        Status));
                 }
             }
 
@@ -495,6 +531,11 @@ namespace HaulBuilder
                         Report.CellsBeyondTolerance += 1;
                         Report.ResidueBeyondToleranceCells += 1;
                         Report.ResidueBeyondToleranceBcy += Volume;
+                        if (Abs > Report.ResidueMaxDeviationMm)
+                        {
+                            Report.ResidueMaxDeviationMm = Abs;
+                        }
+
                         if (Mm > 0.0)
                         {
                             Report.ResidueCutBcy += Volume;
@@ -521,6 +562,24 @@ namespace HaulBuilder
                         {
                             Report.LandPlaneFillBcy += Volume;
                         }
+                    }
+
+                    String Status = CellStatus(Planned, Design, ToleranceMm, GradeBandMm, IsRoadCell(Roads, By, Bx));
+                    if (String.Equals(Status, STATUS_ROAD, StringComparison.Ordinal))
+                    {
+                        Report.StatusRoad += 1;
+                    }
+                    else if (String.Equals(Status, STATUS_SCRAPER_DONE, StringComparison.Ordinal))
+                    {
+                        Report.StatusScraperDone += 1;
+                    }
+                    else if (String.Equals(Status, STATUS_LAND_PLANE, StringComparison.Ordinal))
+                    {
+                        Report.StatusLandPlane += 1;
+                    }
+                    else
+                    {
+                        Report.StatusResidue += 1;
                     }
 
                     if (Abs > BAND_25_MM)
@@ -570,6 +629,52 @@ namespace HaulBuilder
             {
                 Report.RoughnessMm = Math.Sqrt(EdgeSq / Edges);
             }
+        }
+
+        /// <summary>
+        /// Predicted-surface comment for one grid cell.
+        /// A road cell is <c>road</c>. A cell on the design is <c>scraper-done</c>.
+        /// A cell inside the band but off the design is <c>land plane</c>.
+        /// A cell beyond the band, or beyond the finish tolerance when the band is off, is <c>residue not planned</c>.
+        /// </summary>
+        /// <param name="Planned">Planned elevation in metres.</param>
+        /// <param name="Design">Design elevation in metres.</param>
+        /// <param name="ToleranceMm">Finish tolerance in millimetres.</param>
+        /// <param name="GradeBandMm">Grade band in millimetres. Zero uses the finish tolerance.</param>
+        /// <param name="Road">True when the cell is a road or pad cell.</param>
+        /// <returns>The comment text.</returns>
+        private static String CellStatus
+            (
+            Double Planned,
+            Double Design,
+            Double ToleranceMm,
+            Double GradeBandMm,
+            Boolean Road
+            )
+        {
+            if (Road)
+            {
+                return STATUS_ROAD;
+            }
+
+            Double Abs = Math.Abs((Planned - Design) * Constants.MILLIMETERS_PER_METER);
+            Double LimitMm = ToleranceMm;
+            if (GradeBandMm > 0.0)
+            {
+                LimitMm = GradeBandMm;
+            }
+
+            if (Abs <= ON_GRADE_MM)
+            {
+                return STATUS_SCRAPER_DONE;
+            }
+
+            if (Abs <= LimitMm)
+            {
+                return STATUS_LAND_PLANE;
+            }
+
+            return STATUS_RESIDUE;
         }
 
         /// <summary>

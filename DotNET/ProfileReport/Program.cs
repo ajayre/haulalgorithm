@@ -41,7 +41,7 @@ namespace ProfileReport
                 return Sequence(Args.Skip(1).ToArray());
             }
 
-            Console.Error.WriteLine("Use: ProfileReport run --name <field> --agd <path> --out <dir> [--settings <file> | --library-defaults] [--east-road] [--max-depth-mm <mm>] [--grade-tolerance-mm <mm>] [--min-trip-load-pct <fraction>] [--residue-sweep] [--max-blade-up-m <m>] [--lineup-mode Current|Join1m] [--expect <summary.json>]");
+            Console.Error.WriteLine("Use: ProfileReport run --name <field> --agd <path> --out <dir> [--settings <file> | --library-defaults] [--east-road] [--max-depth-mm <mm>] [--grade-tolerance-mm <mm>] [--min-trip-load-pct <fraction>] [--residue-sweep] [--max-blade-up-m <m>] [--lineup-mode Current|Join1m] [--plan-profile Finish|Intermediate] [--repeat] [--expect <summary.json>]");
             Console.Error.WriteLine("  or: ProfileReport sequence --agd <path> --settings <file> --out <dir> --grade-tolerance-mm <mm> [--expect-first <summary>] [--expect-second <summary>]");
             Console.Error.WriteLine("  or: ProfileReport baseline --out <baseline.json> --shop2 <summary> --shop2-repeat <summary> --area-b <summary> --cross-road <summary> --area-c <summary>");
             return 1;
@@ -69,6 +69,8 @@ namespace ProfileReport
             Boolean ResidueSweep = Has(Args, "--residue-sweep");
             String? BladeUpText = Optional(Args, "--max-blade-up-m");
             String? LineupText = Optional(Args, "--lineup-mode");
+            String? ProfileText = Optional(Args, "--plan-profile");
+            Boolean Repeat = Has(Args, "--repeat");
             String? Expect = Optional(Args, "--expect");
             if (LibraryDefaults && !String.IsNullOrWhiteSpace(SettingsPath))
             {
@@ -142,6 +144,17 @@ namespace ProfileReport
                 Options.LineupMode = Mode;
             }
 
+            if (!String.IsNullOrWhiteSpace(ProfileText))
+            {
+                if (!Enum.TryParse(ProfileText, ignoreCase: true, out PlanProfile Profile))
+                {
+                    Console.Error.WriteLine("Plan profile must be Finish or Intermediate.");
+                    return 1;
+                }
+
+                Options.PlanProfile = Profile;
+            }
+
             if (EastRoad)
             {
                 EastRoadField.Apply(Options);
@@ -158,9 +171,21 @@ namespace ProfileReport
             Boolean PreviousCycleThrow = CycleCheck.ThrowOnViolation;
             DrivabilityCheck.ThrowOnViolation = false;
             CycleCheck.ThrowOnViolation = false;
+            String? RepeatFingerprint = null;
             try
             {
                 Result = new HaulBuilderEngine().Run(Options, Progress());
+                if (Repeat && (Result != null) && !String.IsNullOrEmpty(Result.PlanFingerprint))
+                {
+                    // Same process, same options. A leaked profile or lineup would change the second hash.
+                    HaulBuilderOptions Again = Options.Clone();
+                    Again.EnableDebugTrace = false;
+                    Again.DebugTracePath = String.Empty;
+                    Again.PredictedSurfaceAgdPath = String.Empty;
+                    HaulBuilderResult Second = new HaulBuilderEngine().Run(Again, Progress());
+                    RepeatFingerprint = Second.PlanFingerprint ?? String.Empty;
+                    Console.WriteLine("Repeat fingerprint: " + RepeatFingerprint);
+                }
             }
             catch (Exception Ex)
             {
@@ -184,6 +209,7 @@ namespace ProfileReport
                 Result,
                 Error,
                 Clock.Elapsed.TotalSeconds);
+            Summary.RepeatFingerprint = RepeatFingerprint ?? String.Empty;
             if (Result == null)
             {
                 // The engine still writes the trace and the surface file before the exception leaves.
@@ -219,6 +245,15 @@ namespace ProfileReport
             if (Error != null)
             {
                 return 1;
+            }
+
+            if (Repeat && (Result != null) && !String.IsNullOrEmpty(RepeatFingerprint)
+                && !String.Equals(Result.PlanFingerprint, RepeatFingerprint, StringComparison.Ordinal))
+            {
+                Console.Error.WriteLine("Repeat fingerprint mismatch.");
+                Console.Error.WriteLine("  first:  " + Result.PlanFingerprint);
+                Console.Error.WriteLine("  second: " + RepeatFingerprint);
+                return 2;
             }
 
             if (!String.IsNullOrEmpty(Expect))
@@ -366,6 +401,11 @@ namespace ProfileReport
                 Summary.LandPlaneCutBcy = Surface.LandPlaneCutBcy;
                 Summary.LandPlaneFillBcy = Surface.LandPlaneFillBcy;
                 Summary.LandPlaneMaxDeviationMm = Surface.LandPlaneMaxDeviationMm;
+                Summary.ResidueMaxDeviationMm = Surface.ResidueMaxDeviationMm;
+                Summary.StatusScraperDone = Surface.StatusScraperDone;
+                Summary.StatusLandPlane = Surface.StatusLandPlane;
+                Summary.StatusResidue = Surface.StatusResidue;
+                Summary.StatusRoad = Surface.StatusRoad;
                 Summary.ResidueCutBcy = Surface.ResidueCutBcy;
                 Summary.ResidueFillBcy = Surface.ResidueFillBcy;
                 Summary.RoughnessMm = Surface.RoughnessMm;
@@ -411,6 +451,18 @@ namespace ProfileReport
             Summary.SweepHauls = Result.ResidueSweepHaulCount;
             Summary.SweepBcy = Result.ResidueSweepBcy;
             Summary.HaulsUnder15Pct = CountUnderLoad(Result, 0.15);
+            Summary.HaulsAtLeast90Pct = CountAtLeastLoad(Result, 0.90);
+            Summary.PlanProfile = (Result.Options?.PlanProfile ?? PlanProfile.Finish).ToString();
+            ProfileSources? Sources = Result.Options?.ProfileSources;
+            if (Sources != null)
+            {
+                Summary.GradeToleranceSource = ProfileSources.Word(Sources.GradeToleranceFromProfile);
+                Summary.MinTripLoadSource = ProfileSources.Word(Sources.MinTripLoadFromProfile);
+                Summary.ResidueSweepSource = ProfileSources.Word(Sources.ResidueSweepFromProfile);
+                Summary.MaxBladeUpSource = ProfileSources.Word(Sources.MaxBladeUpFromProfile);
+                Summary.LineupSource = ProfileSources.Word(Sources.LineupFromProfile);
+                Summary.AllowLeaveSource = ProfileSources.Word(Sources.AllowLeaveFromProfile);
+            }
             if (EastRoad && (Error == null))
             {
                 // RequireFinish throws when a pan or field cell misses the tolerance, so a returned run passed.
@@ -619,6 +671,23 @@ namespace ProfileReport
             Stats.AppendLine("sweep_hauls=" + Summary.SweepHauls.ToString(CultureInfo.InvariantCulture));
             Stats.AppendLine("sweep_bcy=" + Summary.SweepBcy.ToString("0.000", CultureInfo.InvariantCulture));
             Stats.AppendLine("hauls_under_15_pct=" + Summary.HaulsUnder15Pct.ToString(CultureInfo.InvariantCulture));
+            Stats.AppendLine("hauls_at_least_90_pct=" + Summary.HaulsAtLeast90Pct.ToString(CultureInfo.InvariantCulture));
+            Stats.AppendLine("residue_max_mm=" + Summary.ResidueMaxDeviationMm.ToString("0.000", CultureInfo.InvariantCulture));
+            Stats.AppendLine("status_scraper_done=" + Summary.StatusScraperDone.ToString(CultureInfo.InvariantCulture));
+            Stats.AppendLine("status_land_plane=" + Summary.StatusLandPlane.ToString(CultureInfo.InvariantCulture));
+            Stats.AppendLine("status_residue=" + Summary.StatusResidue.ToString(CultureInfo.InvariantCulture));
+            Stats.AppendLine("status_road=" + Summary.StatusRoad.ToString(CultureInfo.InvariantCulture));
+            Stats.AppendLine("plan_profile=" + Summary.PlanProfile);
+            Stats.AppendLine("grade_tolerance_source=" + Summary.GradeToleranceSource);
+            Stats.AppendLine("min_trip_load_source=" + Summary.MinTripLoadSource);
+            Stats.AppendLine("residue_sweep_source=" + Summary.ResidueSweepSource);
+            Stats.AppendLine("max_blade_up_source=" + Summary.MaxBladeUpSource);
+            Stats.AppendLine("lineup_source=" + Summary.LineupSource);
+            Stats.AppendLine("allow_leave_source=" + Summary.AllowLeaveSource);
+            if (!String.IsNullOrEmpty(Summary.RepeatFingerprint))
+            {
+                Stats.AppendLine("repeat_fingerprint=" + Summary.RepeatFingerprint);
+            }
             Stats.AppendLine("leaving_connectors=" + Summary.LeavingConnectors.ToString(CultureInfo.InvariantCulture));
             Stats.AppendLine("leaving_outside_m=" + Summary.LeavingOutsideMetres.ToString("0.000", CultureInfo.InvariantCulture));
             Stats.AppendLine("leaving_farthest_m=" + Summary.LeavingFarthestMetres.ToString("0.000", CultureInfo.InvariantCulture));
@@ -952,6 +1021,52 @@ namespace ProfileReport
             return Count;
         }
 
+        /// <summary>
+        /// Counts published hauls at or above a share of the bowl. Finishing passes are not scraper loads.
+        /// </summary>
+        /// <param name="Result">Finished run.</param>
+        /// <param name="Fraction">Share of the bowl. 0.90 is 90 percent.</param>
+        /// <returns>The count. Zero when the bowl is not positive.</returns>
+        private static Int32 CountAtLeastLoad
+            (
+            HaulBuilderResult Result,
+            Double Fraction
+            )
+        {
+            if ((Result.Route == null) || (Result.Route.OrderedPasses == null) || (Result.Options == null))
+            {
+                return 0;
+            }
+
+            if (!(Result.Options.SwellFactor > 0.0))
+            {
+                return 0;
+            }
+
+            Double Bowl = Result.Options.ScraperCapacityLcy / Result.Options.SwellFactor;
+            if (!(Bowl > 0.0))
+            {
+                return 0;
+            }
+
+            Double Limit = Fraction * Bowl;
+            Int32 Count = 0;
+            foreach (Pass Pass in Result.Route.OrderedPasses)
+            {
+                if ((Pass == null) || Pass.Finishing)
+                {
+                    continue;
+                }
+
+                if (Pass.LoadBcy + 1e-6 >= Limit)
+                {
+                    Count += 1;
+                }
+            }
+
+            return Count;
+        }
+
         /// <summary>Reads a required <c>--flag value</c> pair.</summary>
         /// <param name="Args">Argument list.</param>
         /// <param name="Flag">Flag including the dashes.</param>
@@ -1126,6 +1241,48 @@ namespace ProfileReport
 
         /// <summary>Gets or sets published hauls whose load is under 15 percent of the bowl.</summary>
         public Int32 HaulsUnder15Pct { get; set; }
+
+        /// <summary>Gets or sets published hauls whose load is at least 90 percent of the bowl.</summary>
+        public Int32 HaulsAtLeast90Pct { get; set; }
+
+        /// <summary>Gets or sets the deepest residue cell, in millimetres.</summary>
+        public Double ResidueMaxDeviationMm { get; set; }
+
+        /// <summary>Gets or sets grid rows commented scraper-done.</summary>
+        public Int32 StatusScraperDone { get; set; }
+
+        /// <summary>Gets or sets grid rows commented land plane.</summary>
+        public Int32 StatusLandPlane { get; set; }
+
+        /// <summary>Gets or sets grid rows commented residue not planned.</summary>
+        public Int32 StatusResidue { get; set; }
+
+        /// <summary>Gets or sets grid rows commented road.</summary>
+        public Int32 StatusRoad { get; set; }
+
+        /// <summary>Gets or sets the plan profile name.</summary>
+        public String PlanProfile { get; set; } = "Finish";
+
+        /// <summary>Gets or sets whether the grade band came from the profile.</summary>
+        public String GradeToleranceSource { get; set; } = String.Empty;
+
+        /// <summary>Gets or sets whether the publish floor came from the profile.</summary>
+        public String MinTripLoadSource { get; set; } = String.Empty;
+
+        /// <summary>Gets or sets whether the residue sweep came from the profile.</summary>
+        public String ResidueSweepSource { get; set; } = String.Empty;
+
+        /// <summary>Gets or sets whether the blade-up cap came from the profile.</summary>
+        public String MaxBladeUpSource { get; set; } = String.Empty;
+
+        /// <summary>Gets or sets whether the lineup came from the profile.</summary>
+        public String LineupSource { get; set; } = String.Empty;
+
+        /// <summary>Gets or sets whether leave-field permission came from the profile.</summary>
+        public String AllowLeaveSource { get; set; } = String.Empty;
+
+        /// <summary>Gets or sets the fingerprint of a second run in the same process. Empty when not requested.</summary>
+        public String RepeatFingerprint { get; set; } = String.Empty;
 
         /// <summary>Gets or sets rebuilt connectors whose centreline leaves the field.</summary>
         public Int32 LeavingConnectors { get; set; }

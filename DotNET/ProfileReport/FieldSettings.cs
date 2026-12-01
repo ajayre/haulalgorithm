@@ -67,10 +67,17 @@ namespace ProfileReport
 
         /// <summary>
         /// Gets or sets the lineup mode name, <c>Current</c> or <c>Join1m</c>.
-        /// Null or empty leaves <see cref="LineupMode.Current"/>.
+        /// Null or empty leaves the profile, which is <see cref="LineupMode.Current"/> for Finish.
         /// </summary>
         [JsonPropertyName("lineupMode")]
         public String? LineupModeName { get; set; }
+
+        /// <summary>
+        /// Gets or sets the plan profile name, <c>Finish</c> or <c>Intermediate</c>.
+        /// Null or empty leaves <see cref="PlanProfile.Finish"/>.
+        /// </summary>
+        [JsonPropertyName("planProfile")]
+        public String? PlanProfileName { get; set; }
 
         /// <summary>Gets or sets the tractor and price inputs. Null leaves diesel unset.</summary>
         public DieselSettings? Diesel { get; set; }
@@ -155,6 +162,17 @@ namespace ProfileReport
                 }
 
                 Options.LineupMode = Mode;
+            }
+
+            if (!String.IsNullOrWhiteSpace(PlanProfileName))
+            {
+                if (!Enum.TryParse(PlanProfileName, ignoreCase: true, out PlanProfile Profile))
+                {
+                    throw new InvalidOperationException(
+                        "Plan profile must be Finish or Intermediate. Got " + PlanProfileName);
+                }
+
+                Options.PlanProfile = Profile;
             }
 
             if (Diesel != null)

@@ -79,6 +79,7 @@ namespace HaulBuilder.Tests
                 nameof(HaulBuilderOptions.PivotMoveCost),
                 nameof(HaulBuilderOptions.PivotPixelsPerCell),
                 nameof(HaulBuilderOptions.PivotWheelbaseFt),
+                nameof(HaulBuilderOptions.PlanProfile),
                 nameof(HaulBuilderOptions.RandomRouteImageCount),
                 nameof(HaulBuilderOptions.RouteGuidanceImageCount),
                 nameof(HaulBuilderOptions.RandomRouteTripletCount),

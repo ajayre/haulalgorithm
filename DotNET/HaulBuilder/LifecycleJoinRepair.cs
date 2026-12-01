@@ -16,6 +16,12 @@ namespace HaulBuilder
         private const Int32 MAX_REPAIRS = 4000;
 
         /// <summary>
+        /// Shortest exit that still has its own heading.
+        /// A shorter stub is skipped by the drivability check, so the join is read on the work.
+        /// </summary>
+        private const Double MIN_SHORT_EXIT_M = 0.2;
+
+        /// <summary>
         /// Copies a lifecycle so a second repair can refuse curves that leave the field.
         /// Point lists are copied. The source segments are not shared.
         /// </summary>
@@ -61,6 +67,9 @@ namespace HaulBuilder
             {
                 return;
             }
+
+            // Join1m drops the exit. Put a short one back only where that would meet the work at an angle.
+            KeepShortExits(Segments, RadiusM, Field);
 
             // A join that cannot be made tangent is remembered so the scan does not retry it.
             HashSet<String> Failed = new HashSet<String>();
@@ -483,18 +492,41 @@ namespace HaulBuilder
                     ref Best,
                     ref BestLength);
             }
-            else if ((Best == null) && !LeaveFieldMeasure.RejectsOutsidePaths)
+
+            if ((Best == null) && !LeaveFieldMeasure.RejectsOutsidePaths)
             {
-                // No in-field tangent curve. The shortest word is kept even when it leaves the mask.
-                Consider(
-                    SampleWord(Connected, Start, End, RadiusM),
-                    Start,
-                    End,
-                    RadiusM,
-                    Field,
-                    true,
-                    ref Best,
-                    ref BestLength);
+                if (SmallLoadRules.Join1mLineup)
+                {
+                    // The shortest in-field word can sample to a kink on a boundary reversal.
+                    // Any other tangent word is a legal join. Current mode does not do this,
+                    // so a Finish plan keeps the connector it already had.
+                    List<DubinsConnector.Path> Words = DubinsConnector.AllWords(Start, End, RadiusM);
+                    for (Int32 Index = 0; Index < Words.Count; Index += 1)
+                    {
+                        Consider(
+                            SampleWord(Words[Index], Start, End, RadiusM),
+                            Start,
+                            End,
+                            RadiusM,
+                            Field,
+                            true,
+                            ref Best,
+                            ref BestLength);
+                    }
+                }
+                else if (Connected.Outside)
+                {
+                    // No in-field tangent curve. The shortest word is kept even when it leaves the mask.
+                    Consider(
+                        SampleWord(Connected, Start, End, RadiusM),
+                        Start,
+                        End,
+                        RadiusM,
+                        Field,
+                        true,
+                        ref Best,
+                        ref BestLength);
+                }
             }
 
             return Best;
@@ -760,6 +792,378 @@ namespace HaulBuilder
                 || (Phase == LifecyclePlanner.Phase.TransitToNextCut)
                 || (Phase == LifecyclePlanner.Phase.TurnToGrade)
                 || (Phase == LifecyclePlanner.Phase.ManualAssist);
+        }
+
+        /// <summary>
+        /// Keeps a short exit where Join1m would let a manual assist or a grade turn meet the work at an angle.
+        /// The haul list is not touched. The drivability limits are not changed.
+        /// A grade turn that would arrive off the lineup is rebuilt from the end of that exit.
+        /// </summary>
+        /// <param name="Segments">Lifecycle in drive order. Updated in place.</param>
+        /// <param name="RadiusM">Minimum turning radius in metres.</param>
+        /// <param name="Field">Field the short exit must stay inside.</param>
+        private static void KeepShortExits
+            (
+            List<LifecyclePlanner.Segment> Segments,
+            Double RadiusM,
+            Grid Field
+            )
+        {
+            if (!SmallLoadRules.Join1mLineup)
+            {
+                return;
+            }
+
+            Int32 Index = 0;
+            while (Index < Segments.Count)
+            {
+                LifecyclePlanner.Segment Work = Segments[Index];
+                if (!IsBladeDownWork(Work.Phase) || !DrivabilityCheck.IsLongEnough(Work.Points))
+                {
+                    Index += 1;
+                    continue;
+                }
+
+                Int32 ExitIndex = -1;
+                if ((Index + 1 < Segments.Count)
+                    && (Segments[Index + 1].Phase == ExitPhaseFor(Work.Phase)))
+                {
+                    ExitIndex = Index + 1;
+                }
+
+                // A real exit already keeps the angle off the work.
+                if ((ExitIndex >= 0)
+                    && (PolylineLength(Segments[ExitIndex].Points) >= MIN_SHORT_EXIT_M))
+                {
+                    Index += 1;
+                    continue;
+                }
+
+                Int32 After = (ExitIndex >= 0) ? ExitIndex + 1 : Index + 1;
+                Int32 Next = FirstLongSegment(Segments, After);
+                if ((Next < 0) || !IsAngledMeeting(Segments[Next].Phase))
+                {
+                    Index += 1;
+                    continue;
+                }
+
+                Double WorkHeading = DrivabilityCheck.DepartureRadians(Work.Points);
+                Boolean MeetsWork = DrivabilityCheck.HeadingJumpExceedsAllowance(
+                    WorkHeading,
+                    DrivabilityCheck.ArrivalRadians(Segments[Next].Points));
+                Int32 Anchor = -1;
+                Boolean MeetsGrade = false;
+                if (Segments[Next].Phase == LifecyclePlanner.Phase.TurnToGrade)
+                {
+                    Anchor = FirstLongSegment(Segments, Next + 1);
+                    if ((Anchor >= 0) && IsGradeAnchor(Segments[Anchor].Phase))
+                    {
+                        // The warning on Shop 2 is the turn arriving off the grade lineup, not off the fill.
+                        MeetsGrade = DrivabilityCheck.HeadingJumpExceedsAllowance(
+                            DrivabilityCheck.DepartureRadians(Segments[Next].Points),
+                            DrivabilityCheck.ArrivalRadians(Segments[Anchor].Points));
+                    }
+                }
+
+                if (!MeetsWork && !MeetsGrade)
+                {
+                    Index += 1;
+                    continue;
+                }
+
+                List<(Double X, Double Y)> WorkPoints = Work.Points;
+                (Double X, Double Y) WorkEnd = WorkPoints[WorkPoints.Count - 1];
+                (Double X, Double Y) ExitEnd = ShortExitEnd(
+                    WorkEnd,
+                    WorkHeading,
+                    Anchor,
+                    Segments,
+                    Field);
+                if (Distance(WorkEnd, ExitEnd) < MIN_SHORT_EXIT_M)
+                {
+                    Index += 1;
+                    continue;
+                }
+
+                // A grade reversal is committed only when the rebuilt turn arrives on the lineup.
+                // Leaving the old turn in place keeps today's warning instead of inventing a new one.
+                List<(Double X, Double Y)>? Rebuilt = null;
+                if ((Segments[Next].Phase == LifecyclePlanner.Phase.TurnToGrade) && (Anchor >= 0))
+                {
+                    Double ExitHeading = Math.Atan2(ExitEnd.Y - WorkEnd.Y, ExitEnd.X - WorkEnd.X);
+                    (Double X, Double Y) AnchorStart = Segments[Anchor].Points[0];
+                    DubinsConnector.Pose StartPose = new DubinsConnector.Pose(ExitEnd.X, ExitEnd.Y, ExitHeading);
+                    DubinsConnector.Pose EndPose = new DubinsConnector.Pose(
+                        AnchorStart.X,
+                        AnchorStart.Y,
+                        DrivabilityCheck.ArrivalRadians(Segments[Anchor].Points));
+                    Rebuilt = BuildTangentPath(
+                        StartPose,
+                        EndPose,
+                        RadiusM,
+                        Field,
+                        GuidanceOptions.LeaveFieldAllowed);
+                    if ((Rebuilt == null) || (Rebuilt.Count < 2))
+                    {
+                        Index += 1;
+                        continue;
+                    }
+                }
+
+                LifecyclePlanner.Phase Meeting = Segments[Next].Phase;
+                PlaceShortExit(Segments, Index, ExitIndex, Work, WorkEnd, ExitEnd);
+                // The exit is now long enough to be the next segment. The meeting is the assist or the grade turn.
+                Int32 Connector = IndexOfPhase(Segments, Index + 1, Meeting);
+                if (Connector < 0)
+                {
+                    Index += 1;
+                    continue;
+                }
+
+                if (Rebuilt != null)
+                {
+                    Segments[Connector].Points.Clear();
+                    Segments[Connector].Points.AddRange(Rebuilt);
+                }
+                else
+                {
+                    // The assist still runs to its old target. It now starts at the end of the short exit.
+                    List<(Double X, Double Y)> ConnectorPoints = Segments[Connector].Points;
+                    if ((ConnectorPoints.Count > 0) && (Distance(ConnectorPoints[0], WorkEnd) <= 0.05))
+                    {
+                        ConnectorPoints[0] = ExitEnd;
+                    }
+                }
+
+                Index += 1;
+            }
+        }
+
+        /// <summary>
+        /// True for blade-down cut, fill, or grade.
+        /// </summary>
+        /// <param name="Phase">Lifecycle phase.</param>
+        /// <returns>True when this is the work a short exit would leave.</returns>
+        private static Boolean IsBladeDownWork
+            (
+            LifecyclePlanner.Phase Phase
+            )
+        {
+            return (Phase == LifecyclePlanner.Phase.Cut)
+                || (Phase == LifecyclePlanner.Phase.Fill)
+                || (Phase == LifecyclePlanner.Phase.Grade);
+        }
+
+        /// <summary>
+        /// The exit phase that belongs after this work.
+        /// </summary>
+        /// <param name="Work">Cut, fill, or grade.</param>
+        /// <returns>The matching exit phase.</returns>
+        private static LifecyclePlanner.Phase ExitPhaseFor
+            (
+            LifecyclePlanner.Phase Work
+            )
+        {
+            if (Work == LifecyclePlanner.Phase.Cut)
+            {
+                return LifecyclePlanner.Phase.ExitCut;
+            }
+
+            if (Work == LifecyclePlanner.Phase.Fill)
+            {
+                return LifecyclePlanner.Phase.ExitFill;
+            }
+
+            return LifecyclePlanner.Phase.ExitGrade;
+        }
+
+        /// <summary>
+        /// True when this phase is a manual assist or the turn onto the grade.
+        /// Those are the meetings a short exit is allowed to separate from the work.
+        /// </summary>
+        /// <param name="Phase">Lifecycle phase.</param>
+        /// <returns>True for a manual assist or a grade turn.</returns>
+        private static Boolean IsAngledMeeting
+            (
+            LifecyclePlanner.Phase Phase
+            )
+        {
+            return (Phase == LifecyclePlanner.Phase.ManualAssist)
+                || (Phase == LifecyclePlanner.Phase.TurnToGrade);
+        }
+
+        /// <summary>
+        /// True when the grade turn is supposed to arrive on this segment.
+        /// </summary>
+        /// <param name="Phase">Lifecycle phase.</param>
+        /// <returns>True for the grade lineup or the grade work.</returns>
+        private static Boolean IsGradeAnchor
+            (
+            LifecyclePlanner.Phase Phase
+            )
+        {
+            return (Phase == LifecyclePlanner.Phase.LineupGrade)
+                || (Phase == LifecyclePlanner.Phase.Grade);
+        }
+
+        /// <summary>
+        /// Index of the next segment with this phase.
+        /// </summary>
+        /// <param name="Segments">Lifecycle.</param>
+        /// <param name="Start">First index to consider.</param>
+        /// <param name="Phase">Phase to find.</param>
+        /// <returns>The index, or -1 when none remains.</returns>
+        private static Int32 IndexOfPhase
+            (
+            List<LifecyclePlanner.Segment> Segments,
+            Int32 Start,
+            LifecyclePlanner.Phase Phase
+            )
+        {
+            for (Int32 Index = Start; Index < Segments.Count; Index += 1)
+            {
+                if (Segments[Index].Phase == Phase)
+                {
+                    return Index;
+                }
+            }
+
+            return -1;
+        }
+
+        /// <summary>
+        /// Index of the next segment long enough to have a heading.
+        /// </summary>
+        /// <param name="Segments">Lifecycle.</param>
+        /// <param name="Start">First index to consider.</param>
+        /// <returns>The index, or -1 when none remains.</returns>
+        private static Int32 FirstLongSegment
+            (
+            List<LifecyclePlanner.Segment> Segments,
+            Int32 Start
+            )
+        {
+            for (Int32 Index = Start; Index < Segments.Count; Index += 1)
+            {
+                if (DrivabilityCheck.IsLongEnough(Segments[Index].Points))
+                {
+                    return Index;
+                }
+            }
+
+            return -1;
+        }
+
+        /// <summary>
+        /// End of a short exit along the work heading, or on the grade lineup when that point is already there.
+        /// The exit stays inside the field and is at most the 1 m join.
+        /// </summary>
+        /// <param name="WorkEnd">Last point of the work.</param>
+        /// <param name="WorkHeading">Departure heading, radians anticlockwise from east.</param>
+        /// <param name="Anchor">Grade lineup index, or -1 when this is not a grade turn.</param>
+        /// <param name="Segments">Lifecycle.</param>
+        /// <param name="Field">Field mask.</param>
+        /// <returns>The exit end. Equal to <paramref name="WorkEnd"/> when no room exists.</returns>
+        private static (Double X, Double Y) ShortExitEnd
+            (
+            (Double X, Double Y) WorkEnd,
+            Double WorkHeading,
+            Int32 Anchor,
+            List<LifecyclePlanner.Segment> Segments,
+            Grid Field
+            )
+        {
+            if (Anchor >= 0)
+            {
+                (Double X, Double Y) AnchorStart = Segments[Anchor].Points[0];
+                Double Dx = AnchorStart.X - WorkEnd.X;
+                Double Dy = AnchorStart.Y - WorkEnd.Y;
+                Double Dist = Math.Sqrt((Dx * Dx) + (Dy * Dy));
+                // The Join1m grade entry sits about one metre past the fill, facing back.
+                // Ending the exit on that point makes the turn a reversal instead of a one-metre straight.
+                if ((Dist >= MIN_SHORT_EXIT_M)
+                    && (Dist <= SmallLoadRules.JOIN_LINEUP_M + 0.05)
+                    && Field.ContainsWorldXy(AnchorStart.X, AnchorStart.Y)
+                    && !DrivabilityCheck.HeadingJumpExceedsAllowance(WorkHeading, Math.Atan2(Dy, Dx)))
+                {
+                    return AnchorStart;
+                }
+            }
+
+            Double Room = 0.0;
+            Double Step = 0.25;
+            while ((Room + Step) <= SmallLoadRules.JOIN_LINEUP_M + 1e-6)
+            {
+                Double Next = Math.Min(SmallLoadRules.JOIN_LINEUP_M, Room + Step);
+                Double X = WorkEnd.X + (Math.Cos(WorkHeading) * Next);
+                Double Y = WorkEnd.Y + (Math.Sin(WorkHeading) * Next);
+                if (!Field.ContainsWorldXy(X, Y))
+                {
+                    break;
+                }
+
+                Room = Next;
+            }
+
+            return (
+                WorkEnd.X + (Math.Cos(WorkHeading) * Room),
+                WorkEnd.Y + (Math.Sin(WorkHeading) * Room));
+        }
+
+        /// <summary>
+        /// Writes the short exit onto the existing stub, or inserts one when the work has no exit segment.
+        /// </summary>
+        /// <param name="Segments">Lifecycle. Updated in place.</param>
+        /// <param name="WorkIndex">Index of the blade-down work.</param>
+        /// <param name="ExitIndex">Index of the exit stub, or -1 when there is none.</param>
+        /// <param name="Work">The work segment.</param>
+        /// <param name="WorkEnd">Last point of the work.</param>
+        /// <param name="ExitEnd">End of the short exit.</param>
+        private static void PlaceShortExit
+            (
+            List<LifecyclePlanner.Segment> Segments,
+            Int32 WorkIndex,
+            Int32 ExitIndex,
+            LifecyclePlanner.Segment Work,
+            (Double X, Double Y) WorkEnd,
+            (Double X, Double Y) ExitEnd
+            )
+        {
+            List<(Double X, Double Y)> Points = new List<(Double X, Double Y)>
+            {
+                WorkEnd,
+                ExitEnd,
+            };
+            if (ExitIndex >= 0)
+            {
+                LifecyclePlanner.Segment Exit = Segments[ExitIndex];
+                Exit.Points.Clear();
+                Exit.Points.AddRange(Points);
+                return;
+            }
+
+            LifecyclePlanner.Segment Created = new LifecyclePlanner.Segment(
+                ExitPhaseFor(Work.Phase),
+                false,
+                Points,
+                Work.Loaded);
+            Created.RouteNumber = Work.RouteNumber;
+            Segments.Insert(WorkIndex + 1, Created);
+        }
+
+        /// <summary>Straight distance between two points.</summary>
+        /// <param name="From">Start.</param>
+        /// <param name="To">End.</param>
+        /// <returns>Metres.</returns>
+        private static Double Distance
+            (
+            (Double X, Double Y) From,
+            (Double X, Double Y) To
+            )
+        {
+            Double Dx = To.X - From.X;
+            Double Dy = To.Y - From.Y;
+            return Math.Sqrt((Dx * Dx) + (Dy * Dy));
         }
     }
 }

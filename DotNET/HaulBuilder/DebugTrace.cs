@@ -152,7 +152,35 @@ namespace HaulBuilder
                 WriteLine(Text, 0, "Failure: " + Failure.GetType().Name + ": " + Failure.Message);
             }
 
+            WriteProfileSources(Text, Options);
             Text.AppendLine();
+        }
+
+        /// <summary>
+        /// Writes which profile options came from the preset and which the caller set.
+        /// Absent when the preset was not applied.
+        /// </summary>
+        /// <param name="Text">Trace being built.</param>
+        /// <param name="Options">Options the run read, after the preset.</param>
+        private static void WriteProfileSources
+            (
+            StringBuilder Text,
+            HaulBuilderOptions Options
+            )
+        {
+            ProfileSources? Sources = Options.ProfileSources;
+            if (Sources == null)
+            {
+                return;
+            }
+
+            WriteLine(Text, 0, "Plan profile: " + Options.PlanProfile);
+            WriteLine(Text, 0, "Grade tolerance: " + FormatNumber(Options.GradeToleranceMm) + " mm (" + ProfileSources.Word(Sources.GradeToleranceFromProfile) + ")");
+            WriteLine(Text, 0, "Min trip load: " + FormatNumber(Options.MinTripLoadPct * 100.0) + "% (" + ProfileSources.Word(Sources.MinTripLoadFromProfile) + ")");
+            WriteLine(Text, 0, "Residue sweep: " + YesNo(Options.ResidueSweep) + " (" + ProfileSources.Word(Sources.ResidueSweepFromProfile) + ")");
+            WriteLine(Text, 0, "Max blade-up transit: " + FormatNumber(Options.MaxBladeUpTransitM) + " m (" + ProfileSources.Word(Sources.MaxBladeUpFromProfile) + ")");
+            WriteLine(Text, 0, "Lineup: " + Options.LineupMode + " (" + ProfileSources.Word(Sources.LineupFromProfile) + ")");
+            WriteLine(Text, 0, "Allow leave field: " + YesNo(Options.Guidance.AllowLeaveField) + " (" + ProfileSources.Word(Sources.AllowLeaveFromProfile) + ")");
         }
 
         /// <summary>Full path of the AGD, or the original text when it cannot be resolved.</summary>
@@ -335,6 +363,11 @@ namespace HaulBuilder
             WriteLine(Text, 2, "Land plane cut: " + FormatNumber(Surface.LandPlaneCutBcy) + " BCY");
             WriteLine(Text, 2, "Land plane fill: " + FormatNumber(Surface.LandPlaneFillBcy) + " BCY");
             WriteLine(Text, 2, "Land plane max deviation: " + FormatNumber(Surface.LandPlaneMaxDeviationMm) + " mm");
+            WriteLine(Text, 2, "Residue max deviation: " + FormatNumber(Surface.ResidueMaxDeviationMm) + " mm");
+            WriteLine(Text, 2, "Status scraper-done: " + Surface.StatusScraperDone.ToString(CultureInfo.InvariantCulture));
+            WriteLine(Text, 2, "Status land plane: " + Surface.StatusLandPlane.ToString(CultureInfo.InvariantCulture));
+            WriteLine(Text, 2, "Status residue not planned: " + Surface.StatusResidue.ToString(CultureInfo.InvariantCulture));
+            WriteLine(Text, 2, "Status road: " + Surface.StatusRoad.ToString(CultureInfo.InvariantCulture));
             if (Result.LeaveField != null)
             {
                 WriteLine(Text, 2, Result.LeaveField.Format());

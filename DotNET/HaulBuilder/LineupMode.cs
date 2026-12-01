@@ -10,7 +10,8 @@ namespace HaulBuilder
         Current = 0,
 
         /// <summary>
-        /// A 1 m entry straight where the field has room, and no exit straight after cut, fill, or grade.
+        /// A 1 m entry straight where the field has room, and no exit straight after cut, fill, or grade,
+        /// except a short exit where a manual assist or a grade turn would otherwise meet the work at an angle.
         /// </summary>
         Join1m = 1,
     }

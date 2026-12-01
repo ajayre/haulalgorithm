@@ -96,8 +96,52 @@ namespace HaulBuilder
         /// False keeps an in-field path whenever one exists, and pulls a run
         /// inward until its turn fits. True keeps the shorter path, including
         /// one that leaves, and does not shorten a run to stay inside.
+        /// Assigning this keeps an Intermediate profile from replacing it.
         /// </summary>
-        public Boolean AllowLeaveField { get; set; }
+        public Boolean AllowLeaveField
+        {
+            get
+            {
+                return _AllowLeaveField;
+            }
+
+            set
+            {
+                _AllowLeaveField = value;
+                _AllowLeaveFieldWasSet = true;
+            }
+        }
+
+        /// <summary>Leave-field permission assigned by the caller, or the profile when the caller did not assign it.</summary>
+        private Boolean _AllowLeaveField;
+
+        /// <summary>True after the caller assigns <see cref="AllowLeaveField"/>.</summary>
+        private Boolean _AllowLeaveFieldWasSet;
+
+        /// <summary>
+        /// True when the caller assigned <see cref="AllowLeaveField"/>.
+        /// An Intermediate profile turns leaving on only when this is false.
+        /// </summary>
+        internal Boolean AllowLeaveFieldWasSet
+        {
+            get
+            {
+                return _AllowLeaveFieldWasSet;
+            }
+        }
+
+        /// <summary>
+        /// Copies whether the caller assigned leave-field permission.
+        /// The clone's setter marks the copied value as assigned. This puts the caller's mark back.
+        /// </summary>
+        /// <param name="Source">Guidance options the caller built.</param>
+        internal void CopyAllowLeaveSelectionFrom
+            (
+            GuidanceOptions Source
+            )
+        {
+            _AllowLeaveFieldWasSet = Source._AllowLeaveFieldWasSet;
+        }
 
         /// <summary>Ambient permission for the haul run now executing on this thread.</summary>
         private static readonly AsyncLocal<Boolean?> AmbientAllowLeaveField =

@@ -40,6 +40,8 @@ namespace HaulBuilder
             ValidateOptions(Options);
 
             HaulBuilderOptions Opt = CloneOptions(Options);
+            // The preset fills only the options the caller left unset. The caller's object stays as passed.
+            PlanProfilePresets.Apply(Opt);
             // Designer stores a millimetre depth by showing it in inches at five
             // decimal places and converting back. 61 mm comes back as 60.999878.
             // The copy is what the search reads, so the caller's object stays as passed.
@@ -4394,6 +4396,7 @@ namespace HaulBuilder
                 EnableDebugTrace = Options.EnableDebugTrace,
                 DebugTracePath = Options.DebugTracePath,
                 PredictedSurfaceAgdPath = Options.PredictedSurfaceAgdPath,
+                PlanProfile = Options.PlanProfile,
                 RoadNrcsMinRoadbedFt = Options.RoadNrcsMinRoadbedFt,
                 RoadMinLanes = Options.RoadMinLanes,
                 RoadHeightFt = Options.RoadHeightFt,
@@ -4426,6 +4429,10 @@ namespace HaulBuilder
                 Copy.WellPads.Add(Pad.Clone());
             }
 
+            // The initializer assigns the profile options, which marks them explicit.
+            // The caller's marks are what the preset must see.
+            Copy.CopyExplicitProfileOptionsFrom(Options);
+            Copy.ProfileSources = Options.ProfileSources;
             return Copy;
         }
 
@@ -4586,6 +4593,8 @@ namespace HaulBuilder
             Destination.ArcSpeedMph = Source.ArcSpeedMph;
             Destination.GradeLaneSpeedMph = Source.GradeLaneSpeedMph;
             Destination.AllowLeaveField = Source.AllowLeaveField;
+            // The assignment above marks the clone as explicit. Restore the caller's mark.
+            Destination.CopyAllowLeaveSelectionFrom(Source);
         }
 
         /// <summary>
@@ -4630,6 +4639,9 @@ namespace HaulBuilder
             if (!Enum.IsDefined(Options.LineupMode))
                 throw new ArgumentOutOfRangeException(
                     nameof(Options.LineupMode));
+            if (!Enum.IsDefined(Options.PlanProfile))
+                throw new ArgumentOutOfRangeException(
+                    nameof(Options.PlanProfile));
             Positive(Options.ScraperCapacityLcy,
                 nameof(Options.ScraperCapacityLcy));
             Positive(Options.SwellFactor, nameof(Options.SwellFactor));

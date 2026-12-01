@@ -86,38 +86,162 @@ namespace HaulBuilder
         public Double ToleranceMm { get; set; }
 
         /// <summary>
+        /// Options the caller assigned. The profile does not replace these.
+        /// The constructor leaves this empty, so a new options object is all profile.
+        /// </summary>
+        private ProfileOptionMarks _ExplicitProfileOptions;
+
+        /// <summary>
+        /// Gets or sets the preset that fills profile options the caller did not assign.
+        /// <see cref="PlanProfile.Finish"/> is the default and matches today's plan.
+        /// </summary>
+        public PlanProfile PlanProfile { get; set; }
+
+        /// <summary>
         /// Gets or sets the grade band in millimetres.
         /// Zero is off: a cell is scraper work under the existing <see cref="ToleranceMm"/>.
         /// Above zero, a cell is done when its remaining cut or fill is within this band.
         /// Road cells keep <see cref="ToleranceMm"/> either way.
+        /// Assigning this, including zero, keeps the profile from replacing it.
         /// </summary>
-        public Double GradeToleranceMm { get; set; }
+        public Double GradeToleranceMm
+        {
+            get
+            {
+                return _GradeToleranceMm;
+            }
+
+            set
+            {
+                _GradeToleranceMm = value;
+                _ExplicitProfileOptions |= ProfileOptionMarks.GradeToleranceMm;
+            }
+        }
+
+        /// <summary>Grade band assigned by the caller, or the profile when the caller did not assign it.</summary>
+        private Double _GradeToleranceMm;
 
         /// <summary>
         /// Gets or sets the publish floor, as a fraction of the bowl.
         /// Zero is off: every haul is published, including the existing top-up packing.
         /// Above zero, a haul whose load is below this share is not published and its cells stay on the grid.
         /// This is not <see cref="HaulOptimizationOptions.MinTripLoadPct"/>, which only decides when a short trip is topped up.
+        /// Assigning this, including zero, keeps the profile from replacing it.
         /// </summary>
-        public Double MinTripLoadPct { get; set; }
+        public Double MinTripLoadPct
+        {
+            get
+            {
+                return _MinTripLoadPct;
+            }
+
+            set
+            {
+                _MinTripLoadPct = value;
+                _ExplicitProfileOptions |= ProfileOptionMarks.MinTripLoadPct;
+            }
+        }
+
+        /// <summary>Publish floor assigned by the caller, or the profile when the caller did not assign it.</summary>
+        private Double _MinTripLoadPct;
 
         /// <summary>
         /// Gets or sets whether leftover scraper-depth cells are packed into hauls after the floor.
         /// Off leaves that soil as residue. On publishes a haul only when it meets <see cref="MinTripLoadPct"/>.
+        /// Assigning this keeps the profile from replacing it.
         /// </summary>
-        public Boolean ResidueSweep { get; set; }
+        public Boolean ResidueSweep
+        {
+            get
+            {
+                return _ResidueSweep;
+            }
+
+            set
+            {
+                _ResidueSweep = value;
+                _ExplicitProfileOptions |= ProfileOptionMarks.ResidueSweep;
+            }
+        }
+
+        /// <summary>Residue sweep assigned by the caller, or the profile when the caller did not assign it.</summary>
+        private Boolean _ResidueSweep;
 
         /// <summary>
         /// Gets or sets the most blade-up, in metres, a haul may drive between detached cut pieces while the bowl is growing.
         /// Zero is off: every piece that today's search would add is still added. A haul is never split after it is built.
+        /// Assigning this, including zero, keeps the profile from replacing it.
         /// </summary>
-        public Double MaxBladeUpTransitM { get; set; }
+        public Double MaxBladeUpTransitM
+        {
+            get
+            {
+                return _MaxBladeUpTransitM;
+            }
+
+            set
+            {
+                _MaxBladeUpTransitM = value;
+                _ExplicitProfileOptions |= ProfileOptionMarks.MaxBladeUpTransitM;
+            }
+        }
+
+        /// <summary>Blade-up cap assigned by the caller, or the profile when the caller did not assign it.</summary>
+        private Double _MaxBladeUpTransitM;
 
         /// <summary>
         /// Gets or sets the straight-lineup length.
         /// <see cref="HaulBuilder.LineupMode.Current"/> keeps today's equipment-length straights.
+        /// Assigning this keeps the profile from replacing it.
         /// </summary>
-        public LineupMode LineupMode { get; set; }
+        public LineupMode LineupMode
+        {
+            get
+            {
+                return _LineupMode;
+            }
+
+            set
+            {
+                _LineupMode = value;
+                _ExplicitProfileOptions |= ProfileOptionMarks.LineupMode;
+            }
+        }
+
+        /// <summary>Lineup assigned by the caller, or the profile when the caller did not assign it.</summary>
+        private LineupMode _LineupMode;
+
+        /// <summary>
+        /// Where the profile options came from after the preset was applied.
+        /// Null until <see cref="PlanProfilePresets.Apply"/> runs. The planner does not read it.
+        /// </summary>
+        internal ProfileSources? ProfileSources { get; set; }
+
+        /// <summary>
+        /// True when the caller assigned this profile option.
+        /// </summary>
+        /// <param name="Mark">One profile option.</param>
+        /// <returns>True when that property was assigned.</returns>
+        internal Boolean ProfileOptionWasSet
+            (
+            ProfileOptionMarks Mark
+            )
+        {
+            return (_ExplicitProfileOptions & Mark) == Mark;
+        }
+
+        /// <summary>
+        /// Copies which profile options the caller assigned.
+        /// The clone's setters mark every copied value as assigned. This puts the caller's marks back.
+        /// </summary>
+        /// <param name="Source">Options the caller built.</param>
+        internal void CopyExplicitProfileOptionsFrom
+            (
+            HaulBuilderOptions Source
+            )
+        {
+            _ExplicitProfileOptions = Source._ExplicitProfileOptions;
+        }
 
         /// <summary>Gets or sets scraper capacity in loose cubic yards.</summary>
         public Double ScraperCapacityLcy { get; set; }

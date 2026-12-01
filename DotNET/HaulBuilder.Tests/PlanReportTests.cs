@@ -201,7 +201,67 @@ namespace HaulBuilder.Tests
                 String Text = File.ReadAllText(Dest);
                 Assert.Contains("0BM1", Text);
                 Assert.Contains("3GRD", Text);
+                Assert.Contains("scraper-done", Text);
                 Assert.Equal(4, CountCode(Text, "3GRD"));
+            }
+            finally
+            {
+                if (Directory.Exists(Folder))
+                {
+                    Directory.Delete(Folder, true);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Each grid row's comment is scraper-done, land plane, residue not planned, or road.
+        /// Benchmarks stay ahead of the 3GRD rows and keep the source comment.
+        /// </summary>
+        [Fact]
+        public void PredictedAgdCommentsNameTheStatus
+            (
+            )
+        {
+            String Folder = Path.Combine(Path.GetTempPath(), "haul-status-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(Folder);
+            String Source = Path.Combine(Folder, "source.agd");
+            String Dest = Path.Combine(Folder, "predicted.agd");
+            try
+            {
+                File.WriteAllText(
+                    Source,
+                    "Latitude (deg), Longitude (deg), Elevation Existing(m), Elevation Proposed(m), CutFill(m), Code, Comments\n"
+                    + "36.00000000, -90.00000000, 30.000,,,0BM1, bench\n",
+                    new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+                Grid Grid = SquareGrid();
+                Grid.Existing[0, 1] = 10.005;
+                Grid.Existing[1, 0] = 10.040;
+                RoadPadSurface Roads = new RoadPadSurface(2, 2);
+                Roads.PanM[0, 0] = 0.02;
+                HaulBuilderResult Result = new HaulBuilderResult
+                {
+                    Options = new HaulBuilderOptions
+                    {
+                        AgdPath = Source,
+                        ToleranceMm = 10.0,
+                    },
+                    Grid = Grid,
+                    RoadPads = Roads,
+                };
+                EndSurfaceReport.WriteAgd(Result, Dest);
+                String Text = File.ReadAllText(Dest);
+                Assert.StartsWith(
+                    "Latitude (deg), Longitude (deg), Elevation Existing(m), Elevation Proposed(m), CutFill(m), Code, Comments",
+                    Text.TrimStart());
+                Int32 Bench = Text.IndexOf("0BM1", StringComparison.Ordinal);
+                Int32 GridRow = Text.IndexOf("3GRD", StringComparison.Ordinal);
+                Assert.True(Bench > 0);
+                Assert.True(GridRow > Bench);
+                Assert.Contains("bench", Text);
+                Assert.Contains("3GRD, road", Text);
+                Assert.Contains("3GRD, land plane", Text);
+                Assert.Contains("3GRD, residue not planned", Text);
+                Assert.Contains("3GRD, scraper-done", Text);
             }
             finally
             {
