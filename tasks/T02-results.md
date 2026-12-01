@@ -119,4 +119,4 @@ The reference runs in this file used the source AGD on purpose. Their valid-cell
 
 ## Commit
 
-Branch `profiles`. Hash and message are filled in by the commit that adds this file.
+Branch `profiles`. Commit `b87459752012bc798e2e8863068e945603aea883`. Message: "Record Andy's settings and round display depths on entry without changing how hauls are chosen."
