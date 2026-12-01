@@ -56,12 +56,6 @@ namespace HaulBuilder
         public Int32 RepackedRouteCount { get; set; }
 
         /// <summary>
-        /// Gets or sets how many loose cells were added onto the end of a bulk run.
-        /// A cell that would have turned the run is not counted.
-        /// </summary>
-        public Int32 BulkExtensionCount { get; set; }
-
-        /// <summary>
         /// Gets or sets bank cubic yards moved off scraper routes onto the finishing pass.
         /// </summary>
         public Double FinishingHandedBcy { get; set; }
@@ -175,18 +169,6 @@ namespace HaulBuilder
         /// Gets or sets the bank cut volume in BCY that the cleanup routes carry.
         /// </summary>
         public Double CleanupRouteBcy { get; set; }
-
-        /// <summary>
-        /// Stage labels of routes as each builder produced them, before a later
-        /// stage packs them together or a haul is split into one sequence per piece.
-        /// </summary>
-        internal List<String> BuiltStageLabels { get; } = new List<String>();
-
-        /// <summary>
-        /// Gets or sets how many routes each stage built, how many of those are
-        /// still published under that stage, and how many are not.
-        /// </summary>
-        public List<StageRouteCount> StageRoutes { get; set; } = new List<StageRouteCount>();
 
         /// <summary>
         /// Gets or sets the number of passes that the main guidance build deferred

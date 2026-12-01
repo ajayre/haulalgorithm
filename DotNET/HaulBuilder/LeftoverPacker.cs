@@ -1272,9 +1272,7 @@ namespace HaulBuilder
 
             Double ExtraS = Math.Max(0.0, ExtraM) / Math.Max(SmallLoadRules.ReturnSpeedMps, 0.01);
             Double Allowance = (FragmentBcy / BowlBcy) * SoloSeconds;
-            // One packed fragment is one extra run and the turn onto it.
-            // A zero penalty leaves this as the old comparison.
-            return PlanObjective.PackingPays(ExtraS, Allowance);
+            return ExtraS < Allowance;
         }
 
         /// <summary>

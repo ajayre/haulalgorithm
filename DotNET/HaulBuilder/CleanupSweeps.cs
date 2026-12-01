@@ -145,14 +145,6 @@ namespace HaulBuilder
                     break;
                 }
 
-                // The first heading is the leftover trip. A further heading is
-                // an extra sweep, kept only when it still lowers the objective.
-                // A zero penalty keeps today's second sweep.
-                if ((Sweep > 0) && !PlanObjective.ExtraSweepLinePays(Grid))
-                {
-                    break;
-                }
-
                 Double SweepHeading = Heading + (Sweep * 90.0);
                 List<Line> CutLines = BuildLines(
                     Grid, CutLeft, FillLeft, SweepHeading, LaneWidthM, MinimumM);
@@ -201,15 +193,7 @@ namespace HaulBuilder
                 new Dictionary<Int64, List<(Int32 Bx, Int32 By)>>();
             foreach (KeyValuePair<(Int32 Bx, Int32 By), Double> Entry in Work)
             {
-                // A cell inside the grade tolerance is a miss. The land plane takes it later.
-                if (SmallLoadRules.IsActive)
-                {
-                    if (!GradeWork.IsScraperWork(Entry.Key.By, Entry.Key.Bx, Entry.Value))
-                    {
-                        continue;
-                    }
-                }
-                else if (!(Entry.Value > DEPTH_EPSILON_M))
+                if (!(Entry.Value > DEPTH_EPSILON_M))
                 {
                     continue;
                 }
@@ -726,12 +710,6 @@ namespace HaulBuilder
             foreach (KeyValuePair<(Int32 Bx, Int32 By), Double> Entry in Left)
             {
                 if (!(Entry.Value > DEPTH_EPSILON_M))
-                {
-                    continue;
-                }
-
-                // Scraper-depth leftovers are not land-plane work. They stay unplanned.
-                if (SmallLoadRules.IsActive && GradeWork.IsScraperWork(Entry.Key.By, Entry.Key.Bx, Entry.Value))
                 {
                     continue;
                 }

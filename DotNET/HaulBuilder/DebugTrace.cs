@@ -166,7 +166,7 @@ namespace HaulBuilder
             }
         }
 
-        /// <summary>Writes field, balance, search, time, diesel, and stage figures.</summary>
+        /// <summary>Writes field, balance, search, time, and diesel figures.</summary>
         /// <param name="Text">Trace being built.</param>
         /// <param name="Options">Options used to size the bowl.</param>
         /// <param name="Result">Completed or partial result.</param>
@@ -230,12 +230,10 @@ namespace HaulBuilder
             WriteLine(Text, 2, "Unsequenceable passes: " + Result.UnsequenceablePassCount.ToString(CultureInfo.InvariantCulture));
             WriteLine(Text, 2, "Failed routes: " + Result.FailedRouteCount.ToString(CultureInfo.InvariantCulture));
             WriteLine(Text, 2, "Repacked routes: " + Result.RepackedRouteCount.ToString(CultureInfo.InvariantCulture));
-            WriteLine(Text, 2, "Bulk cells added onto a run: " + Result.BulkExtensionCount.ToString(CultureInfo.InvariantCulture));
             WriteLine(Text, 2, "Guidance points: " + (Result.GuidancePoints == null ? "0" : Result.GuidancePoints.Count.ToString(CultureInfo.InvariantCulture)));
             WriteLine(Text, 2, "Manual assists: " + (Result.LifecycleGuidance == null ? "not built" : Result.LifecycleGuidance.ManualAssistCount.ToString(CultureInfo.InvariantCulture)));
             WriteGuidanceTime(Text, Result);
             WriteDiesel(Text, Result);
-            WriteStageCounts(Text, Result);
             WriteIssues(Text, Result);
         }
 
@@ -287,37 +285,6 @@ namespace HaulBuilder
             if (Diesel.Blocked)
             {
                 WriteLine(Text, 4, "Pricing was refused.");
-            }
-        }
-
-        /// <summary>Writes how many routes each stage built and how many are still published.</summary>
-        /// <param name="Text">Trace being built.</param>
-        /// <param name="Result">Result that holds the stage ledger.</param>
-        private static void WriteStageCounts
-            (
-            StringBuilder Text,
-            HaulBuilderResult Result
-            )
-        {
-            Text.AppendLine();
-            WriteLine(Text, 2, "Routes by stage");
-            if ((Result.StageRoutes == null) || (Result.StageRoutes.Count == 0))
-            {
-                WriteLine(Text, 4, "No stage ledger.");
-                return;
-            }
-
-            WriteLine(Text, 4, "stage        built  published  not published  reason");
-            foreach (StageRouteCount Row in Result.StageRoutes)
-            {
-                WriteLine(Text, 4, String.Format(
-                    CultureInfo.InvariantCulture,
-                    "{0,-12} {1,5} {2,10} {3,14}  {4}",
-                    Row.Stage,
-                    Row.Built,
-                    Row.Published,
-                    Row.NotPublished,
-                    Row.Reason));
             }
         }
 

@@ -744,9 +744,6 @@ namespace HaulBuilder
                 List<(Double X, Double Y)> Points =
                     new List<(Double X, Double Y)>(Previous.DrivePoints);
                 Points.AddRange(Next.DrivePoints);
-                // The three-metre headings can agree while the splice itself is a
-                // short corner. That corner is what the half-metre sample rejects.
-                Points = OpenTightBends(Points, COVERAGE_MINIMUM_RADIUS_M);
                 Runs[Index - 1] = new Run(
                     Cells,
                     Points[0],
@@ -860,11 +857,9 @@ namespace HaulBuilder
             if (Spine.Count == 0) Spine.Add(Start);
             Double SpacingM = Math.Max(0.5, Grid.GridSizeM * 0.5);
             FieldEdgePolicy Edge = new FieldEdgePolicy(Grid, Grid.GridSizeM);
-            return OpenTightBends(
-                ResampleFlow(
-                    FilletFlow(SmoothFlow(Spine, Edge), COVERAGE_MINIMUM_RADIUS_M, SpacingM, Edge),
-                    SpacingM),
-                COVERAGE_MINIMUM_RADIUS_M);
+            return ResampleFlow(
+                FilletFlow(SmoothFlow(Spine, Edge), COVERAGE_MINIMUM_RADIUS_M, SpacingM, Edge),
+                SpacingM);
         }
 
         /// <summary>
@@ -1174,7 +1169,7 @@ namespace HaulBuilder
         /// <param name="Points">Path in drive order.</param>
         /// <param name="RadiusM">Turning-circle radius in metres.</param>
         /// <returns>A path whose bends fit the circle.</returns>
-        internal static List<(Double X, Double Y)> OpenTightBends
+        private static List<(Double X, Double Y)> OpenTightBends
             (
             List<(Double X, Double Y)> Points,
             Double RadiusM
@@ -1185,12 +1180,11 @@ namespace HaulBuilder
                 return new List<(Double X, Double Y)>(Points);
             }
             // Under the check's 2% allowance, so a sample that lands between
-            // ours still passes. A true arc at R measures about 1/R and is
-            // left alone.
+            // ours still passes.
             Double Limit = 0.98 / RadiusM;
             const Double SampleM = 0.5;
             List<(Double X, Double Y)> Current = DensifyFlow(Points, SampleM);
-            for (Int32 Pass = 0; Pass < 32; Pass += 1)
+            for (Int32 Pass = 0; Pass < 16; Pass += 1)
             {
                 List<(Double X, Double Y)> Source =
                     new List<(Double X, Double Y)>(Current);
@@ -1229,12 +1223,14 @@ namespace HaulBuilder
                         continue;
                     }
                     // The chord across the window is the straight the pan can
-                    // drive. A light pull leaves a long gentle bend over the limit.
+                    // drive. Halfway keeps a series of bends from flipping.
                     (Double X, Double Y) Chord = FlowChord(
                         Source[Back],
                         Source[Forward],
                         Source[Index]);
-                    Current[Index] = Chord;
+                    Current[Index] = (
+                        (Source[Index].X + Chord.X) * Constants.HALF_SCALE,
+                        (Source[Index].Y + Chord.Y) * Constants.HALF_SCALE);
                     Opened = true;
                 }
                 if (!Opened)

@@ -50,7 +50,7 @@ namespace HaulBuilder.Tests
                     IncludeGuidanceCsv = false,
                 };
                 Options.Guidance.AllowLeaveField = true;
-                Options.Optimization.GradeToleranceMm = 17.0;
+                Options.Optimization.LandPlaneMaxMoveMm = 17.0;
                 Options.Ponding.Optimize = false;
                 HaulBuilderResult Result = new HaulBuilderEngine().Run(Options);
                 Assert.True(File.Exists(TracePath));
@@ -60,10 +60,9 @@ namespace HaulBuilder.Tests
                 Assert.Contains("Enable debug trace: yes", Text);
                 Assert.Contains("Debug trace file: " + Path.GetFullPath(TracePath), Text);
                 Assert.Contains("Allow leave field: yes", Text);
-                Assert.Contains("Grade tolerance: 17 mm", Text);
+                Assert.Contains("Land plane max move: 17 mm", Text);
                 Assert.Contains("Grid size: 8.5 ft", Text);
                 Assert.Contains("Scraper capacity: 20 LCY", Text);
-                Assert.Contains("Flow loading: Ribbon", Text);
                 Assert.Contains("Min trip load: 15%", Text);
                 Assert.Contains("Road min trip load: 15%", Text);
                 Assert.Contains("Blade shaping hours per ft: 0", Text);

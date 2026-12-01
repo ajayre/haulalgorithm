@@ -4,25 +4,14 @@ using System.Collections.Generic;
 namespace HaulBuilder
 {
     /// <summary>
-    /// Before leftover packing, lengthens a bulk run by the next cell on its
-    /// line. The cell has to sit immediately before or after the run, within
-    /// half a lane of that line, and the step has to keep the run's heading.
-    /// That straight step adds no extra turn and no extra run, so the
-    /// complexity charge is zero and the cell is kept. A hole in the middle,
-    /// a side step, or a cell that would turn the run does not lower the
-    /// objective: the connector would have to change shape. Those cells stay
-    /// loose for a sweep or the finishing pass.
+    /// Before leftover packing, pulls an off-grade cell onto a bulk run that
+    /// already drives its line. The blade stays on target, so the cell is cut
+    /// or filled. A cell more than half a lane off the line stays loose.
     /// </summary>
     internal static class BulkRunExtender
     {
         /// <summary>A cell this close to zero depth is not work.</summary>
         private const Double DEPTH_EPSILON_M = 1e-4;
-
-        /// <summary>
-        /// A step this far off the run heading is a turn. The run would no
-        /// longer be the same straight line, and the connector would change shape.
-        /// </summary>
-        private const Double NO_TURN_DEG = 4.0;
 
         /// <summary>
         /// Adds loose cells that lie on a bulk run, while the bowl has room
@@ -33,8 +22,8 @@ namespace HaulBuilder
         /// <param name="Loose">Depth not yet on any trip.</param>
         /// <param name="BowlBcy">Bowl capacity in bank cubic yards.</param>
         /// <param name="LaneWidthM">One blade lane, in metres.</param>
-        /// <returns>How many cells were absorbed. Zero when nothing changed.</returns>
-        internal static Int32 Extend
+        /// <returns>True when at least one cell was absorbed.</returns>
+        internal static Boolean Extend
             (
             Grid Grid,
             List<Pass> Passes,
@@ -45,7 +34,7 @@ namespace HaulBuilder
         {
             if ((Grid == null) || (Passes == null) || (Loose == null) || !(LaneWidthM > 0.0))
             {
-                return 0;
+                return false;
             }
 
             Dictionary<(HaulLaneBuilder.WorkKind Kind, Int32 Bx, Int32 By), Double> Left =
@@ -65,7 +54,7 @@ namespace HaulBuilder
 
             if (Left.Count == 0)
             {
-                return 0;
+                return false;
             }
 
             Double CutPer = Grid.AreaM2 * Constants.M3_TO_CY;
@@ -73,7 +62,7 @@ namespace HaulBuilder
             Double MaxDepthM = Grid.MaxDepthMm > 0.0
                 ? Grid.MaxDepthMm / Constants.MILLIMETERS_PER_METER
                 : Double.PositiveInfinity;
-            Int32 Added = 0;
+            Boolean Any = false;
             Int32 Guard = Left.Count + 2;
             while (Guard > 0)
             {
@@ -107,31 +96,17 @@ namespace HaulBuilder
                     break;
                 }
 
-                // Keep the sweep's direction. Reordering it would move the connector.
-                if (!Apply(Grid, Passes, Best, CutPer))
-                {
-                    break;
-                }
-
+                Apply(Grid, Passes, Best, CutPer);
                 Keep(Left, Best.Cut);
                 Keep(Left, Best.Fill);
-                if (Best.Cut != null)
-                {
-                    Added += 1;
-                }
-
-                if (Best.Fill != null)
-                {
-                    Added += 1;
-                }
-
+                Any = true;
                 if (Left.Count == 0)
                 {
                     break;
                 }
             }
 
-            return Added;
+            return Any;
         }
 
         /// <summary>
@@ -353,14 +328,7 @@ namespace HaulBuilder
             HaulLaneBuilder.WorkKind Kind = CutSide
                 ? HaulLaneBuilder.WorkKind.Cut
                 : HaulLaneBuilder.WorkKind.Fill;
-            // Membership is asked once per loose cell. A scan of the side each time
-            // makes a large field take minutes for the same answer.
-            HashSet<(Int32 Bx, Int32 By)> OnSide = new HashSet<(Int32 Bx, Int32 By)>();
-            foreach (((Int32 Bx, Int32 By) Cell, Double DepthM) Entry in Side)
-            {
-                OnSide.Add(Entry.Cell);
-            }
-
+            Double HalfLane = LaneWidthM * Constants.HALF_SCALE;
             List<List<Int32>> Runs = SplitRuns(Grid, Side, LaneWidthM);
             foreach (List<Int32> Run in Runs)
             {
@@ -376,174 +344,88 @@ namespace HaulBuilder
                     continue;
                 }
 
-                // Only the cells touching either end can pass the one-cell reach.
-                // Scanning every loose cell gave the same winner and did not finish on Shop 2.
-                (Int32 Bx, Int32 By) RunStart = Side[Run[0]].Cell;
-                (Int32 Bx, Int32 By) RunEnd = Side[Run[Run.Count - 1]].Cell;
-                for (Int32 StepY = -1; StepY <= 1; StepY += 1)
+                Double Ux = Dx / Length;
+                Double Uy = Dy / Length;
+                Double SpanMin = 0.0;
+                Double SpanMax = 0.0;
+                for (Int32 Index = 0; Index < Run.Count; Index += 1)
                 {
-                    for (Int32 StepX = -1; StepX <= 1; StepX += 1)
-                    {
-                        if ((StepX == 0) && (StepY == 0))
-                        {
-                            continue;
-                        }
-
-                        Consider(RunStart.Bx + StepX, RunStart.By + StepY);
-                        Consider(RunEnd.Bx + StepX, RunEnd.By + StepY);
-                    }
+                    (Double X, Double Y) At = Grid.CellCenterXy(
+                        Side[Run[Index]].Cell.Bx,
+                        Side[Run[Index]].Cell.By);
+                    Double Along = ((At.X - Start.X) * Ux) + ((At.Y - Start.Y) * Uy);
+                    SpanMin = Math.Min(SpanMin, Along);
+                    SpanMax = Math.Max(SpanMax, Along);
                 }
 
-                void Consider(Int32 Bx, Int32 By)
+                foreach (KeyValuePair<(HaulLaneBuilder.WorkKind Kind, Int32 Bx, Int32 By), Double> Entry in Left)
                 {
-                    (Int32 Bx, Int32 By) Cell = (Bx, By);
-                    if (!Left.TryGetValue((Kind, Bx, By), out Double DepthM) || !(DepthM > DEPTH_EPSILON_M))
+                    if ((Entry.Key.Kind != Kind) || !(Entry.Value > DEPTH_EPSILON_M))
                     {
-                        return;
+                        continue;
                     }
 
-                    if (OnSide.Contains(Cell))
+                    (Int32 Bx, Int32 By) Cell = (Entry.Key.Bx, Entry.Key.By);
+                    if (Listed(Side, Cell))
                     {
-                        return;
+                        continue;
                     }
 
-                    // Either end of the straight run. A cell between the ends is not an extension.
-                    Candidate Ahead = AtEnd(
-                        Grid, Side, Run, true, Cell, DepthM, LaneWidthM, MaxDepthM,
-                        PassIndex, CutSide, Kind);
-                    Candidate Behind = AtEnd(
-                        Grid, Side, Run, false, Cell, DepthM, LaneWidthM, MaxDepthM,
-                        PassIndex, CutSide, Kind);
-                    Candidate Found = Closer(Ahead, Behind);
-                    if (Found == null)
+                    (Double X, Double Y) At = Grid.CellCenterXy(Cell.Bx, Cell.By);
+                    Double RelX = At.X - Start.X;
+                    Double RelY = At.Y - Start.Y;
+                    Double Along = (RelX * Ux) + (RelY * Uy);
+                    Double Lateral = Math.Abs((RelX * -Uy) + (RelY * Ux));
+                    // Half a lane is the blade. Farther than that is the next lane, not this line.
+                    if (Lateral > HalfLane + 1e-6)
                     {
-                        return;
+                        continue;
                     }
 
-                    if ((Best != null) && (Best.OutsideM <= Found.OutsideM + 1e-9))
+                    Double Outside = 0.0;
+                    if (Along < SpanMin)
                     {
-                        return;
+                        Outside = SpanMin - Along;
+                    }
+                    else if (Along > SpanMax)
+                    {
+                        Outside = Along - SpanMax;
                     }
 
-                    Best = Found;
+                    // One lane past the end is the next cell on this line. Farther waits for a sweep.
+                    if (Outside > LaneWidthM + 1e-6)
+                    {
+                        continue;
+                    }
+
+                    Double Already = DepthOn(Side, Cell);
+                    Double Room = MaxDepthM - Already;
+                    Double Take = Math.Min(Entry.Value, Room);
+                    if (!(Take > DEPTH_EPSILON_M))
+                    {
+                        continue;
+                    }
+
+                    if ((Best != null) && (Best.OutsideM <= Outside + 1e-9))
+                    {
+                        continue;
+                    }
+
+                    Best = new Candidate
+                    {
+                        PassIndex = PassIndex,
+                        CutSide = CutSide,
+                        Kind = Kind,
+                        Cell = Cell,
+                        LooseDepthM = Entry.Value,
+                        TakeM = Take,
+                        OutsideM = Outside,
+                        RunIndices = Run,
+                    };
                 }
             }
 
             return Best;
-        }
-
-        /// <summary>
-        /// A cell immediately beyond one end of the run, on the same heading.
-        /// </summary>
-        /// <param name="Grid">Field grid.</param>
-        /// <param name="Side">Cells on this side of the trip.</param>
-        /// <param name="Run">Indices of one straight run, in drive order.</param>
-        /// <param name="Forward">True for the end of the run. False for the start.</param>
-        /// <param name="Cell">Loose cell.</param>
-        /// <param name="LooseDepthM">Depth still loose.</param>
-        /// <param name="LaneWidthM">One lane, in metres.</param>
-        /// <param name="MaxDepthM">Deepest one pass may cut or fill a cell.</param>
-        /// <param name="PassIndex">Trip being measured.</param>
-        /// <param name="CutSide">True when the cell extends a cut run.</param>
-        /// <param name="Kind">Cut or fill.</param>
-        /// <returns>The cell when it only lengthens the run. Null when it would turn.</returns>
-        private static Candidate AtEnd
-            (
-            Grid Grid,
-            List<((Int32 Bx, Int32 By) Cell, Double DepthM)> Side,
-            List<Int32> Run,
-            Boolean Forward,
-            (Int32 Bx, Int32 By) Cell,
-            Double LooseDepthM,
-            Double LaneWidthM,
-            Double MaxDepthM,
-            Int32 PassIndex,
-            Boolean CutSide,
-            HaulLaneBuilder.WorkKind Kind
-            )
-        {
-            Int32 EndIndex = Forward ? Run[Run.Count - 1] : Run[0];
-            Int32 StepIndex = Forward ? Run[Run.Count - 2] : Run[1];
-            (Double X, Double Y) End = Grid.CellCenterXy(Side[EndIndex].Cell.Bx, Side[EndIndex].Cell.By);
-            (Double X, Double Y) StepFrom = Grid.CellCenterXy(Side[StepIndex].Cell.Bx, Side[StepIndex].Cell.By);
-            // End minus the neighbour points out of the run at either end.
-            Double Hx = End.X - StepFrom.X;
-            Double Hy = End.Y - StepFrom.Y;
-            Double Heading = Math.Sqrt((Hx * Hx) + (Hy * Hy));
-            if (!(Heading > 1e-6))
-            {
-                return null;
-            }
-
-            Double Ux = Hx / Heading;
-            Double Uy = Hy / Heading;
-            (Double X, Double Y) At = Grid.CellCenterXy(Cell.Bx, Cell.By);
-            Double RelX = At.X - End.X;
-            Double RelY = At.Y - End.Y;
-            Double Ahead = (RelX * Ux) + (RelY * Uy);
-            Double Lateral = Math.Abs((RelX * -Uy) + (RelY * Ux));
-            Double HalfLane = LaneWidthM * Constants.HALF_SCALE;
-            // Half a lane is still this blade. The next lane is a side trip.
-            if (Lateral > HalfLane + 1e-6)
-            {
-                return null;
-            }
-
-            // The next cell only. A gap, or a cell the run already spans, is not an extension.
-            Double ImmediateM = Grid.GridSizeM * Math.Sqrt(2.0);
-            if ((Ahead <= 1e-6) || (Ahead > ImmediateM + 1e-4))
-            {
-                return null;
-            }
-
-            Double TurnDeg = Math.Atan2(Lateral, Ahead) * (180.0 / Math.PI);
-            if (TurnDeg > NO_TURN_DEG)
-            {
-                return null;
-            }
-
-            Double Already = DepthOn(Side, Cell);
-            Double Room = MaxDepthM - Already;
-            Double Take = Math.Min(LooseDepthM, Room);
-            if (!(Take > DEPTH_EPSILON_M))
-            {
-                return null;
-            }
-
-            return new Candidate
-            {
-                PassIndex = PassIndex,
-                CutSide = CutSide,
-                Kind = Kind,
-                Cell = Cell,
-                LooseDepthM = LooseDepthM,
-                TakeM = Take,
-                OutsideM = Ahead,
-                RunIndices = Run,
-            };
-        }
-
-        /// <summary>The cell closer to its run. Null loses to either side.</summary>
-        /// <param name="First">One end.</param>
-        /// <param name="Second">The other end.</param>
-        /// <returns>The closer cell, or null when both ends miss.</returns>
-        private static Candidate Closer
-            (
-            Candidate First,
-            Candidate Second
-            )
-        {
-            if (First == null)
-            {
-                return Second;
-            }
-
-            if (Second == null)
-            {
-                return First;
-            }
-
-            return First.OutsideM <= Second.OutsideM ? First : Second;
         }
 
         /// <summary>
@@ -553,8 +435,7 @@ namespace HaulBuilder
         /// <param name="Passes">Trips. The chosen index is replaced.</param>
         /// <param name="Chosen">Cut and fill to add. Either side may be absent.</param>
         /// <param name="CutPer">Cut bank cubic yards per metre of depth.</param>
-        /// <returns>False when the rebuild would reverse a sweep. The trip is left unchanged.</returns>
-        private static Boolean Apply
+        private static void Apply
             (
             Grid Grid,
             List<Pass> Passes,
@@ -565,91 +446,28 @@ namespace HaulBuilder
             Pass Pass = Passes[Chosen.PassIndex];
             List<((Int32 Bx, Int32 By) Cell, Double DepthM)> Cut = Splice(Grid, Pass.CutCells, Chosen.Cut);
             List<((Int32 Bx, Int32 By) Cell, Double DepthM)> Fill = Splice(Grid, Pass.FillCells, Chosen.Fill);
-            // Splicing keeps drive order. BuildPass would flip a sweep to face the
-            // other side, and that flip is what turns the connector into a loop.
-            if (!KeepsDriveOrder(Pass.CutCells, Cut) || !KeepsDriveOrder(Pass.FillCells, Fill))
-            {
-                return false;
-            }
-
             Double Load = Volume(Cut, CutPer);
             Pass Rebuilt;
             if ((Cut.Count == 0) || (Fill.Count == 0))
             {
                 (Double X, Double Y) Anchor = Cut.Count > 0
-                    ? EndPoint(Grid, Cut, true)
-                    : EndPoint(Grid, Fill, true);
+                    ? Grid.CellCenterXy(Cut[0].Cell.Bx, Cut[0].Cell.By)
+                    : Grid.CellCenterXy(Fill[0].Cell.Bx, Fill[0].Cell.By);
                 Rebuilt = new Pass(Cut, Fill, Load, 0.0, Anchor, Anchor, Anchor, Anchor);
             }
             else
             {
-                (Double X, Double Y) CutStart = EndPoint(Grid, Cut, true);
-                (Double X, Double Y) CutEnd = EndPoint(Grid, Cut, false);
-                (Double X, Double Y) FillStart = EndPoint(Grid, Fill, true);
-                (Double X, Double Y) FillEnd = EndPoint(Grid, Fill, false);
-                Double Dx = FillStart.X - CutEnd.X;
-                Double Dy = FillStart.Y - CutEnd.Y;
-                Double Haul = Math.Sqrt((Dx * Dx) + (Dy * Dy));
-                Rebuilt = new Pass(Cut, Fill, Load, Haul, CutStart, CutEnd, FillStart, FillEnd);
+                Rebuilt = HaulBuilder.Passes.BuildPass(
+                    Grid,
+                    Cut,
+                    Fill,
+                    Load,
+                    Obstacles.EMPTY_OBSTACLES,
+                    Ordered: true);
             }
 
             CopyIdentity(Pass, Rebuilt);
             Passes[Chosen.PassIndex] = Rebuilt;
-            return true;
-        }
-
-        /// <summary>
-        /// True when the rebuilt side still drives the original cells in the same direction.
-        /// </summary>
-        /// <param name="Original">Cells before the extension.</param>
-        /// <param name="Rebuilt">Cells after the extension. May be null.</param>
-        /// <returns>True when the original order is still a subsequence.</returns>
-        private static Boolean KeepsDriveOrder
-            (
-            List<((Int32 Bx, Int32 By) Cell, Double DepthM)> Original,
-            List<((Int32 Bx, Int32 By) Cell, Double DepthM)> Rebuilt
-            )
-        {
-            if ((Original == null) || (Original.Count == 0))
-            {
-                return true;
-            }
-
-            if (Rebuilt == null)
-            {
-                return false;
-            }
-
-            Int32 Cursor = 0;
-            foreach (((Int32 Bx, Int32 By) Cell, Double DepthM) Entry in Rebuilt)
-            {
-                if ((Cursor < Original.Count) && (Entry.Cell == Original[Cursor].Cell))
-                {
-                    Cursor += 1;
-                }
-            }
-
-            return Cursor == Original.Count;
-        }
-
-        /// <summary>
-        /// Centre of the first or last cell. The list is not empty.
-        /// </summary>
-        /// <param name="Grid">Field grid.</param>
-        /// <param name="Cells">Cells in drive order.</param>
-        /// <param name="Start">True for the first cell. False for the last.</param>
-        /// <returns>World centre.</returns>
-        private static (Double X, Double Y) EndPoint
-            (
-            Grid Grid,
-            List<((Int32 Bx, Int32 By) Cell, Double DepthM)> Cells,
-            Boolean Start
-            )
-        {
-            (Int32 Bx, Int32 By) Cell = Start
-                ? Cells[0].Cell
-                : Cells[Cells.Count - 1].Cell;
-            return Grid.CellCenterXy(Cell.Bx, Cell.By);
         }
 
         /// <summary>
@@ -824,6 +642,27 @@ namespace HaulBuilder
             To.AreaFillOutline = From.AreaFillOutline;
             To.AreaCutPiece = From.AreaCutPiece;
             To.AreaFillPiece = From.AreaFillPiece;
+        }
+
+        /// <summary>True when the side already names the cell.</summary>
+        /// <param name="Side">Cells on the trip.</param>
+        /// <param name="Cell">Cell to find.</param>
+        /// <returns>True when it is already listed.</returns>
+        private static Boolean Listed
+            (
+            List<((Int32 Bx, Int32 By) Cell, Double DepthM)> Side,
+            (Int32 Bx, Int32 By) Cell
+            )
+        {
+            foreach (((Int32 Bx, Int32 By) Cell, Double DepthM) Entry in Side)
+            {
+                if (Entry.Cell == Cell)
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         /// <summary>Depth already listed for a cell. Zero when it is absent.</summary>

@@ -233,13 +233,12 @@ namespace HaulBuilder.Tests
         }
 
         /// <summary>
-        /// Shop 2 reaches correcting without a cluster handoff.
-        /// The cost search keeps the ribbon cheaper than a cluster trip for the whole field,
-        /// so there is no route number that starts cluster mode. Pairing of a short remainder
-        /// is covered by the synthetic tests above.
+        /// Runs Shop 2 through correcting and writes the field after those trips.
+        /// The route count includes the cluster trips, the thin-cut trips, and the coverage passes.
+        /// The engine prints the handoff reports.
         /// </summary>
         [Fact]
-        public void Shop2CostSearchDoesNotHandOffToClusters()
+        public void Shop2Route2888PairsAreDrawn()
         {
             String AgdPath = Path.Combine(AppContext.BaseDirectory, "Fixtures", "TheShop2_2ft.agd");
             HaulBuilderOptions Options = new HaulBuilderOptions
@@ -250,16 +249,15 @@ namespace HaulBuilder.Tests
             };
             Options.Optimization.EnableCycleChainOptimization = false;
             Options.Optimization.PairRefinementRounds = 0;
+            // The recorded route-2888 sheet used a 20-load mean. Keep that window here.
             Options.Optimization.ClusterModeAverageWindow = 20;
             HaulBuilderResult Result = new HaulBuilderEngine().Run(Options);
             Assert.NotNull(Result.PassResult);
             Assert.NotNull(Result.Grid);
             Assert.Equal(HaulSearchState.Correcting, Result.State);
-            // HaulCostSearch never takes a cluster trip on this field, so the handoff stays unset.
-            Assert.Equal(0, Result.ClusterModeStartsAtRoute);
-            Assert.True(Result.CorrectingStartsAtRoute > 1);
-            Assert.DoesNotContain(Result.PassResult.Passes, Pass => Pass.Stage == HaulStage.Clusters);
-            Assert.Contains(Result.PassResult.Passes, Pass => Pass.Stage == HaulStage.Correcting);
+            Assert.Equal(2888, Result.ClusterModeStartsAtRoute);
+            Assert.True(Result.CorrectingStartsAtRoute > Result.ClusterModeStartsAtRoute);
+            Assert.True(Result.PassResult.Passes.Count >= 2887);
             Grid Grid = Result.Grid;
             // The coverage residual. Surplus spread on a grade cell is not recorded as a haul.
             Double[,]? Found = Result.HaulOptimization?.CorrectingSurfaceM;
@@ -278,7 +276,7 @@ namespace HaulBuilder.Tests
                 "FlowRibbonProof",
                 "shop2-2026-11-20-found"));
             Directory.CreateDirectory(Folder);
-            String FieldPath = Path.Combine(Folder, "correcting-surface.png");
+            String FieldPath = Path.Combine(Folder, "route-2888-after-surplus.png");
             ResidualHauls.SaveFieldPng(FieldPath, Surface, Grid.Valid, 16);
             String SurfacePath = Path.Combine(Path.GetTempPath(), "route-surplus-surface.bin");
             using (BinaryWriter Writer = new BinaryWriter(File.Create(SurfacePath)))
@@ -348,22 +346,24 @@ namespace HaulBuilder.Tests
             IReadOnlyList<Pass> Timed = Result.PassResult.Passes;
             for (Int32 Index = 0; Index < Timed.Count; Index += 1)
             {
-                // A zero handoff is "this stage did not start", not "everything before route 0".
+                // Found order matches the stage boundaries. OrderedPasses does not.
                 Double Seconds = TimeModel.EstimatePassTime(Grid, Timed[Index], Time);
-                switch (Timed[Index].Stage)
+                Int32 Route = Index + 1;
+                if (Route < Result.ClusterModeStartsAtRoute)
                 {
-                    case HaulStage.Clusters:
-                        ClusterS += Seconds;
-                        break;
-                    case HaulStage.ThinCut:
-                        ThinS += Seconds;
-                        break;
-                    case HaulStage.Correcting:
-                        CorrectS += Seconds;
-                        break;
-                    default:
-                        FlowS += Seconds;
-                        break;
+                    FlowS += Seconds;
+                }
+                else if (Route < Result.ThinCutStartsAtRoute)
+                {
+                    ClusterS += Seconds;
+                }
+                else if (Route < Result.CorrectingStartsAtRoute)
+                {
+                    ThinS += Seconds;
+                }
+                else
+                {
+                    CorrectS += Seconds;
                 }
             }
             Console.WriteLine("flow hours: {0:R}", FlowS / 3600.0);

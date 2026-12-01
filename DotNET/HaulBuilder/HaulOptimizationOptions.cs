@@ -127,44 +127,6 @@ namespace HaulBuilder
         /// </summary>
         public Double LandPlaneMaxMoveMm { get; set; } = SmallLoadRules.DEFAULT_LAND_PLANE_MAX_MOVE_MM;
 
-        /// <summary>
-        /// Gets or sets the grade tolerance in millimetres. A cell whose remaining
-        /// cut or fill is within this of the design is done and is land-plane work.
-        /// The scraper counts a cell as a hit only when the remainder is past it.
-        /// The default is 25 mm, the same band as the land plane. Zero leaves only
-        /// numeric dust as finished.
-        /// </summary>
-        public Double GradeToleranceMm { get; set; } = SmallLoadRules.DEFAULT_LAND_PLANE_MAX_MOVE_MM;
-
-        /// <summary>
-        /// Gets or sets the seconds charged for each turn beyond cut, carry,
-        /// spread, turnaround, and grade return. Zero reproduces today's plans.
-        /// </summary>
-        public Double TurnPenaltyS { get; set; }
-
-        /// <summary>
-        /// Gets or sets the seconds charged for each cut or spread run beyond
-        /// one of each. Zero reproduces today's plans.
-        /// </summary>
-        public Double RunPenaltyS { get; set; }
-
-        /// <summary>
-        /// Gets or sets the seconds charged for each connector that leaves the field.
-        /// Zero reproduces today's plans.
-        /// </summary>
-        public Double OutsidePenaltyS { get; set; }
-
-        /// <summary>
-        /// Gets or sets the most blade-up travel one haul may drive between cut
-        /// pieces, in metres. The default is 30. Zero or less does not split a haul.
-        /// </summary>
-        public Double MaxBladeUpTransitM { get; set; } = 30.0;
-
-        /// <summary>
-        /// Gets or sets how the flow stage builds a load. The default follows the ribbon.
-        /// </summary>
-        public FlowLoadingMethod FlowLoading { get; set; } = FlowLoadingMethod.Ribbon;
-
         /// <summary>Copies all resolved tuning values.</summary>
         internal HaulOptimizationOptions Clone() => new HaulOptimizationOptions
         {
@@ -192,12 +154,6 @@ namespace HaulBuilder
             MaxFragmentsPerTrip = MaxFragmentsPerTrip,
             MaxCleanupSweeps = MaxCleanupSweeps,
             LandPlaneMaxMoveMm = LandPlaneMaxMoveMm,
-            GradeToleranceMm = GradeToleranceMm,
-            TurnPenaltyS = TurnPenaltyS,
-            RunPenaltyS = RunPenaltyS,
-            OutsidePenaltyS = OutsidePenaltyS,
-            MaxBladeUpTransitM = MaxBladeUpTransitM,
-            FlowLoading = FlowLoading,
         };
     }
 }

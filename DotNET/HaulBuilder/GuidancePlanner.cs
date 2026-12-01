@@ -173,7 +173,6 @@ static public class GuidancePlanner
             this.Passes = Passes;
             Unroutable = new List<UnroutableWork>();
             FinishingCells = new List<FinishingCell>();
-            UnsequencedEarthwork = new List<Pass>();
         }
 
         /// <summary>Gets the final connected forward-only lifecycle.</summary>
@@ -201,12 +200,6 @@ static public class GuidancePlanner
 
         /// <summary>Gets cells handed to finishing instead of a scraper route.</summary>
         public List<FinishingCell> FinishingCells { get; }
-
-        /// <summary>
-        /// Packed trips the sequencer could not draw, kept because a road finish check
-        /// still has to move that soil. Empty when every packed trip was drawn, and when the job has no road.
-        /// </summary>
-        public List<Pass> UnsequencedEarthwork { get; }
     }
 
     /// <summary>Builds the default production guidance and final-geometry timing.</summary>
@@ -259,7 +252,7 @@ static public class GuidancePlanner
                 Diagnostic: ReportDiagnostic,
                 StopOnFailure: true);
             // A route with no path is not kept. Its soil is packed once and sequenced again.
-            (Passes, Int32 FailedRoutes, Int32 RepackedRoutes, List<UnroutableWork> Unroutable, List<FinishingCell> Finishing, List<Pass> Unsequenced) =
+            (Passes, Int32 FailedRoutes, Int32 RepackedRoutes, List<UnroutableWork> Unroutable, List<FinishingCell> Finishing) =
                 RepackFailedRoutes(
                     Route,
                     Passes,
@@ -268,8 +261,7 @@ static public class GuidancePlanner
                     Options.Guidance.AllowLeaveField,
                     Progress,
                     ReportDiagnostic,
-                    CancellationToken,
-                    (Options.Roads != null) && (Options.Roads.Count > 0));
+                    CancellationToken);
             if (SettleSpecks(Route.OrderedPasses, Grid))
             {
                 // The merge changed the route list. The plans above no longer match it.
@@ -281,7 +273,7 @@ static public class GuidancePlanner
                     Progress: Progress,
                     Diagnostic: ReportDiagnostic,
                     StopOnFailure: true);
-                (Passes, FailedRoutes, RepackedRoutes, Unroutable, Finishing, List<Pass> SettledUnsequenced) =
+                (Passes, FailedRoutes, RepackedRoutes, Unroutable, Finishing) =
                     RepackFailedRoutes(
                         Route,
                         Passes,
@@ -290,9 +282,7 @@ static public class GuidancePlanner
                         Options.Guidance.AllowLeaveField,
                         Progress,
                         ReportDiagnostic,
-                        CancellationToken,
-                        (Options.Roads != null) && (Options.Roads.Count > 0));
-                Unsequenced.AddRange(SettledUnsequenced);
+                        CancellationToken);
             }
             CancellationToken.ThrowIfCancellationRequested();
             Action<Int32, Int32>? LifecycleProgress = Progress == null
@@ -331,106 +321,7 @@ static public class GuidancePlanner
             Built.RepackedRouteCount = RepackedRoutes;
             Built.Unroutable.AddRange(Unroutable);
             Built.FinishingCells.AddRange(Finishing);
-            Built.UnsequencedEarthwork.AddRange(Unsequenced);
             return Built;
-        }
-        finally
-        {
-            LeaveScope.Dispose();
-            CurrentGeometry.Value = PreviousGeometry;
-            CurrentCancellation.Value = PreviousCancellation;
-        }
-    }
-
-    /// <summary>
-    /// Draws guidance again for a route whose hauls were split after the first build.
-    /// Does not merge, pack, or drop soil. The pass list stays as the caller left it.
-    /// </summary>
-    /// <param name="Route">Published route, already one sequence per haul.</param>
-    /// <param name="Grid">Field grid.</param>
-    /// <param name="Field">AGD field model.</param>
-    /// <param name="HeadingDeg">Lane axis heading.</param>
-    /// <param name="Options">Production options.</param>
-    /// <param name="CancellationToken">Cancellation token.</param>
-    /// <returns>Lifecycle, timing, and waypoint guidance for the published hauls.</returns>
-    internal static BuildResult ResequencePublished
-        (
-        Route Route,
-        Grid Grid,
-        AgdField Field,
-        Double HeadingDeg,
-        HaulBuilderOptions Options,
-        CancellationToken CancellationToken = default
-        )
-    {
-        if (Route == null)
-        {
-            throw new ArgumentNullException(nameof(Route));
-        }
-
-        if (Grid == null)
-        {
-            throw new ArgumentNullException(nameof(Grid));
-        }
-
-        if (Field == null)
-        {
-            throw new ArgumentNullException(nameof(Field));
-        }
-
-        if (Options == null)
-        {
-            throw new ArgumentNullException(nameof(Options));
-        }
-
-        Double BladeM = Options.BladeWidthMm / Constants.MILLIMETERS_PER_METER;
-        GeometrySettings? PreviousGeometry = CurrentGeometry.Value;
-        CancellationToken PreviousCancellation = CurrentCancellation.Value;
-        IDisposable LeaveScope = GuidanceOptions.PushAllowLeaveField(Options.Guidance.AllowLeaveField);
-        CurrentGeometry.Value = new GeometrySettings(
-            Options.MinimumTurningDiameterFt * Constants.HALF_SCALE * Constants.FEET_TO_METERS,
-            Options.EquipmentLengthFt * Constants.FEET_TO_METERS,
-            Options.ResolveMinimumWorkLengthM());
-        CurrentCancellation.Value = CancellationToken;
-        try
-        {
-            CancellationToken.ThrowIfCancellationRequested();
-            // The hauls are already split. Sequence them without packing soil onto another haul.
-            List<LifecyclePlanner.PassPlan> Passes = BuildWholePlanPasses(
-                Route,
-                Grid,
-                BladeM,
-                true,
-                Progress: null,
-                Diagnostic: null,
-                StopOnFailure: true);
-            LifecyclePlanner.Result Lifecycle = LifecyclePlanner.Build(
-                Passes,
-                true,
-                Options.EquipmentLengthFt * Constants.FEET_TO_METERS,
-                Options.MinimumTurningDiameterFt * Constants.HALF_SCALE * Constants.FEET_TO_METERS,
-                Math.Min(Constants.HALF_SCALE, Grid.GridSizeM),
-                Grid,
-                FillSequencesPrepared: true,
-                CancellationToken: CancellationToken);
-            if (!Lifecycle.Success)
-            {
-                throw new InvalidOperationException(
-                    "Guidance lifecycle construction failed: " + Lifecycle.FailureReason);
-            }
-
-            GuidanceTiming.Result Timing = GuidanceTiming.Estimate(
-                Lifecycle,
-                new GuidanceTiming.Options(Options));
-            GuidanceResult Guidance = BuildGuidanceResult(
-                Lifecycle,
-                Timing,
-                Route,
-                Grid,
-                Field,
-                HeadingDeg,
-                Options);
-            return new BuildResult(Lifecycle, Timing, Guidance, Passes);
         }
         finally
         {
@@ -505,17 +396,11 @@ static public class GuidancePlanner
         List<LifecyclePlanner.Segment> Segments =
             new List<LifecyclePlanner.Segment>(Head.Lifecycle.Segments);
         Segments.AddRange(Tail.Lifecycle.Segments);
-        // The two plans were each drivable. The join between them still has to turn.
-        LifecyclePlanner.CloseHeadingGaps(
-            Segments,
-            Options.MinimumTurningDiameterFt * Constants.HALF_SCALE * Constants.FEET_TO_METERS,
-            Math.Min(Constants.HALF_SCALE, Grid.GridSizeM),
-            Grid);
         LifecyclePlanner.Result Lifecycle = new LifecyclePlanner.Result(
             Head.Lifecycle.Success && Tail.Lifecycle.Success,
             Segments,
             Head.Lifecycle.ManualAssistCount + Tail.Lifecycle.ManualAssistCount,
-            LifecyclePlanner.TotalDistance(Segments),
+            Head.Lifecycle.DistanceM + Tail.Lifecycle.DistanceM,
             Head.Lifecycle.Success
                 ? Tail.Lifecycle.FailureReason
                 : Head.Lifecycle.FailureReason);
@@ -533,8 +418,6 @@ static public class GuidancePlanner
         Merged.Unroutable.AddRange(Tail.Unroutable);
         Merged.FinishingCells.AddRange(Head.FinishingCells);
         Merged.FinishingCells.AddRange(Tail.FinishingCells);
-        Merged.UnsequencedEarthwork.AddRange(Head.UnsequencedEarthwork);
-        Merged.UnsequencedEarthwork.AddRange(Tail.UnsequencedEarthwork);
         return Merged;
     }
 
@@ -579,7 +462,6 @@ static public class GuidancePlanner
         Rerouted.RepackedRouteCount = Source.RepackedRouteCount;
         Rerouted.Unroutable.AddRange(Source.Unroutable);
         Rerouted.FinishingCells.AddRange(Source.FinishingCells);
-        Rerouted.UnsequencedEarthwork.AddRange(Source.UnsequencedEarthwork);
         return (Rerouted, Routed);
     }
 
@@ -806,69 +688,6 @@ static public class GuidancePlanner
     }
 
     /// <summary>
-    /// Metres a grade return adds after the spread itself is already counted.
-    /// That is the drive back over every spread run, plus the turnaround onto that return.
-    /// A second spread run is inside <paramref name="SpreadWorkM"/>, so its grade pass is included.
-    /// </summary>
-    /// <param name="SpreadWorkM">Length of the spread runs, in metres.</param>
-    /// <param name="TurnaroundM">Turn from the last spread onto the grade, in metres.</param>
-    /// <returns>The extra metres.</returns>
-    static internal Double GradeReturnExtraMetres
-        (
-        Double SpreadWorkM,
-        Double TurnaroundM
-        )
-    {
-        return Math.Max(0.0, SpreadWorkM) + Math.Max(0.0, TurnaroundM);
-    }
-
-    /// <summary>
-    /// Length of the turn from the last spread onto the reverse grade.
-    /// Zero when the fill has no run or the turn does not fit.
-    /// </summary>
-    /// <param name="Fill">Prepared spread sequence.</param>
-    /// <param name="Grid">Field the turn is planned on.</param>
-    /// <returns>Turnaround metres.</returns>
-    private static Double GradeTurnaroundMetres
-        (
-        RunSequencer.Result Fill,
-        Grid Grid
-        )
-    {
-        if ((Fill == null) || !Fill.Success || (Fill.Runs.Count == 0))
-        {
-            return 0.0;
-        }
-
-        Double SpacingM = Math.Min(Constants.HALF_SCALE, Grid.GridSizeM);
-        List<RunSequencer.SequencedRun> GradeRuns = LifecyclePlanner.BuildGradeRuns(
-            Fill.Runs,
-            0.0,
-            PlanningMinimumRadiusM,
-            SpacingM,
-            Grid);
-        if (GradeRuns.Count == 0)
-        {
-            return 0.0;
-        }
-
-        TransitPlanner.Result Turn = TransitPlanner.Connect(
-            Fill.Runs[Fill.Runs.Count - 1].ExitPose,
-            GradeRuns[0].EntryPose,
-            PlanningMinimumRadiusM,
-            SpacingM,
-            Grid,
-            EdgeAllowanceM: Grid.GridSizeM,
-            AllowForwardDetour: true);
-        if (!Turn.Success)
-        {
-            return 0.0;
-        }
-
-        return Turn.LengthM;
-    }
-
-    /// <summary>
     /// Tests whether one allocation retains its minimum-run geometry through the
     /// immutable cut-to-fill and grade-return guidance rules.
     /// </summary>
@@ -998,13 +817,7 @@ static public class GuidancePlanner
                 Grid);
             if (Connector.Success) DistanceM += Connector.LengthM;
         }
-        if (GradeReturn)
-        {
-            // The spread is already in DistanceM. The grade drives back over it, after the turnaround.
-            DistanceM += GradeReturnExtraMetres(
-                Fill.WorkDistanceM,
-                GradeTurnaroundMetres(FillSequence, Grid));
-        }
+        if (GradeReturn) DistanceM += Fill.WorkDistanceM;
         return new CompactCycleResult(
             true,
             Cut.Runs.Count,
@@ -1053,31 +866,25 @@ static public class GuidancePlanner
     /// <param name="LeaveFieldAllowed">True when a path may leave the field.</param>
     /// <param name="Progress">Optional guidance progress sink.</param>
     /// <param name="Diagnostic">Optional diagnostic sink.</param>
-        /// <param name="CancellationToken">Cancellation token.</param>
-        /// <param name="KeepDeepEarthwork">
-        /// True when a road finish check will reject soil that was only written down as finishing.
-        /// A packed trip the sequencer cannot draw stays in the plan when any cell is deeper than the land plane.
-        /// </param>
-        /// <returns>The plans that still have a path, how many routes failed, how many were packed back, the cells still loose, and the trips kept without a drawn path.</returns>
-        private static (
-            List<LifecyclePlanner.PassPlan> Plans,
-            Int32 FailedRoutes,
-            Int32 RepackedRoutes,
-            List<UnroutableWork> Unroutable,
-            List<FinishingCell> Finishing,
-            List<Pass> Unsequenced)
-            RepackFailedRoutes
-            (
-            Route Route,
-            List<LifecyclePlanner.PassPlan> Passes,
-            Grid Grid,
-            Double BladeM,
-            Boolean LeaveFieldAllowed,
-            Action<String, Int32, Int32>? Progress,
-            Action<String>? Diagnostic,
-            CancellationToken CancellationToken,
-            Boolean KeepDeepEarthwork
-            )
+    /// <param name="CancellationToken">Cancellation token.</param>
+    /// <returns>The plans that still have a path, how many routes failed, how many were packed back, and the cells still loose.</returns>
+    private static (
+        List<LifecyclePlanner.PassPlan> Plans,
+        Int32 FailedRoutes,
+        Int32 RepackedRoutes,
+        List<UnroutableWork> Unroutable,
+        List<FinishingCell> Finishing)
+        RepackFailedRoutes
+        (
+        Route Route,
+        List<LifecyclePlanner.PassPlan> Passes,
+        Grid Grid,
+        Double BladeM,
+        Boolean LeaveFieldAllowed,
+        Action<String, Int32, Int32>? Progress,
+        Action<String>? Diagnostic,
+        CancellationToken CancellationToken
+        )
     {
         List<UnroutableWork> Unroutable = new List<UnroutableWork>();
         FailedRouteRepacker.Taken Taken = FailedRouteRepacker.TakeUnbuilt(
@@ -1087,31 +894,10 @@ static public class GuidancePlanner
         List<FinishingCell> Finishing = new List<FinishingCell>();
         if (Taken.FailedCount == 0)
         {
-            return (Passes, 0, 0, Unroutable, Finishing, new List<Pass>());
+            return (Passes, 0, 0, Unroutable, Finishing);
         }
 
         CancellationToken.ThrowIfCancellationRequested();
-        // A deep trip the sequencer cannot draw still has the right cells. Packing it again would spread that soil somewhere else.
-        List<Pass> Unsequenced = new List<Pass>();
-        if (KeepDeepEarthwork)
-        {
-            HashSet<Pass> Drawn = new HashSet<Pass>(Taken.Passes);
-            Double BandM = SmallLoadRules.LandPlaneMaxMoveM;
-            for (Int32 Index = 0; Index < Route.OrderedPasses.Count; Index += 1)
-            {
-                Pass Trip = Route.OrderedPasses[Index];
-                if (Drawn.Contains(Trip) || !DeeperThanLandPlane(Trip, BandM))
-                {
-                    continue;
-                }
-
-                Unsequenced.Add(Trip);
-            }
-
-            RemoveTripSoil(Taken.Cut, Unsequenced, true);
-            RemoveTripSoil(Taken.Fill, Unsequenced, false);
-        }
-
         // The failed slots are gone. The list object stays, so the caller still holds it.
         Route.OrderedPasses.Clear();
         Route.OrderedPasses.AddRange(Taken.Passes);
@@ -1125,7 +911,7 @@ static public class GuidancePlanner
             // No bowl means the packer cannot build a trip. Report the soil and stop.
             AddUnroutable(Unroutable, HaulLaneBuilder.WorkKind.Cut, Taken.Cut, Taken.CutReason, CutPer);
             AddUnroutable(Unroutable, HaulLaneBuilder.WorkKind.Fill, Taken.Fill, Taken.FillReason, FillPer);
-            return (Taken.Plans, Taken.FailedCount, 0, Unroutable, Finishing, Unsequenced);
+            return (Taken.Plans, Taken.FailedCount, 0, Unroutable, Finishing);
         }
 
         Double ReachM = SmallLoadRules.ReachMetres(SmallLoadRules.MultiPassReachFt, 0.0);
@@ -1165,6 +951,7 @@ static public class GuidancePlanner
             BowlBcy);
         Packed.Passes.AddRange(Swept.Passes);
         Finishing.AddRange(Swept.Finishing);
+
         Int32 Repacked = 0;
         if (Packed.Passes.Count > 0)
         {
@@ -1184,15 +971,9 @@ static public class GuidancePlanner
                 Scratch,
                 Second,
                 LeaveFieldAllowed);
-            // A sweep the sequencer cannot drive is finishing when it is inside the land-plane band.
-            // Deeper soil is the field design. Calling it finishing leaves a hole the road check rejects.
-            Unsequenced.AddRange(KeepDeepUnsequenced(
-                Scratch.OrderedPasses,
-                Again,
-                Finishing,
-                CutPer,
-                FillPer,
-                KeepDeepEarthwork));
+            // A sweep the sequencer cannot drive is finishing work, not another short trip.
+            HandToFinishing(Finishing, HaulLaneBuilder.WorkKind.Cut, Again.Cut, CutPer);
+            HandToFinishing(Finishing, HaulLaneBuilder.WorkKind.Fill, Again.Fill, FillPer);
             Route.OrderedPasses.AddRange(Again.Passes);
             Taken.Plans.AddRange(Again.Plans);
             Repacked = Again.Passes.Count;
@@ -1206,152 +987,7 @@ static public class GuidancePlanner
             Repacked,
             Unroutable.Count,
             Finishing.Count));
-        return (Taken.Plans, Taken.FailedCount, Repacked, Unroutable, Finishing, Unsequenced);
-    }
-
-    /// <summary>
-    /// Keeps a packed trip the sequencer could not draw when the trip is deeper than the land plane.
-    /// A shallow trip is still handed to finishing. With the flag off, every undrawn trip is finishing,
-    /// which is the behaviour of a job that has no road.
-    /// </summary>
-    /// <param name="Packed">Trips the packer built, including the ones the second sequence drew.</param>
-    /// <param name="Sequenced">The trips that sequence succeeded for. Their soil is not handled here.</param>
-    /// <param name="Finishing">Finishing list. Shallow undrawn trips are appended.</param>
-    /// <param name="CutPer">Bank cubic yards of one metre of cut.</param>
-    /// <param name="FillPer">Bank cubic yards of one metre of fill.</param>
-    /// <param name="KeepDeepEarthwork">True when a deep undrawn trip must stay in the plan.</param>
-    /// <returns>The deep trips to append after guidance has been drawn.</returns>
-    private static List<Pass> KeepDeepUnsequenced
-        (
-        IReadOnlyList<Pass> Packed,
-        FailedRouteRepacker.Taken Sequenced,
-        List<FinishingCell> Finishing,
-        Double CutPer,
-        Double FillPer,
-        Boolean KeepDeepEarthwork
-        )
-    {
-        List<Pass> Kept = new List<Pass>();
-        HashSet<Pass> Drawn = new HashSet<Pass>(Sequenced.Passes);
-        Double BandM = SmallLoadRules.LandPlaneMaxMoveM;
-        for (Int32 Index = 0; Index < Packed.Count; Index += 1)
-        {
-            Pass Trip = Packed[Index];
-            if (Drawn.Contains(Trip))
-            {
-                continue;
-            }
-
-            // The land plane is the shallow band. A deeper trip is ordinary earthwork.
-            if (KeepDeepEarthwork && DeeperThanLandPlane(Trip, BandM))
-            {
-                Kept.Add(Trip);
-                continue;
-            }
-
-            HandToFinishing(Finishing, HaulLaneBuilder.WorkKind.Cut, Trip.CutCells, CutPer);
-            HandToFinishing(Finishing, HaulLaneBuilder.WorkKind.Fill, Trip.FillCells, FillPer);
-        }
-
-        return Kept;
-    }
-
-    /// <summary>True when any cell on the trip is deeper than the land-plane band.</summary>
-    /// <param name="Trip">One packed trip.</param>
-    /// <param name="BandM">Land-plane band in metres.</param>
-    /// <returns>True when the trip is earthwork, not a finishing speck.</returns>
-    private static Boolean DeeperThanLandPlane
-        (
-        Pass Trip,
-        Double BandM
-        )
-    {
-        for (Int32 Index = 0; Index < Trip.CutCells.Count; Index += 1)
-        {
-            if (Trip.CutCells[Index].DepthM > CellBand(Trip.CutCells[Index].Cell, BandM))
-            {
-                return true;
-            }
-        }
-
-        for (Int32 Index = 0; Index < Trip.FillCells.Count; Index += 1)
-        {
-            if (Trip.FillCells[Index].DepthM > CellBand(Trip.FillCells[Index].Cell, BandM))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /// <summary>
-    /// The band for one cell. A road cell keeps the road tolerance.
-    /// </summary>
-    /// <param name="Cell">Grid cell.</param>
-    /// <param name="GradeBandM">Grade tolerance for a cell that is not on the road.</param>
-    /// <returns>The tolerance in metres.</returns>
-    private static Double CellBand
-        (
-        (Int32 Bx, Int32 By) Cell,
-        Double GradeBandM
-        )
-    {
-        if (SmallLoadRules.IsRoadCell(Cell.By, Cell.Bx) && (SmallLoadRules.RoadToleranceM > 0.0))
-        {
-            return SmallLoadRules.RoadToleranceM;
-        }
-
-        return GradeBandM;
-    }
-
-    /// <summary>
-    /// Removes a kept trip's cells from the pool so the packer does not place that soil on a different cell.
-    /// </summary>
-    /// <param name="Pool">Cut or fill cells waiting to be packed. Updated in place.</param>
-    /// <param name="Trips">Trips whose soil stays on the original cells.</param>
-    /// <param name="Cut">True to remove cut cells. False removes fill cells.</param>
-    private static void RemoveTripSoil
-        (
-        List<((Int32 Bx, Int32 By) Cell, Double DepthM)> Pool,
-        List<Pass> Trips,
-        Boolean Cut
-        )
-    {
-        Dictionary<(Int32 Bx, Int32 By), Double> Drop =
-            new Dictionary<(Int32 Bx, Int32 By), Double>();
-        for (Int32 TripIndex = 0; TripIndex < Trips.Count; TripIndex += 1)
-        {
-            List<((Int32 Bx, Int32 By) Cell, Double DepthM)> Cells = Cut
-                ? Trips[TripIndex].CutCells
-                : Trips[TripIndex].FillCells;
-            for (Int32 Index = 0; Index < Cells.Count; Index += 1)
-            {
-                Drop.TryGetValue(Cells[Index].Cell, out Double Have);
-                Drop[Cells[Index].Cell] = Have + Cells[Index].DepthM;
-            }
-        }
-
-        for (Int32 Index = Pool.Count - 1; Index >= 0; Index -= 1)
-        {
-            ((Int32 Bx, Int32 By) Cell, Double DepthM) Entry = Pool[Index];
-            if (!Drop.TryGetValue(Entry.Cell, out Double Left) || (Left <= 0.0))
-            {
-                continue;
-            }
-
-            Double Take = Math.Min(Entry.DepthM, Left);
-            Drop[Entry.Cell] = Left - Take;
-            Double Keep = Entry.DepthM - Take;
-            if (Keep <= 1e-9)
-            {
-                Pool.RemoveAt(Index);
-            }
-            else
-            {
-                Pool[Index] = (Entry.Cell, Keep);
-            }
-        }
+        return (Taken.Plans, Taken.FailedCount, Repacked, Unroutable, Finishing);
     }
 
     /// <summary>
@@ -3425,15 +3061,6 @@ static public class GuidancePlanner
         Grid Grid
         )
     {
-        // Same rule as the sequencer. A machine-length spur on every ribbon is
-        // driven, and the connector is planned from its end. One metre keeps
-        // the centerline heading. The in-field measure below still applies
-        // when the machine has to stay inside the boundary.
-        if (GuidanceOptions.LeaveFieldAllowed)
-        {
-            return Math.Min(Math.Max(0.0, PreferredM), 1.0);
-        }
-
         Double Radians = HeadingDeg * Math.PI / Constants.DEGREES_PER_HALF_TURN;
         Double UnitX = Math.Sin(Radians);
         Double UnitY = Math.Cos(Radians);
@@ -3455,8 +3082,8 @@ static public class GuidancePlanner
     }
 
     /// <summary>
-    /// Keeps a straight lineup out of the cut and into the fill.
-    /// The lineup stays on the work heading and stops at half the gap, so it does not run through the other side.
+    /// Points the cut exit and the fill entry along the haul between them.
+    /// A lineup that runs past the fill makes the turning circle face backwards.
     /// </summary>
     /// <param name="Cut">Sequenced cut ribbon.</param>
     /// <param name="Fill">Sequenced fill ribbon.</param>
@@ -3469,103 +3096,26 @@ static public class GuidancePlanner
         if ((Cut.Runs.Count == 0) || (Fill.Runs.Count == 0)) return;
         RunSequencer.SequencedRun CutRun = Cut.Runs[Cut.Runs.Count - 1];
         RunSequencer.SequencedRun FillRun = Fill.Runs[0];
-        // Half the distance that is actually ahead on the work heading. A lineup
-        // past that point drives away from the next side and has to turn back.
-        Double CutExitM = RibbonLineup(
-            CutRun.ExitLineupM,
-            ForwardRoom(CutRun.Run.EndXy, CutRun.Run.HeadingDeg, FillRun.Run.StartXy));
-        Double FillEntryM = RibbonLineup(
-            FillRun.EntryLineupM,
-            ForwardRoom(FillRun.Run.StartXy, FillRun.Run.HeadingDeg + Constants.DEGREES_PER_HALF_TURN, CutRun.Run.EndXy));
+        Double BearingDeg = RibbonHeading(
+            CutRun.Run.EndXy,
+            FillRun.Run.StartXy,
+            CutRun.ExitPose.HeadingDeg);
         Cut.Runs[Cut.Runs.Count - 1] = new RunSequencer.SequencedRun(
             CutRun.Run,
             CutRun.EntryPose,
-            RibbonPose(CutRun.Run, true, CutExitM),
+            new ConnectorPlanner.Pose(CutRun.Run.EndXy.X, CutRun.Run.EndXy.Y, BearingDeg),
             CutRun.EntryLineupM,
-            CutExitM,
+            0.0,
             CutRun.StartCoverageShortfallM,
-            CutRun.EndCoverageShortfallM);
+            0.0);
         Fill.Runs[0] = new RunSequencer.SequencedRun(
             FillRun.Run,
-            RibbonPose(FillRun.Run, false, FillEntryM),
+            new ConnectorPlanner.Pose(FillRun.Run.StartXy.X, FillRun.Run.StartXy.Y, BearingDeg),
             FillRun.ExitPose,
-            FillEntryM,
+            0.0,
             FillRun.ExitLineupM,
-            FillRun.StartCoverageShortfallM,
+            0.0,
             FillRun.EndCoverageShortfallM);
-    }
-
-    /// <summary>
-    /// How far a lineup can go along a heading and still be travelling toward the next side.
-    /// Half of that distance is left for the other lineup. Nothing ahead means no straight.
-    /// </summary>
-    /// <param name="From">Work end the lineup leaves.</param>
-    /// <param name="HeadingDeg">Direction of the straight.</param>
-    /// <param name="Toward">The other side, which the lineup must not drive away from.</param>
-    /// <returns>Metres available. Zero when the other side is behind the heading.</returns>
-    private static Double ForwardRoom
-        (
-        (Double X, Double Y) From,
-        Double HeadingDeg,
-        (Double X, Double Y) Toward
-        )
-    {
-        Double Radians = HeadingDeg * Math.PI / Constants.DEGREES_PER_HALF_TURN;
-        Double Ahead = ((Toward.X - From.X) * Math.Sin(Radians))
-            + ((Toward.Y - From.Y) * Math.Cos(Radians));
-        if (Ahead <= 0.05)
-        {
-            return 0.0;
-        }
-
-        return Ahead * Constants.HALF_SCALE;
-    }
-
-    /// <summary>
-    /// Lineup that fits in the straight still aimed at the next side.
-    /// A stored length of zero is replaced by the equipment length, then clipped.
-    /// </summary>
-    /// <param name="StoredM">Lineup the sequencer already chose, in metres.</param>
-    /// <param name="RoomM">Metres that stay aimed at the next side. Already half the forward gap.</param>
-    /// <returns>Lineup length in metres. Zero when no forward straight exists.</returns>
-    private static Double RibbonLineup
-        (
-        Double StoredM,
-        Double RoomM
-        )
-    {
-        // A stored zero is not the equipment length. Inventing that spur on every
-        // ribbon is what made Shop 2 slower. One metre is enough for the join to
-        // have a heading, and only when the next side is still ahead.
-        Double Preferred = StoredM > 0.05 ? StoredM : 1.0;
-        Double Room = Math.Max(0.0, RoomM);
-        return Math.Min(Preferred, Room);
-    }
-
-    /// <summary>
-    /// Pose a straight lineup beyond a work end, on the work heading.
-    /// </summary>
-    /// <param name="Run">Cut or fill the lineup belongs to.</param>
-    /// <param name="AtEnd">True for the exit past the work end. False for the entry before the work start.</param>
-    /// <param name="DistanceM">Lineup length in metres.</param>
-    /// <returns>The lineup pose.</returns>
-    private static ConnectorPlanner.Pose RibbonPose
-        (
-        CoveragePlanner.Run Run,
-        Boolean AtEnd,
-        Double DistanceM
-        )
-    {
-        Double HeadingRad = Run.HeadingDeg * Math.PI / Constants.DEGREES_PER_HALF_TURN;
-        Double UnitX = Math.Sin(HeadingRad);
-        Double UnitY = Math.Cos(HeadingRad);
-        Double Sign = AtEnd ? 1.0 : -1.0;
-        Double X = AtEnd ? Run.EndXy.X : Run.StartXy.X;
-        Double Y = AtEnd ? Run.EndXy.Y : Run.StartXy.Y;
-        return new ConnectorPlanner.Pose(
-            X + (Sign * UnitX * DistanceM),
-            Y + (Sign * UnitY * DistanceM),
-            Run.HeadingDeg);
     }
 
     /// <summary>Builds a bounded flexible-endpoint sequence after strict ordering fails.</summary>
@@ -3777,30 +3327,6 @@ static public class GuidancePlanner
             + TurnToGrade.LengthM
             + (2.0 * Fill.ConnectorDistanceM)
             + (Outbound?.LengthM ?? 0.0);
-        // Direction is this score. Leaving the field adds the outside penalty.
-        // At a zero penalty the added metres are zero and the old direction wins.
-        if (SmallLoadRules.OutsidePenaltyS > 0.0)
-        {
-            ScoreM += PlanObjective.OutsidePenaltyMetres(Inbound.LeavesField);
-            ScoreM += PlanObjective.OutsidePenaltyMetres(TurnToGrade.LeavesField);
-            if (Outbound != null)
-            {
-                ScoreM += PlanObjective.OutsidePenaltyMetres(Outbound.LeavesField);
-            }
-
-            if (Fill.Connectors != null)
-            {
-                foreach (TransitPlanner.Result Connector in Fill.Connectors)
-                {
-                    if (Connector == null)
-                    {
-                        continue;
-                    }
-
-                    ScoreM += PlanObjective.OutsidePenaltyMetres(Connector.LeavesField);
-                }
-            }
-        }
         ManualAssists = ConnectorManualAssistCount(Inbound)
             + ConnectorManualAssistCount(TurnToGrade)
             + (Outbound == null ? 0 : ConnectorManualAssistCount(Outbound))

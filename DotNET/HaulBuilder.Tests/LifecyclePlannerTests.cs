@@ -91,52 +91,6 @@ namespace HaulBuilder.Tests
         }
 
         /// <summary>
-        /// Each spread is graded before the next spread starts. The turnaround sits between that spread and its grade.
-        /// </summary>
-        [Fact]
-        public void Build_GradeOn_GradesEachSpreadBeforeTheNextSpread
-            (
-            )
-        {
-            Grid Grid = MakeGrid();
-            LifecyclePlanner.Result Result = LifecyclePlanner.Build(
-                MakePasses(Grid), true, LINEUP_M, RADIUS_M, SAMPLE_M, Grid);
-            Assert.True(Result.Success, Result.FailureReason);
-            Boolean SpreadOpen = false;
-            Boolean Turned = false;
-            Boolean Graded = false;
-            Int32 Spreads = 0;
-            foreach (LifecyclePlanner.Segment Segment in Result.Segments)
-            {
-                if (Segment.Phase == LifecyclePlanner.Phase.Fill)
-                {
-                    // The previous spread has to be compacted before this one is placed.
-                    if (SpreadOpen)
-                    {
-                        Assert.True(Graded);
-                    }
-
-                    SpreadOpen = true;
-                    Turned = false;
-                    Graded = false;
-                    Spreads += 1;
-                }
-                else if ((Segment.Phase == LifecyclePlanner.Phase.TurnToGrade) && SpreadOpen)
-                {
-                    Turned = true;
-                }
-                else if ((Segment.Phase == LifecyclePlanner.Phase.Grade) && SpreadOpen)
-                {
-                    Assert.True(Turned);
-                    Graded = true;
-                }
-            }
-
-            Assert.Equal(2, Spreads);
-            Assert.True(Graded);
-        }
-
-        /// <summary>
         /// Verifies endpoint distance borrowed from straight work is performed along
         /// the adjacent automatic curve instead of becoming blade-up deadheading.
         /// </summary>
@@ -227,8 +181,7 @@ namespace HaulBuilder.Tests
                 .ToList();
             Assert.Equal(4, FillSegments.Count);
             Assert.All(FillSegments, Segment => Assert.True(Segment.BladeDown));
-            // A bend the drivability check rejects is opened onto its chord.
-            Assert.InRange(FillSegments.Sum(SegmentLength), 12.9, 13.0);
+            Assert.Equal(13.0, FillSegments.Sum(SegmentLength), 6);
             Assert.Equal(
                 ConnectorLengthM - 5.0,
                 Result.Segments
@@ -329,8 +282,7 @@ namespace HaulBuilder.Tests
                 .ToList();
             Assert.Equal(4, CutSegments.Count);
             Assert.All(CutSegments, Segment => Assert.True(Segment.BladeDown));
-            // A bend the drivability check rejects is opened onto its chord.
-            Assert.InRange(CutSegments.Sum(SegmentLength), 12.9, 13.0);
+            Assert.Equal(13.0, CutSegments.Sum(SegmentLength), 6);
             Assert.Equal(
                 ConnectorLengthM - 5.0,
                 Result.Segments
@@ -427,13 +379,11 @@ namespace HaulBuilder.Tests
                 .Take(FirstGradeIndex - LastFillIndex - 1)
                 .Where(Segment => SegmentLength(Segment) > Constants.NUMERIC_COMPARISON_TOLERANCE)
                 .ToList();
-            // The fill keeps its exit lineup, the turn follows, and the grade
-            // lineup comes back to the same point. The turn is the middle piece.
-            Assert.Equal(3, Turnaround.Count);
-            Assert.Equal(LifecyclePlanner.Phase.ExitFill, Turnaround[0].Phase);
-            Assert.Equal(LifecyclePlanner.Phase.TurnToGrade, Turnaround[1].Phase);
-            Assert.Equal(LifecyclePlanner.Phase.LineupGrade, Turnaround[2].Phase);
-            Assert.True(MaximumInteriorDeflectionDeg(Turnaround[1].Points) < 90.0);
+            Assert.Single(Turnaround);
+            Assert.Equal(
+                LifecyclePlanner.Phase.TurnToGrade,
+                Turnaround[0].Phase);
+            Assert.True(MaximumInteriorDeflectionDeg(Turnaround[0].Points) < 90.0);
             // The straight chord between these fragments is more than 8° off
             // the blade heading. A jog that short is a heading jump, so the
             // connector is the turning-circle path and can be longer than the chord.

@@ -43,8 +43,7 @@ namespace HaulBuilder
             Int64 MaximumManual,
             Int64 EdgeAllowance,
             Boolean AllowDetour,
-            Boolean AllowLeave,
-            Int64 OutsidePenalty
+            Boolean AllowLeave
             );
         private static readonly Object ConnectCacheLock = new Object();
         private static readonly Dictionary<Grid,
@@ -173,8 +172,7 @@ namespace HaulBuilder
                 BitConverter.DoubleToInt64Bits(MaxManualAssistM),
                 BitConverter.DoubleToInt64Bits(EdgeAllowanceM),
                 AllowForwardDetour,
-                GuidanceOptions.LeaveFieldAllowed,
-                BitConverter.DoubleToInt64Bits(SmallLoadRules.OutsidePenaltyS));
+                GuidanceOptions.LeaveFieldAllowed);
             lock (ConnectCacheLock)
             {
                 if (RetainedConnectCache.TryGetValue(
@@ -387,30 +385,6 @@ namespace HaulBuilder
                 && (Leave || DensePolylineAllowed(Automatic.Points, Field, null));
             Boolean ShortJogAllowed = (ShortJog.Count > 0)
                 && (Leave || DensePolylineAllowed(ShortJog, Field, null));
-            // A positive outside penalty picks the connector with the lower
-            // objective, so an in-field path can beat a shorter path that leaves.
-            // At zero the block below is unchanged and the shortest path still wins.
-            if (SmallLoadRules.OutsidePenaltyS > 0.0)
-            {
-                Result? Priced = LowestObjectiveConnector(
-                    ShortJog,
-                    ShortJogLengthM,
-                    ShortJogAllowed,
-                    Arc,
-                    ArcLengthM,
-                    ArcAllowed,
-                    Gentle,
-                    GentleLengthM,
-                    GentleAllowed,
-                    Automatic,
-                    AutomaticAllowed,
-                    Field);
-                if (Priced != null)
-                {
-                    return Priced;
-                }
-            }
-
             Double BestExactLengthM = Math.Min(
                 GentleAllowed ? GentleLengthM : Double.PositiveInfinity,
                 AutomaticAllowed ? Automatic.LengthM : Double.PositiveInfinity);
@@ -511,155 +485,6 @@ namespace HaulBuilder
             return new Result(false, true, new List<(Double X, Double Y)>(), 0.0,
                 new List<Leg>(), 0.0,
                 "FAILED", "No nominal in-field positional transit exists.");
-        }
-
-        /// <summary>
-        /// Picks the allowed connector with the lowest objective. Length stands
-        /// in for machine time. A path that leaves the field also pays the
-        /// outside penalty, in metres at turn speed. A tie keeps the path that
-        /// stays in the field. Null when none of the four is allowed, so the
-        /// caller can still try a detour.
-        /// </summary>
-        /// <param name="ShortJog">Straight jog. Empty when it was refused.</param>
-        /// <param name="ShortJogLengthM">Jog length. Infinity when there is no jog.</param>
-        /// <param name="ShortJogAllowed">True when the jog may be driven.</param>
-        /// <param name="Arc">Tangent arc.</param>
-        /// <param name="ArcLengthM">Arc length. Infinity when there is no arc.</param>
-        /// <param name="ArcAllowed">True when the arc may be driven.</param>
-        /// <param name="Gentle">Gentle bend.</param>
-        /// <param name="GentleLengthM">Bend length. Infinity when there is no bend.</param>
-        /// <param name="GentleAllowed">True when the bend may be driven.</param>
-        /// <param name="Automatic">Dubins word.</param>
-        /// <param name="AutomaticAllowed">True when the Dubins word may be driven.</param>
-        /// <param name="Field">Field mask.</param>
-        /// <returns>The cheaper connector, or null when every candidate was refused.</returns>
-        private static Result? LowestObjectiveConnector
-            (
-            List<(Double X, Double Y)> ShortJog,
-            Double ShortJogLengthM,
-            Boolean ShortJogAllowed,
-            List<(Double X, Double Y)> Arc,
-            Double ArcLengthM,
-            Boolean ArcAllowed,
-            List<(Double X, Double Y)> Gentle,
-            Double GentleLengthM,
-            Boolean GentleAllowed,
-            ConnectorPlanner.Result Automatic,
-            Boolean AutomaticAllowed,
-            Grid Field
-            )
-        {
-            Double PenaltyM = SmallLoadRules.OutsidePenaltyS
-                * Math.Max(SmallLoadRules.TurnSpeedMps, 0.1);
-            Double BestScore = Double.PositiveInfinity;
-            Int32 BestIndex = -1;
-            Boolean BestLeaves = true;
-            // 0 jog, 1 arc, 2 bend, 3 Dubins. Earlier wins only when the later
-            // one does not stay in the field at the same score.
-            ConsiderConnector(
-                0, ShortJogAllowed, ShortJogLengthM, PathLeavesField(ShortJog, Field),
-                PenaltyM, ref BestScore, ref BestIndex, ref BestLeaves);
-            ConsiderConnector(
-                1, ArcAllowed, ArcLengthM, PathLeavesField(Arc, Field),
-                PenaltyM, ref BestScore, ref BestIndex, ref BestLeaves);
-            ConsiderConnector(
-                2, GentleAllowed, GentleLengthM, PathLeavesField(Gentle, Field),
-                PenaltyM, ref BestScore, ref BestIndex, ref BestLeaves);
-            if (AutomaticAllowed && (Automatic.Points != null))
-            {
-                ConsiderConnector(
-                    3, true, Automatic.LengthM, PathLeavesField(Automatic.Points, Field),
-                    PenaltyM, ref BestScore, ref BestIndex, ref BestLeaves);
-            }
-
-            if (BestIndex < 0)
-            {
-                return null;
-            }
-
-            if (BestIndex == 0)
-            {
-                return new Result(true, false, ShortJog,
-                    ShortJogLengthM,
-                    new List<Leg> { new Leg(false, ShortJog) },
-                    0.0,
-                    "AUTO_SHORT_ALIGNMENT_JOG", String.Empty,
-                    PathLeavesField(ShortJog, Field));
-            }
-
-            if (BestIndex == 1)
-            {
-                return new Result(true, false, Arc,
-                    ArcLengthM,
-                    new List<Leg> { new Leg(false, Arc) },
-                    0.0,
-                    "AUTO_TANGENT_ARC", String.Empty,
-                    PathLeavesField(Arc, Field));
-            }
-
-            if (BestIndex == 2)
-            {
-                return new Result(true, false, Gentle,
-                    GentleLengthM,
-                    new List<Leg> { new Leg(false, Gentle) },
-                    0.0,
-                    "AUTO_BEND", String.Empty,
-                    PathLeavesField(Gentle, Field));
-            }
-
-            return new Result(true, false, Automatic.Points,
-                Automatic.LengthM,
-                new List<Leg> { new Leg(false, Automatic.Points) },
-                0.0,
-                "AUTO_CURVE", String.Empty,
-                PathLeavesField(Automatic.Points, Field));
-        }
-
-        /// <summary>
-        /// Keeps a candidate when its objective is lower. An equal score keeps
-        /// the path that stays inside the field.
-        /// </summary>
-        /// <param name="Index">Candidate number.</param>
-        /// <param name="Allowed">True when this path may be driven.</param>
-        /// <param name="LengthM">Path length in metres.</param>
-        /// <param name="Leaves">True when the path leaves the field.</param>
-        /// <param name="PenaltyM">Outside penalty in metres.</param>
-        /// <param name="BestScore">Best objective so far, in metres.</param>
-        /// <param name="BestIndex">Candidate that holds <paramref name="BestScore"/>.</param>
-        /// <param name="BestLeaves">True when that candidate leaves the field.</param>
-        private static void ConsiderConnector
-            (
-            Int32 Index,
-            Boolean Allowed,
-            Double LengthM,
-            Boolean Leaves,
-            Double PenaltyM,
-            ref Double BestScore,
-            ref Int32 BestIndex,
-            ref Boolean BestLeaves
-            )
-        {
-            if (!Allowed || Double.IsPositiveInfinity(LengthM))
-            {
-                return;
-            }
-
-            Double Score = LengthM + (Leaves ? PenaltyM : 0.0);
-            Boolean Better = (Score + 1e-6) < BestScore;
-            if (!Better && (Math.Abs(Score - BestScore) <= 1e-6) && !Leaves && BestLeaves)
-            {
-                // Same machine time. Stay in the field.
-                Better = true;
-            }
-
-            if (!Better)
-            {
-                return;
-            }
-
-            BestScore = Score;
-            BestIndex = Index;
-            BestLeaves = Leaves;
         }
 
         /// <summary>
