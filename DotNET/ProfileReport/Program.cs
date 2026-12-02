@@ -41,9 +41,16 @@ namespace ProfileReport
                 return Sequence(Args.Skip(1).ToArray());
             }
 
+            if (String.Equals(Args[0], "sweep", StringComparison.OrdinalIgnoreCase))
+            {
+                // Measurement only. The planner is the same Run path the other commands use.
+                return SettingsSweep.Run(Args.Skip(1).ToArray());
+            }
+
             Console.Error.WriteLine("Use: ProfileReport run --name <field> --agd <path> --out <dir> [--settings <file> | --library-defaults] [--east-road] [--max-depth-mm <mm>] [--grade-tolerance-mm <mm>] [--min-trip-load-pct <fraction>] [--residue-sweep] [--max-blade-up-m <m>] [--lineup-mode Current|Join1m] [--entry-lineup-ft <ft>] [--exit-straight-ft <ft>] [--plan-profile Finish|Intermediate] [--repeat] [--expect <summary.json>]");
             Console.Error.WriteLine("  or: ProfileReport sequence --agd <path> --settings <file> --out <dir> --grade-tolerance-mm <mm> [--expect-first <summary>] [--expect-second <summary>]");
             Console.Error.WriteLine("  or: ProfileReport baseline --out <baseline.json> --shop2 <summary> --shop2-repeat <summary> --area-b <summary> --cross-road <summary> --area-c <summary>");
+            Console.Error.WriteLine("  or: ProfileReport sweep --name <field> --agd <path> --out <dir> [--settings <file>] [--plan-profile Finish|Intermediate] [--expect-fingerprint <hex>]");
             return 1;
         }
 
