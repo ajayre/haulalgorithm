@@ -128,7 +128,7 @@ The 60 ft run shows the assist cap and the strip loop. It does not show the ribb
 Each directory has `summary.json`, `stats.txt`, `trace.txt`, and `predicted.agd`.
 
 ## Commit
-Branch `profiles`. Work commit hash is recorded in the following commit.
+Branch `profiles`. Work commit `4e35b4a`, message "Read scrap-trip speeds and the turning circle from the user's settings."
 
 ## Processes
 No `dotnet`, `testhost`, or `ProfileReport` process from this task is still running.
