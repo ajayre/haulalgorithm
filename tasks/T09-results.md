@@ -99,7 +99,7 @@ A configured entry longer than the length the caller asks for is not drawn. Prod
 Each directory has `summary.json`, `stats.txt`, and `trace.txt`.
 
 ## Commit
-Branch `profiles`. Work commit hash is filled by the following commit.
+Branch `profiles`. Work commit `1d1540c`, message "Replace the lineup mode with entry and exit lengths."
 
 ## Processes
 No `testhost`, `ProfileReport`, or `dotnet` process was left running after the suite and the reference runs.
