@@ -132,7 +132,7 @@ Designer does not reference `HaulMultiRouteExchangeOptimizer` or `HaulCycleChain
 Each completed directory has `summary.json`, `stats.txt`, `trace.txt`, and `predicted.agd`. The throws also have `error.txt`.
 
 ## Commit
-Branch `profiles`. Hash and message are filled after the commit.
+Branch `profiles`. Work commit `523260e`, message "Remove unused route optimizers and the unread Whitebox ponding settings."
 
 ## Processes
 No `dotnet`, `testhost`, or `ProfileReport` process from this task is still running.
