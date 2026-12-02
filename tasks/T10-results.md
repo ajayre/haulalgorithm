@@ -302,7 +302,7 @@ The quiet list and the diesel dollar-only list are the evidence for a shorter pu
 The Shop 2 sweep was stopped. No dotnet, testhost, or ProfileReport process from this task is still running.
 
 ## Commit
-Branch `profiles`. Hash and message are filled after the commit.
+Branch `profiles`. Work commit `929a269`, message "Measure every haul setting and record which ones move the plan."
 
 ## Appendix — scanner inventory
 Hit counts are the `.Name` scan. See Inventory for the limits, and `readers-compact.txt` for file:line. Measured is MOVE, QUIET, or SMALL from the Area C sweeps plus Area B. "out of scope" is pivot or ponding. "not swept" was not perturbed.
