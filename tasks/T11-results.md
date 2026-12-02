@@ -225,7 +225,7 @@ The grade-to-grade failure path was left as it was. A ribbon pass does not join 
 Each completed directory has `summary.json`, `stats.txt`, `trace.txt`, `drivability.txt`, and `predicted.agd`.
 
 ## Commit
-Branch `profiles`. Hash and message are filled after the commit.
+Branch `profiles`. Work commit `6daeb8a`, message "Join a missed turn straight, and keep released grade-band cells out of the residual balance."
 
 ## Processes
 No `dotnet`, `testhost`, or `ProfileReport` process from this task is still running.
