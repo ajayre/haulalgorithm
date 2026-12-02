@@ -262,6 +262,13 @@ namespace ProfileReport
                 // After the summary is on disk. The measure reads the published path and does not rewrite it.
                 Console.WriteLine("Measuring field-boundary crossings.");
                 BoundaryCrossingMeasure.Write(Result, OutDir);
+                if (Result.HardWall != null)
+                {
+                    File.WriteAllText(
+                        Path.Combine(OutDir, "hardwall.txt"),
+                        Result.HardWall.Format(),
+                        new UTF8Encoding(false));
+                }
             }
             Console.WriteLine(String.Format(
                 CultureInfo.InvariantCulture,

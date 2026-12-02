@@ -84,6 +84,12 @@ namespace HaulBuilder
                 {
                     // These figures are not read by the search. On a run that throws
                     // before bowl close, the fingerprint is the haul list at the throw.
+                    if ((Result.HardWall != null) && (Result.Route != null) && (Result.Grid != null))
+                    {
+                        Result.HardWall.SumPlannedVolumes(Result.Route.OrderedPasses, Result.Grid);
+                        Result.Messages.Add(Result.HardWall.Format());
+                    }
+
                     PlanFingerprint.Attach(Result);
                     EndSurfaceReport.Attach(Result);
                     if (!String.IsNullOrWhiteSpace(Opt.PredictedSurfaceAgdPath))
@@ -1106,6 +1112,7 @@ namespace HaulBuilder
             Result.GuidancePoints.Clear();
             Result.GuidancePoints.AddRange(Guidance.Points);
             Result.LifecycleGuidance = Plan.Lifecycle;
+            Result.HardWall = Plan.Lifecycle?.HardWall;
             Result.FailedRouteCount = Plan.FailedRouteCount;
             Result.RepackedRouteCount = Plan.RepackedRouteCount;
             Result.Unroutable = new List<UnroutableWork>(Plan.Unroutable);
@@ -1470,6 +1477,15 @@ namespace HaulBuilder
             {
                 Result.Messages.Add(Result.LeaveField.Format());
             }
+            if (Result.HardWall != null)
+            {
+                // A join that cannot stay inside is a warning, not a path drawn outside the mask.
+                for (Int32 Index = 0; Index < Result.HardWall.Issues.Count; Index += 1)
+                {
+                    Issues.Add(Result.HardWall.Issues[Index]);
+                }
+            }
+
             foreach (DrivabilityIssue Issue in Issues)
             {
                 Result.Messages.Add(Issue.Warning);

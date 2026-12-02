@@ -85,6 +85,13 @@ namespace HaulBuilder
         internal LeaveFieldMeasure.Report? LeaveField { get; set; }
 
         /// <summary>
+        /// Gets or sets the hard-wall guidance report.
+        /// Null when the run was allowed to leave the field.
+        /// The haul list is not changed. The end surface skips <see cref="HardWallGuidance.Report.WithheldCells"/>.
+        /// </summary>
+        internal HardWallGuidance.Report? HardWall { get; set; }
+
+        /// <summary>
         /// Gets or sets hauls that are not one load, haul, dump, and return,
         /// or whose cut volume misses the dumped volume. Designer warns from these.
         /// </summary>

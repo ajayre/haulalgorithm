@@ -269,11 +269,21 @@ namespace HaulBuilder
             /// The published <see cref="Segments"/> are not this list.
             /// </summary>
             internal List<Segment>? LeavingForbiddenSegments { get; set; }
+
+            /// <summary>
+            /// Gets or sets the hard-wall guidance report.
+            /// Null when this run is allowed to leave the field, so the published path is unchanged.
+            /// </summary>
+            internal HardWallGuidance.Report? HardWall { get; set; }
         }
 
         /// <summary>
         /// Builds every pass and the mandatory post-fill transition.
         /// </summary>
+        /// <param name="EquipmentWidthFt">
+        /// Blade width in feet. The hard wall keeps the footprint inside when leaving is forbidden.
+        /// Zero uses the 14 ft default. Leaving-on runs do not read it.
+        /// </param>
         static public Result Build
             (
             List<PassPlan> Passes,
@@ -284,7 +294,8 @@ namespace HaulBuilder
             Grid Field,
             Action<Int32, Int32>? Progress = null,
             Boolean FillSequencesPrepared = false,
-            CancellationToken CancellationToken = default
+            CancellationToken CancellationToken = default,
+            Double EquipmentWidthFt = 14.0
             )
         {
             if (Passes == null) throw new ArgumentNullException(nameof(Passes));
@@ -493,6 +504,15 @@ namespace HaulBuilder
                 LifecycleJoinRepair.Apply(Forbidden, MinimumRadiusM, Field);
             }
 
+            // The haul list is already fixed. This only moves the published guidance.
+            // Leaving-on runs return before any point is written.
+            HardWallGuidance.Report? Wall = HardWallGuidance.Apply(
+                Segments,
+                MinimumRadiusM,
+                SampleSpacingM,
+                Field,
+                EquipmentWidthFt);
+
             Int32 AssistAfterRepair = 0;
             foreach (Segment Repaired in Segments)
             {
@@ -505,6 +525,7 @@ namespace HaulBuilder
             Result Built = new Result(true, Segments, AssistAfterRepair,
                 TotalDistance(Segments), String.Empty);
             Built.LeavingForbiddenSegments = Forbidden;
+            Built.HardWall = Wall;
             return Built;
         }
 
