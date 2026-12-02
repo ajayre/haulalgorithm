@@ -669,6 +669,11 @@ namespace ProfileReport
             Stats.AppendLine("blade_up_max_m=" + Summary.BladeUpMaxM.ToString("0.000", CultureInfo.InvariantCulture));
             Stats.AppendLine("blade_up_haul_max_m=" + Summary.BladeUpHaulMaxM.ToString("0.000", CultureInfo.InvariantCulture));
             Stats.AppendLine("pieces_declined=" + Summary.PiecesDeclined.ToString(CultureInfo.InvariantCulture));
+            Stats.AppendLine("gaps_over_cap=" + (Result?.BladeUpGapsOverCap ?? 0).ToString(CultureInfo.InvariantCulture));
+            Double PerHour = Summary.DeterministicHours > 0.0
+                ? Summary.CutBcy / Summary.DeterministicHours
+                : 0.0;
+            Stats.AppendLine("cut_bcy_per_det_hour=" + PerHour.ToString("0.000", CultureInfo.InvariantCulture));
             Stats.AppendLine("unpublished_hauls=" + Summary.UnpublishedHauls.ToString(CultureInfo.InvariantCulture));
             Stats.AppendLine("unpublished_bcy=" + Summary.UnpublishedBcy.ToString("0.000", CultureInfo.InvariantCulture));
             Stats.AppendLine("sweep_hauls=" + Summary.SweepHauls.ToString(CultureInfo.InvariantCulture));

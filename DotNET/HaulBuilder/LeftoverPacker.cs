@@ -875,9 +875,14 @@ namespace HaulBuilder
                 Item => (Item.CentroidX, Item.CentroidY),
                 Heading,
                 Grid.GridSizeM);
+            // Each fragment is a piece the packer chose. The count is taken before balance trims depth.
+            List<Int32> CutPieceCounts = new List<Int32>();
             foreach (Fragment Member in CutSweep)
             {
-                Cut.AddRange(SerpentineCells(Member.Cut, Grid, Heading));
+                List<((Int32 Bx, Int32 By) Cell, Double DepthM)> Piece =
+                    SerpentineCells(Member.Cut, Grid, Heading);
+                CutPieceCounts.Add(Piece.Count);
+                Cut.AddRange(Piece);
             }
 
             List<Fragment> FillSweep = Serpentine(
@@ -905,6 +910,10 @@ namespace HaulBuilder
 
             Double Load = Volume(Cut, CutPer);
             // The serpentine is the drive order. BuildPass must not hop it back together.
+            // The ends are saved first: BuildPass flips that list in place when the fill is nearer the start.
+            (Int32 Bx, Int32 By) BeforeFirst = Cut[0].Cell;
+            (Int32 Bx, Int32 By) BeforeLast = Cut[Cut.Count - 1].Cell;
+            Int32 BeforeCount = Cut.Count;
             Pass Built = Passes.BuildPass(
                 Grid,
                 Cut,
@@ -913,6 +922,15 @@ namespace HaulBuilder
                 Obstacles.EMPTY_OBSTACLES,
                 Ordered: true);
             Built.Stage = Dominant.Stage;
+            Built.MarkCutPieces(CutPieceCounts);
+            if ((BeforeCount >= 2)
+                && (Built.CutCells.Count == BeforeCount)
+                && Built.CutCells[0].Cell.Equals(BeforeLast)
+                && Built.CutCells[Built.CutCells.Count - 1].Cell.Equals(BeforeFirst)
+                && !BeforeFirst.Equals(BeforeLast))
+            {
+                Built.ReverseCutPieces();
+            }
             Built.RibbonOrder = Boundary;
             Built.StackedLifts = Stacked || CellsRepeat(Cut) || CellsRepeat(Fill);
             // The last fragment that still had a route is the one that last touched this soil.
@@ -1880,9 +1898,14 @@ namespace HaulBuilder
                 Item => (Item.CentroidX, Item.CentroidY),
                 Heading,
                 Grid.GridSizeM);
+            // Each fragment is a piece the packer chose. The count is taken before a shave drops cells.
+            List<Int32> CutPieceCounts = new List<Int32>();
             foreach (CutPiece Piece in Sweep)
             {
-                Cut.AddRange(SerpentineCells(Piece.Cells, Grid, Heading));
+                List<((Int32 Bx, Int32 By) Cell, Double DepthM)> PieceCells =
+                    SerpentineCells(Piece.Cells, Grid, Heading);
+                CutPieceCounts.Add(PieceCells.Count);
+                Cut.AddRange(PieceCells);
                 Boundary = Boundary && Piece.BoundaryRun;
             }
 
@@ -1939,6 +1962,9 @@ namespace HaulBuilder
             Double Load = Volume(Cut, CutPer);
             // Fill follows the same sweep, after every cut cell.
             Fill = SerpentineCells(Fill, Grid, Heading);
+            (Int32 Bx, Int32 By) BeforeFirst = Cut[0].Cell;
+            (Int32 Bx, Int32 By) BeforeLast = Cut[Cut.Count - 1].Cell;
+            Int32 BeforeCount = Cut.Count;
             Pass Built = Passes.BuildPass(
                 Grid,
                 Cut,
@@ -1946,6 +1972,16 @@ namespace HaulBuilder
                 Load,
                 Obstacles.EMPTY_OBSTACLES,
                 Ordered: true);
+            Built.MarkCutPieces(CutPieceCounts);
+            if ((BeforeCount >= 2)
+                && (Built.CutCells.Count == BeforeCount)
+                && Built.CutCells[0].Cell.Equals(BeforeLast)
+                && Built.CutCells[Built.CutCells.Count - 1].Cell.Equals(BeforeFirst)
+                && !BeforeFirst.Equals(BeforeLast))
+            {
+                Built.ReverseCutPieces();
+            }
+
             Built.Stage = HaulStage.Flow;
             Built.RibbonOrder = Boundary;
             Built.StackedLifts = CellsRepeat(Cut) || CellsRepeat(Fill);

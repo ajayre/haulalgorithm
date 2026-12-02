@@ -187,11 +187,13 @@ namespace HaulBuilder.Tests
             (
             )
         {
+            // The lineup and the connector are planned on the field, so the hop needs a grid.
+            Grid Field = MakeGrid(200);
             HaulBuilderOptions Current = new HaulBuilderOptions();
             Current.MaxBladeUpTransitM = 30.0;
             using (SmallLoadRules.Push(Current))
             {
-                Double HopM = BladeUpCap.DrivenMetres(0.0, 0.0, 1.0, 0.0, 10.0, 0.0, 1.0, 0.0);
+                Double HopM = BladeUpCap.DrivenMetres(Field, 500050.0, 4000050.0, 1.0, 0.0, 500060.0, 4000050.0, 1.0, 0.0);
                 Assert.True(HopM > 30.0);
             }
 
@@ -200,7 +202,7 @@ namespace HaulBuilder.Tests
             Short.LineupMode = LineupMode.Join1m;
             using (SmallLoadRules.Push(Short))
             {
-                Double HopM = BladeUpCap.DrivenMetres(0.0, 0.0, 1.0, 0.0, 10.0, 0.0, 1.0, 0.0);
+                Double HopM = BladeUpCap.DrivenMetres(Field, 500050.0, 4000050.0, 1.0, 0.0, 500060.0, 4000050.0, 1.0, 0.0);
                 Assert.InRange(HopM, 9.5, 10.5);
             }
         }

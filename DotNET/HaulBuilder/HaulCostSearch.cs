@@ -703,6 +703,12 @@ namespace HaulBuilder
             }
             ClusterHauling.ApplyBuiltPass(Priced.Pass, CutLeft, FillLeft);
             Priced.Pass.Stage = Stage;
+            // A cluster or thin-cut trip is one piece the cost search chose. A later split is inside it.
+            if ((Priced.Pass.CutCells != null) && (Priced.Pass.CutCells.Count > 0))
+            {
+                Priced.Pass.MarkCutPieces(new List<Int32> { Priced.Pass.CutCells.Count });
+            }
+
             Passes.Add(Priced.Pass);
             Left.RemoveAt(Priced.Index);
             // The cached route was built before this trip took its cells. Drop it with the trip.

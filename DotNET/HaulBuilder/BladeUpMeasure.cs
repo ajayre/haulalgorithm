@@ -29,6 +29,97 @@ namespace HaulBuilder
             Result.BladeUpTotalM = TotalM;
             Result.BladeUpMaxM = MaxGapM;
             Result.BladeUpHaulMaxM = MaxHaulM;
+            Double CapM = Result.Options?.MaxBladeUpTransitM ?? 0.0;
+            // Five percent is the tolerance the published path is allowed past the cap.
+            Result.BladeUpGapsOverCap = CapM > 0.0
+                ? CountOver(Result.LifecycleGuidance?.Segments, CapM * 1.05)
+                : 0;
+        }
+
+        /// <summary>
+        /// Counts published cut-to-cut hops longer than a limit.
+        /// </summary>
+        /// <param name="Segments">Lifecycle in drive order.</param>
+        /// <param name="LimitM">A hop longer than this is counted.</param>
+        /// <returns>The count. Zero when there is no lifecycle.</returns>
+        internal static Int32 CountOver
+            (
+            IReadOnlyList<LifecyclePlanner.Segment>? Segments,
+            Double LimitM
+            )
+        {
+            if ((Segments == null) || (Segments.Count == 0))
+            {
+                return 0;
+            }
+
+            Int32 Over = 0;
+            Dictionary<Int32, List<LifecyclePlanner.Segment>> ByRoute =
+                new Dictionary<Int32, List<LifecyclePlanner.Segment>>();
+            foreach (LifecyclePlanner.Segment Segment in Segments)
+            {
+                if (Segment == null)
+                {
+                    continue;
+                }
+
+                if (!ByRoute.TryGetValue(Segment.RouteNumber, out List<LifecyclePlanner.Segment>? Group)
+                    || (Group == null))
+                {
+                    Group = new List<LifecyclePlanner.Segment>();
+                    ByRoute.Add(Segment.RouteNumber, Group);
+                }
+
+                Group.Add(Segment);
+            }
+
+            foreach (List<LifecyclePlanner.Segment> Group in ByRoute.Values)
+            {
+                Over += HopsOver(Group, LimitM);
+            }
+
+            return Over;
+        }
+
+        /// <summary>Counts hops on one haul that are longer than the limit.</summary>
+        /// <param name="Segments">That haul, in drive order.</param>
+        /// <param name="LimitM">A hop longer than this is counted.</param>
+        /// <returns>The count.</returns>
+        private static Int32 HopsOver
+            (
+            List<LifecyclePlanner.Segment> Segments,
+            Double LimitM
+            )
+        {
+            Int32 Over = 0;
+            Double PendingM = 0.0;
+            Boolean AfterCut = false;
+            foreach (LifecyclePlanner.Segment Segment in Segments)
+            {
+                if (Segment.Phase == LifecyclePlanner.Phase.Cut)
+                {
+                    if (AfterCut && (PendingM > LimitM))
+                    {
+                        Over += 1;
+                    }
+
+                    PendingM = 0.0;
+                    AfterCut = true;
+                    continue;
+                }
+
+                if (AfterCut && !Segment.BladeDown)
+                {
+                    PendingM += LengthM(Segment.Points);
+                }
+                else if (Segment.BladeDown)
+                {
+                    PendingM = 0.0;
+                    AfterCut = false;
+                }
+            }
+
+            return Over;
         }
 
         /// <summary>

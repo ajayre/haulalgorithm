@@ -103,6 +103,13 @@ namespace HaulBuilder
                 for (Int32 Index = Mark; Index < Passes.Count; Index += 1)
                 {
                     Passes[Index].Stage = HaulStage.ThinCut;
+                    // One thin-cut trip is one piece. A later split is inside that piece.
+                    if ((Passes[Index].CutCells != null)
+                        && (Passes[Index].CutCells.Count > 0)
+                        && ((Passes[Index].CutPieceEnds == null) || (Passes[Index].CutPieceEnds.Count == 0)))
+                    {
+                        Passes[Index].MarkCutPieces(new List<Int32> { Passes[Index].CutCells.Count });
+                    }
                 }
                 TripsDone += Take;
                 // The same stuck-planner cap as cluster hauling. The batch is already done.

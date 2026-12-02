@@ -240,6 +240,40 @@ namespace HaulBuilder
         }
 
         /// <summary>
+        /// Cell counts of the cut pieces, in drive order.
+        /// Null when the haul was not marked, so the pieces are not invented.
+        /// </summary>
+        /// <param name="Pass">Haul that may carry piece ends.</param>
+        /// <returns>The sizes, or null when the mark is missing or does not cover the cut.</returns>
+        private static List<Int32>? PieceSizesOf
+            (
+            Pass Pass
+            )
+        {
+            if ((Pass == null) || (Pass.CutCells == null) || (Pass.CutCells.Count == 0)
+                || (Pass.CutPieceEnds == null) || (Pass.CutPieceEnds.Count == 0)
+                || (Pass.CutPieceEnds[Pass.CutPieceEnds.Count - 1] != Pass.CutCells.Count))
+            {
+                return null;
+            }
+
+            List<Int32> Sizes = new List<Int32>();
+            Int32 Start = 0;
+            foreach (Int32 End in Pass.CutPieceEnds)
+            {
+                Int32 Size = End - Start;
+                if (Size > 0)
+                {
+                    Sizes.Add(Size);
+                }
+
+                Start = End;
+            }
+
+            return Sizes.Count == 0 ? null : Sizes;
+        }
+
+        /// <summary>
         /// Appends the speck's soil onto the host and rebuilds that route.
         /// </summary>
         /// <param name="Host">Route that keeps the soil.</param>
@@ -261,6 +295,24 @@ namespace HaulBuilder
             List<((Int32 Bx, Int32 By) Cell, Double DepthM)> Fill =
                 new List<((Int32 Bx, Int32 By) Cell, Double DepthM)>(Host.FillCells);
             Fill.AddRange(Speck.FillCells);
+            // The host's pieces stay in front. The speck is the piece or pieces the planner already chose.
+            List<Int32>? PieceSizes = PieceSizesOf(Host);
+            if (PieceSizes != null)
+            {
+                List<Int32>? SpeckSizes = PieceSizesOf(Speck);
+                if (SpeckSizes != null)
+                {
+                    PieceSizes.AddRange(SpeckSizes);
+                }
+                else if ((Speck.CutCells != null) && (Speck.CutCells.Count > 0))
+                {
+                    PieceSizes.Add(Speck.CutCells.Count);
+                }
+            }
+
+            (Int32 Bx, Int32 By) BeforeFirst = Cut[0].Cell;
+            (Int32 Bx, Int32 By) BeforeLast = Cut[Cut.Count - 1].Cell;
+            Int32 BeforeCount = Cut.Count;
             Pass Built = Passes.BuildPass(
                 Grid,
                 Cut,
@@ -268,6 +320,19 @@ namespace HaulBuilder
                 Volume(Cut, CutPer),
                 Obstacles.EMPTY_OBSTACLES,
                 Ordered: true);
+            if (PieceSizes != null)
+            {
+                Built.MarkCutPieces(PieceSizes);
+                if ((BeforeCount >= 2)
+                    && (Built.CutCells.Count == BeforeCount)
+                    && Built.CutCells[0].Cell.Equals(BeforeLast)
+                    && Built.CutCells[Built.CutCells.Count - 1].Cell.Equals(BeforeFirst)
+                    && !BeforeFirst.Equals(BeforeLast))
+                {
+                    Built.ReverseCutPieces();
+                }
+            }
+
             Built.Stage = Host.Stage;
             Built.RibbonOrder = Host.RibbonOrder;
             Built.StackedLifts = Host.StackedLifts || Speck.StackedLifts;

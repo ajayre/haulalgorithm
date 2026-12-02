@@ -31,6 +31,7 @@ namespace ProfileReport
             else
             {
                 WriteBladeUp(Text, Result.LifecycleGuidance.Segments);
+                WriteGapClasses(Text, Result);
                 WriteCurves(Text, Result);
                 WriteLeaving(Text, Result);
             }
@@ -155,6 +156,150 @@ namespace ProfileReport
                     Hauls[Index].Key,
                     Hauls[Index].Value));
             }
+        }
+
+        /// <summary>
+        /// Labels each published gap inter-piece or intra-piece and compares the planner's price
+        /// with the length the lifecycle drove. A note that does not land on a gap is counted unmatched.
+        /// </summary>
+        /// <param name="Text">Report being built.</param>
+        /// <param name="Result">Finished run. The route still carries the notes.</param>
+        private static void WriteGapClasses
+            (
+            StringBuilder Text,
+            HaulBuilderResult Result
+            )
+        {
+            Text.AppendLine("Gap classes");
+            List<Pass.CutGapNote> Notes = new List<Pass.CutGapNote>();
+            Int32 MarkedHauls = 0;
+            if ((Result.Route != null) && (Result.Route.OrderedPasses != null))
+            {
+                foreach (Pass Pass in Result.Route.OrderedPasses)
+                {
+                    if ((Pass.CutPieceEnds != null) && (Pass.CutPieceEnds.Count > 0))
+                    {
+                        MarkedHauls += 1;
+                    }
+
+                    if (Pass.CutGapNotes == null)
+                    {
+                        continue;
+                    }
+
+                    Notes.AddRange(Pass.CutGapNotes);
+                }
+            }
+
+            List<Gap> Gaps = new List<Gap>();
+            if (Result.LifecycleGuidance?.Segments != null)
+            {
+                Dictionary<Int32, List<LifecyclePlanner.Segment>> ByRoute =
+                    new Dictionary<Int32, List<LifecyclePlanner.Segment>>();
+                foreach (LifecyclePlanner.Segment Segment in Result.LifecycleGuidance.Segments)
+                {
+                    if (Segment == null)
+                    {
+                        continue;
+                    }
+
+                    if (!ByRoute.TryGetValue(Segment.RouteNumber, out List<LifecyclePlanner.Segment>? Group)
+                        || (Group == null))
+                    {
+                        Group = new List<LifecyclePlanner.Segment>();
+                        ByRoute.Add(Segment.RouteNumber, Group);
+                    }
+
+                    Group.Add(Segment);
+                }
+
+                foreach (KeyValuePair<Int32, List<LifecyclePlanner.Segment>> Entry in ByRoute)
+                {
+                    Gaps.AddRange(GapsOf(Entry.Key, Entry.Value));
+                }
+            }
+
+            Boolean[] Used = new Boolean[Notes.Count];
+            Int32 Inter = 0;
+            Int32 Intra = 0;
+            Int32 UnmarkedKind = 0;
+            Int32 Unmatched = 0;
+            Text.AppendLine("marked_hauls=" + MarkedHauls.ToString(CultureInfo.InvariantCulture));
+            Text.AppendLine("notes=" + Notes.Count.ToString(CultureInfo.InvariantCulture));
+            Text.AppendLine("published_gaps=" + Gaps.Count.ToString(CultureInfo.InvariantCulture));
+            foreach (Gap Gap in Gaps)
+            {
+                Int32 Found = -1;
+                Double Best = 8.0;
+                for (Int32 Index = 0; Index < Notes.Count; Index += 1)
+                {
+                    if (Used[Index])
+                    {
+                        continue;
+                    }
+
+                    Pass.CutGapNote Note = Notes[Index];
+                    Double From = Math.Abs(Note.FromX - Gap.FromX) + Math.Abs(Note.FromY - Gap.FromY);
+                    Double To = Math.Abs(Note.ToX - Gap.ToX) + Math.Abs(Note.ToY - Gap.ToY);
+                    Double Score = From + To;
+                    if (Score < Best)
+                    {
+                        Best = Score;
+                        Found = Index;
+                    }
+                }
+
+                if (Found < 0)
+                {
+                    Unmatched += 1;
+                    Text.AppendLine(String.Format(
+                        CultureInfo.InvariantCulture,
+                        "  route {0} unmatched driven {1:F2} m straight {2:F2} m phases {3}",
+                        Gap.Route,
+                        Gap.Metres,
+                        Gap.StraightM,
+                        Gap.Phases));
+                    continue;
+                }
+
+                Used[Found] = true;
+                Pass.CutGapNote Matched = Notes[Found];
+                String Kind = Matched.PieceEnds <= 0
+                    ? "unmarked"
+                    : (Matched.InterPiece ? "inter" : "intra");
+                if (Matched.PieceEnds <= 0)
+                {
+                    UnmarkedKind += 1;
+                }
+                else if (Matched.InterPiece)
+                {
+                    Inter += 1;
+                }
+                else
+                {
+                    Intra += 1;
+                }
+
+                Double Delta = Gap.Metres - Matched.PricedM;
+                Text.AppendLine(String.Format(
+                    CultureInfo.InvariantCulture,
+                    "  route {0} {1} pieces {2} driven {3:F2} m priced {4:F2} m delta {5:F2} m straight {6:F2} m phases {7} from ({8:F1},{9:F1})",
+                    Gap.Route,
+                    Kind,
+                    Matched.PieceEnds,
+                    Gap.Metres,
+                    Matched.PricedM,
+                    Delta,
+                    Gap.StraightM,
+                    Gap.Phases,
+                    Gap.FromX,
+                    Gap.FromY));
+            }
+
+            Text.AppendLine("inter=" + Inter.ToString(CultureInfo.InvariantCulture));
+            Text.AppendLine("intra=" + Intra.ToString(CultureInfo.InvariantCulture));
+            Text.AppendLine("unmarked=" + UnmarkedKind.ToString(CultureInfo.InvariantCulture));
+            Text.AppendLine("unmatched=" + Unmatched.ToString(CultureInfo.InvariantCulture));
         }
 
         /// <summary>

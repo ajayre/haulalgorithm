@@ -289,6 +289,7 @@ namespace HaulBuilder
                 Double FromY = Grid.MinY + (Y * Grid.GridSizeM);
                 (Double X, Double Y) Landing = Grid.CellCenterXy(LandBx, LandBy);
                 Double GapM = BladeUpCap.DrivenMetres(
+                    Grid,
                     FromX,
                     FromY,
                     Hx,

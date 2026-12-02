@@ -599,6 +599,153 @@ namespace HaulBuilder
         }
 
         /// <summary>
+        /// The blade-up hop the lifecycle will drive from the end of one cut run to the start of the next.
+        /// The exit straight, the connector, and the entry straight are the same ones
+        /// <see cref="AppendWorkSequence"/> appends. Callers price a hop with this instead of a second path.
+        /// </summary>
+        internal sealed class CutHop
+        {
+            /// <summary>Initializes one measured hop.</summary>
+            /// <param name="Metres">Exit straight plus connector plus entry straight.</param>
+            /// <param name="Connector">The connector the lifecycle will append between the lineups.</param>
+            public CutHop
+                (
+                Double Metres,
+                TransitPlanner.Result Connector
+                )
+            {
+                this.Metres = Metres;
+                this.Connector = Connector;
+            }
+
+            /// <summary>Gets the driven metres.</summary>
+            public Double Metres { get; }
+
+            /// <summary>Gets the connector that was measured. Storing it is what makes the driven path this length.</summary>
+            public TransitPlanner.Result Connector { get; }
+        }
+
+        /// <summary>
+        /// Measures the hop <see cref="AppendWorkSequence"/> will drive between two prepared cut runs.
+        /// A stored connector is kept only when it leaves and arrives on the drawn headings.
+        /// Otherwise the connector is the one <see cref="AppendTransit"/> builds, and a turn that
+        /// still does not fit is the straight join a ribbon keeps.
+        /// </summary>
+        /// <param name="Previous">The cut run the machine is leaving.</param>
+        /// <param name="Next">The cut run the machine is entering.</param>
+        /// <param name="Stored">Connector already planned between these poses. Null builds one.</param>
+        /// <param name="MinimumRadiusM">Turning-circle radius in metres.</param>
+        /// <param name="SampleSpacingM">Connector sample spacing in metres.</param>
+        /// <param name="Field">Field the connector is planned on.</param>
+        /// <returns>The hop and the connector whose length is included in it.</returns>
+        internal static CutHop MeasureCutHop
+            (
+            RunSequencer.SequencedRun Previous,
+            RunSequencer.SequencedRun Next,
+            TransitPlanner.Result? Stored,
+            Double MinimumRadiusM,
+            Double SampleSpacingM,
+            Grid Field
+            )
+        {
+            Double ExitM = Distance(Previous.Run.EndXy, (Previous.ExitPose.X, Previous.ExitPose.Y));
+            Double EntryM = Distance((Next.EntryPose.X, Next.EntryPose.Y), Next.Run.StartXy);
+            // The exit straight is what has arrived. The connector has to leave on that heading.
+            ConnectorPlanner.Pose Leave = LeavePose(Previous);
+            ConnectorPlanner.Pose Arrive = HeadingIntoRun(Next);
+            TransitPlanner.Result? Connector = null;
+            if ((Stored != null) && Stored.Success && ConnectorMatchesPoses(Stored, Leave, Arrive))
+            {
+                Connector = Stored;
+            }
+            else if (Stored == null)
+            {
+                // The first try is the connector the sequencer stores. A kink is rebuilt
+                // with the forward detour AppendTransit uses, so the price is the published path.
+                TransitPlanner.Result Sequenced = TransitPlanner.Connect(
+                    Leave,
+                    Arrive,
+                    MinimumRadiusM,
+                    SampleSpacingM,
+                    Field);
+                Connector = Sequenced.Success && ConnectorMatchesPoses(Sequenced, Leave, Arrive)
+                    ? Sequenced
+                    : TransitPlanner.Connect(
+                        Leave,
+                        Arrive,
+                        MinimumRadiusM,
+                        SampleSpacingM,
+                        Field,
+                        EdgeAllowanceM: Field.GridSizeM,
+                        AllowForwardDetour: true);
+            }
+            else
+            {
+                // The stored jog does not meet the drawn headings. AppendTransit replaces it.
+                Connector = TransitPlanner.Connect(
+                    Leave,
+                    Arrive,
+                    MinimumRadiusM,
+                    SampleSpacingM,
+                    Field,
+                    EdgeAllowanceM: Field.GridSizeM,
+                    AllowForwardDetour: true);
+            }
+
+            Double ConnectorM;
+            if ((Connector != null) && Connector.Success
+                && (Connector.Points != null) && (Connector.Points.Count >= 2))
+            {
+                ConnectorM = PolylineLength(Connector.Points);
+            }
+            else
+            {
+                // The turn does not fit. A ribbon keeps the strips and joins them straight.
+                ConnectorM = Distance((Leave.X, Leave.Y), (Arrive.X, Arrive.Y));
+                List<(Double X, Double Y)> Points = new List<(Double X, Double Y)>
+                {
+                    (Leave.X, Leave.Y),
+                    (Arrive.X, Arrive.Y),
+                };
+                Connector = new TransitPlanner.Result(
+                    true,
+                    true,
+                    Points,
+                    ConnectorM,
+                    new List<TransitPlanner.Leg>
+                    {
+                        new TransitPlanner.Leg(true, Points),
+                    },
+                    ConnectorM,
+                    "STRAIGHT_JOIN",
+                    "");
+            }
+
+            return new CutHop(ExitM + ConnectorM + EntryM, Connector);
+        }
+
+        /// <summary>
+        /// Exit pose whose heading follows the exit straight.
+        /// A zero-length exit keeps the stored heading.
+        /// </summary>
+        /// <param name="Run">The run being left.</param>
+        /// <returns>The pose the connector leaves on.</returns>
+        private static ConnectorPlanner.Pose LeavePose
+            (
+            RunSequencer.SequencedRun Run
+            )
+        {
+            Double Dx = Run.ExitPose.X - Run.Run.EndXy.X;
+            Double Dy = Run.ExitPose.Y - Run.Run.EndXy.Y;
+            if (((Dx * Dx) + (Dy * Dy)) <= 1e-4)
+            {
+                return Run.ExitPose;
+            }
+
+            return new ConnectorPlanner.Pose(Run.ExitPose.X, Run.ExitPose.Y, CompassOf(Dx, Dy));
+        }
+
+        /// <summary>
         /// True when a stored connector leaves on <paramref name="Leave"/> and
         /// arrives on <paramref name="Arrive"/>, within the jog tolerance.
         /// </summary>

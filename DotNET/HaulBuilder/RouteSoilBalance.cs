@@ -74,7 +74,29 @@ namespace HaulBuilder
                 Pass Receiver = NearestReceiver(Receivers, Orphan, Grid);
                 if (Orphan.CutCells.Count > 0)
                 {
+                    Int32 Before = Receiver.CutCells.Count;
                     Receiver.CutCells.AddRange(Orphan.CutCells);
+                    // The scrap is another piece. The host's pieces stay in front.
+                    if ((Receiver.CutPieceEnds != null)
+                        && (Receiver.CutPieceEnds.Count > 0)
+                        && (Receiver.CutPieceEnds[Receiver.CutPieceEnds.Count - 1] == Before))
+                    {
+                        if ((Orphan.CutPieceEnds != null)
+                            && (Orphan.CutPieceEnds.Count > 0)
+                            && (Orphan.CutPieceEnds[Orphan.CutPieceEnds.Count - 1] == Orphan.CutCells.Count))
+                        {
+                            foreach (Int32 End in Orphan.CutPieceEnds)
+                            {
+                                Receiver.CutPieceEnds.Add(Before + End);
+                            }
+                        }
+                        else
+                        {
+                            Receiver.CutPieceEnds.Add(Receiver.CutCells.Count);
+                        }
+
+                        Receiver.CutPieceStamp = Receiver.CutPieceEnds.Count;
+                    }
                 }
 
                 if (Orphan.FillCells.Count > 0)

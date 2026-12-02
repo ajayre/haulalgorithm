@@ -444,9 +444,23 @@ namespace HaulBuilder
             )
         {
             Pass Pass = Passes[Chosen.PassIndex];
-            List<((Int32 Bx, Int32 By) Cell, Double DepthM)> Cut = Splice(Grid, Pass.CutCells, Chosen.Cut);
-            List<((Int32 Bx, Int32 By) Cell, Double DepthM)> Fill = Splice(Grid, Pass.FillCells, Chosen.Fill);
+            List<Int32>? CutPieces;
+            List<((Int32 Bx, Int32 By) Cell, Double DepthM)> Cut = Splice(
+                Grid,
+                Pass.CutCells,
+                Chosen.Cut,
+                PieceIndexes(Pass),
+                out CutPieces);
+            List<((Int32 Bx, Int32 By) Cell, Double DepthM)> Fill = Splice(
+                Grid,
+                Pass.FillCells,
+                Chosen.Fill,
+                null,
+                out _);
             Double Load = Volume(Cut, CutPer);
+            (Int32 Bx, Int32 By) BeforeFirst = Cut.Count > 0 ? Cut[0].Cell : default;
+            (Int32 Bx, Int32 By) BeforeLast = Cut.Count > 0 ? Cut[Cut.Count - 1].Cell : default;
+            Int32 BeforeCount = Cut.Count;
             Pass Rebuilt;
             if ((Cut.Count == 0) || (Fill.Count == 0))
             {
@@ -467,6 +481,21 @@ namespace HaulBuilder
             }
 
             CopyIdentity(Pass, Rebuilt);
+            if ((CutPieces != null)
+                && (BeforeCount >= 2)
+                && (Rebuilt.CutCells.Count == BeforeCount)
+                && Rebuilt.CutCells[0].Cell.Equals(BeforeLast)
+                && Rebuilt.CutCells[Rebuilt.CutCells.Count - 1].Cell.Equals(BeforeFirst)
+                && !BeforeFirst.Equals(BeforeLast))
+            {
+                CutPieces.Reverse();
+            }
+
+            if (CutPieces != null)
+            {
+                // The added cell sits on a run the planner already chose, so it stays in that piece.
+                Rebuilt.KeepPieces(CutPieces);
+            }
             Passes[Chosen.PassIndex] = Rebuilt;
         }
 
@@ -476,16 +505,23 @@ namespace HaulBuilder
         /// <param name="Grid">Field grid.</param>
         /// <param name="Side">Cells before the insert.</param>
         /// <param name="Chosen">Cell to insert. Null leaves the list unchanged.</param>
+        /// <param name="OldPieces">Piece index of each cell in <paramref name="Side"/>. Null when the haul was not marked.</param>
+        /// <param name="NewPieces">Piece index of each returned cell. Null when there was no mark.</param>
         /// <returns>The side, with the cell added when there is one.</returns>
         private static List<((Int32 Bx, Int32 By) Cell, Double DepthM)> Splice
             (
             Grid Grid,
             List<((Int32 Bx, Int32 By) Cell, Double DepthM)> Side,
-            Candidate Chosen
+            Candidate Chosen,
+            List<Int32>? OldPieces,
+            out List<Int32>? NewPieces
             )
         {
             if ((Chosen == null) || (Side == null))
             {
+                NewPieces = OldPieces == null
+                    ? null
+                    : new List<Int32>(OldPieces);
                 return Side;
             }
 
@@ -522,25 +558,90 @@ namespace HaulBuilder
             }
 
             RunCells.Insert(InsertAt, (Chosen.Cell, Chosen.TakeM));
+            // The new cell joins the run it landed on. That run's piece is the neighbor it sits beside.
+            Int32 InsertedPiece = 0;
+            List<Int32>? RunPieces = null;
+            if ((OldPieces != null) && (OldPieces.Count == Side.Count))
+            {
+                Int32 Neighbor = InsertAt < Chosen.RunIndices.Count
+                    ? Chosen.RunIndices[InsertAt]
+                    : Chosen.RunIndices[Chosen.RunIndices.Count - 1];
+                InsertedPiece = OldPieces[Neighbor];
+                RunPieces = new List<Int32>();
+                for (Int32 Index = 0; Index < Chosen.RunIndices.Count; Index += 1)
+                {
+                    RunPieces.Add(OldPieces[Chosen.RunIndices[Index]]);
+                }
+
+                RunPieces.Insert(InsertAt, InsertedPiece);
+            }
+
             List<((Int32 Bx, Int32 By) Cell, Double DepthM)> Next =
                 new List<((Int32 Bx, Int32 By) Cell, Double DepthM)>();
+            NewPieces = OldPieces == null ? null : new List<Int32>();
             Boolean Emitted = false;
             for (Int32 Index = 0; Index < Side.Count; Index += 1)
             {
                 if (!RunSet.Contains(Index))
                 {
                     Next.Add(Side[Index]);
+                    if (NewPieces != null)
+                    {
+                        NewPieces.Add(OldPieces![Index]);
+                    }
+
                     continue;
                 }
 
                 if (!Emitted)
                 {
                     Next.AddRange(RunCells);
+                    if ((NewPieces != null) && (RunPieces != null))
+                    {
+                        NewPieces.AddRange(RunPieces);
+                    }
+
                     Emitted = true;
                 }
             }
 
             return Next;
+        }
+
+        /// <summary>
+        /// Piece index of each cut cell. Null when the haul was not marked.
+        /// </summary>
+        /// <param name="Pass">Haul the extender is about to rebuild.</param>
+        /// <returns>One index per cut cell, or null.</returns>
+        private static List<Int32>? PieceIndexes
+            (
+            Pass Pass
+            )
+        {
+            if ((Pass.CutCells == null) || (Pass.CutPieceEnds == null) || (Pass.CutPieceEnds.Count == 0)
+                || (Pass.CutPieceEnds[Pass.CutPieceEnds.Count - 1] != Pass.CutCells.Count))
+            {
+                return null;
+            }
+
+            List<Int32> Indexes = new List<Int32>(Pass.CutCells.Count);
+            Int32 Piece = 0;
+            for (Int32 Index = 0; Index < Pass.CutCells.Count; Index += 1)
+            {
+                while ((Piece < Pass.CutPieceEnds.Count) && (Index >= Pass.CutPieceEnds[Piece]))
+                {
+                    Piece += 1;
+                }
+
+                if (Piece >= Pass.CutPieceEnds.Count)
+                {
+                    return null;
+                }
+
+                Indexes.Add(Piece);
+            }
+
+            return Indexes;
         }
 
         /// <summary>
@@ -630,6 +731,17 @@ namespace HaulBuilder
             To.FillHeadingDeg = From.FillHeadingDeg;
             To.Stage = From.Stage;
             To.RibbonOrder = From.RibbonOrder;
+            // Same cut cells, so the piece boundaries still name the strips the planner chose.
+            if ((From.CutPieceEnds != null)
+                && (From.CutPieceEnds.Count > 0)
+                && (From.CutCells != null)
+                && (To.CutCells != null)
+                && (From.CutCells.Count == To.CutCells.Count)
+                && (From.CutPieceEnds[From.CutPieceEnds.Count - 1] == To.CutCells.Count))
+            {
+                To.CutPieceEnds = new List<Int32>(From.CutPieceEnds);
+                To.CutPieceStamp = To.CutPieceEnds.Count;
+            }
             To.StackedLifts = From.StackedLifts;
             To.Finishing = From.Finishing;
             To.SoilSource = From.SoilSource;

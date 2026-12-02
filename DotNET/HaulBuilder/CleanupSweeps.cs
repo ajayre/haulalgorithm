@@ -569,6 +569,8 @@ namespace HaulBuilder
                     Obstacles.EMPTY_OBSTACLES,
                     Ordered: true);
                 Built.RibbonOrder = true;
+                // One sweep is one piece. A split inside it is intra-piece, so the cap can omit the far run.
+                Built.MarkCutPieces(new List<Int32> { Built.CutCells.Count });
                 Built.Stage = HaulStage.Flow;
                 Built.SoilSource = RouteSoilSource.Cleanup;
                 Built.CutHeadingDeg = Cut.HeadingDeg;

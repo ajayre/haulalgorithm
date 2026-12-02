@@ -773,10 +773,12 @@ namespace HaulBuilder
                 // picks up soil beside its upstream end when that soil still
                 // drains through this same mouth.
                 Double CutBcy = Cut.Sum(Entry => Entry.DepthM * Ledger.CutBcyPerDepthM);
+                List<Int32> CutPieceCounts = new List<Int32>();
                 if (BowlIsShort(CutBcy, MaximumLoadBcy))
                 {
                     CutBcy = TopUpCut(
                         Cut,
+                        CutPieceCounts,
                         CutLeft,
                         Ledger.CutBcyPerDepthM,
                         MaximumLoadBcy,
@@ -890,6 +892,23 @@ namespace HaulBuilder
                     FillStartXy,
                     FillEndXy);
                 Pass.RibbonOrder = true;
+                // The grown ribbon is one piece. A top-up strip is another piece the planner chose.
+                if (CutPieceCounts.Count == 0)
+                {
+                    CutPieceCounts.Add(Cut.Count);
+                }
+                else
+                {
+                    Int32 ExtraCells = 0;
+                    foreach (Int32 Count in CutPieceCounts)
+                    {
+                        ExtraCells += Count;
+                    }
+
+                    CutPieceCounts.Add(Cut.Count - ExtraCells);
+                }
+
+                Pass.MarkCutPieces(CutPieceCounts);
                 Pass.StackedLifts = CellsRepeat(Cut) || CellsRepeat(Fill);
                 Pass.CutHeadingDeg = Flow.DirectionDeg(CutEnd.Bx, CutEnd.By);
                 Pass.FillHeadingDeg = Flow.DirectionDeg(Fill[0].Cell.Bx, Fill[0].Cell.By);
@@ -1245,6 +1264,10 @@ namespace HaulBuilder
         /// onto the ribbon it already had.
         /// </summary>
         /// <param name="Cut">Cut cells, ridge first. The mouth is the last cell.</param>
+        /// <param name="PieceCellCounts">
+        /// Cell counts of the strips added in front of the original ribbon, in drive order.
+        /// Cleared when those strips are given back. The original ribbon is not included.
+        /// </param>
         /// <param name="CutLeft">Remaining cut depth. Reduced by what this adds.</param>
         /// <param name="BcyPerDepthM">Bank cubic yards per metre of cut.</param>
         /// <param name="MaximumLoadBcy">Scraper capacity in bank cubic yards.</param>
@@ -1265,6 +1288,7 @@ namespace HaulBuilder
         private static Double TopUpCut
             (
             List<((Int32 Bx, Int32 By) Cell, Double DepthM)> Cut,
+            List<Int32> PieceCellCounts,
             Double[,] CutLeft,
             Double BcyPerDepthM,
             Double MaximumLoadBcy,
@@ -1370,6 +1394,8 @@ namespace HaulBuilder
                 }
 
                 Cut.InsertRange(0, Extra);
+                // Drive order is the newest strip first. The original ribbon stays at the end.
+                PieceCellCounts.Insert(0, Extra.Count);
                 AddedCells += Extra.Count;
                 foreach (((Int32 Bx, Int32 By) Cell, Double DepthM) Entry in Extra)
                 {
@@ -1386,6 +1412,8 @@ namespace HaulBuilder
                     Cut.GetRange(0, AddedCells);
                 Refund(Extra, CutLeft);
                 Cut.RemoveRange(0, AddedCells);
+                // The strips are back on the grid. This bowl is the original ribbon only.
+                PieceCellCounts.Clear();
                 Volume = Cut.Sum(Entry => Entry.DepthM * BcyPerDepthM);
             }
             return Volume;

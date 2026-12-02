@@ -142,6 +142,12 @@ namespace HaulBuilder
         public Int32 PiecesDeclinedByCap { get; set; }
 
         /// <summary>
+        /// Gets or sets how many published cut-to-cut hops are longer than the cap plus five percent.
+        /// Zero when the cap is off.
+        /// </summary>
+        public Int32 BladeUpGapsOverCap { get; set; }
+
+        /// <summary>
         /// Gets or sets resolved engine options used for this run.
         /// </summary>
         public HaulBuilderOptions? Options { get; set; }

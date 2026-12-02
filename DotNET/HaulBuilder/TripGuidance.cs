@@ -7502,11 +7502,13 @@ namespace HaulBuilder
                 Double Load = 0.0;
                 Double LastX = CursorX;
                 Double LastY = CursorY;
+                List<Int32> CutPieceCounts = new List<Int32>();
                 if (CutPieces.Count > 0)
                 {
                     // The first fragment is taken even when it is heavier than the bowl.
                     Int32 Seed = HaveCursor ? NearestPiece(CutPieces, LastX, LastY) : 0;
                     List<((Int32 Bx, Int32 By) Cell, Double DepthM)> PreviousCells = CutPieces[Seed].Cells;
+                    CutPieceCounts.Add(CutPieces[Seed].Cells.Count);
                     TakePiece(CutPieces, Seed, TripCuts, ref Load, ref LastX, ref LastY);
                     Double UsedBladeUpM = 0.0;
                     while ((CutPieces.Count > 0) && (Load < (BowlM3 - 1e-6)))
@@ -7534,6 +7536,7 @@ namespace HaulBuilder
                         }
 
                         PreviousCells = CutPieces[Next].Cells;
+                        CutPieceCounts.Add(CutPieces[Next].Cells.Count);
                         TakePiece(CutPieces, Next, TripCuts, ref Load, ref LastX, ref LastY);
                     }
                 }
@@ -7607,6 +7610,7 @@ namespace HaulBuilder
                     FillStart,
                     FillEnd);
                 Trip.Stage = HaulStage.Correcting;
+                Trip.MarkCutPieces(CutPieceCounts);
                 Trip.StackedLifts = true;
                 // The lane builder retitles the cells, so a jump is not blade-down.
                 Trip.RibbonOrder = false;

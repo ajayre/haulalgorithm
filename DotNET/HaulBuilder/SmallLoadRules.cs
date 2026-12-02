@@ -249,6 +249,21 @@ namespace HaulBuilder
             }
         }
 
+        /// <summary>
+        /// Blade width in metres. The default blade when the run did not set one.
+        /// The growth-time cap uses it to split a piece the same way guidance does.
+        /// </summary>
+        internal static Double BladeWidthM
+        {
+            get
+            {
+                Double Metres = Ambient.Value?.BladeWidthM ?? 0.0;
+                return Metres > 0.0
+                    ? Metres
+                    : Constants.DEFAULT_BLADE_WIDTH_MM / Constants.MILLIMETERS_PER_METER;
+            }
+        }
+
         /// <summary>Minimum turning radius in metres. Half the default turning diameter when no scope is set.</summary>
         internal static Double TurningRadiusM
         {
@@ -376,6 +391,9 @@ namespace HaulBuilder
                 TurningRadiusM = Options.MinimumTurningDiameterFt > 0.0
                     ? Options.MinimumTurningDiameterFt * Constants.HALF_SCALE * Constants.FEET_TO_METERS
                     : DefaultTurningRadiusM,
+                BladeWidthM = Options.BladeWidthMm > 0.0
+                    ? Options.BladeWidthMm / Constants.MILLIMETERS_PER_METER
+                    : Constants.DEFAULT_BLADE_WIDTH_MM / Constants.MILLIMETERS_PER_METER,
                 MinimumWorkLengthM = Math.Max(0.0, Options.ResolveMinimumWorkLengthM()),
             };
             return new RuleScope(Previous);
@@ -466,6 +484,9 @@ namespace HaulBuilder
 
             /// <summary>Minimum turning radius in metres.</summary>
             public Double TurningRadiusM;
+
+            /// <summary>Blade width in metres.</summary>
+            public Double BladeWidthM;
 
             /// <summary>Minimum blade-down run in metres. Zero keeps every run.</summary>
             public Double MinimumWorkLengthM;

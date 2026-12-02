@@ -277,6 +277,7 @@ namespace HaulBuilder
                         BeforeCorrecting: PlaceRoad,
                         AfterCorrecting: CloseReserve);
                 List<Pass> OptimizedPasses = Optimized.PassResult.Passes;
+                Result.Messages.Add(CutPieceMarkMessage("after flow", OptimizedPasses));
                 HaulPairDistanceRefiner.Result? PairRefinement = null;
                 // A ribbon already hauls along the flow. Swapping its fill for a
                 // nearer centroid would send the soil off that streamline.
@@ -1187,6 +1188,11 @@ namespace HaulBuilder
             Action<String, Int32, Int32>? PlannerProgress = MonotonicProgress == null
                 ? null
                 : MonotonicProgress.Report;
+
+            if (Route.OrderedPasses != null)
+            {
+                Result.Messages.Add(CutPieceMarkMessage("before guidance", Route.OrderedPasses));
+            }
 
             GuidancePlanner.BuildResult Plan = PrecomputedPlan
                 ?? GuidancePlanner.Build(
@@ -2183,6 +2189,11 @@ namespace HaulBuilder
                     Rebuilt = new Pass(
                         NextCut, NextFill, LoadBcy, 0.0, At, At, At, At);
                     CopyRouteIdentity(Pass, Rebuilt);
+                    List<Int32>? OneSidedPieces = SurvivingPieceIndexes(Pass, NextCut);
+                    if (OneSidedPieces != null)
+                    {
+                        Rebuilt.KeepPieces(OneSidedPieces);
+                    }
                     // The route this scrap is leaving is the one that last touched it.
                     if (Rebuilt.LastTouchedRoute <= 0)
                     {
@@ -2193,6 +2204,14 @@ namespace HaulBuilder
                     continue;
                 }
 
+                List<Int32>? PieceOfCell = SurvivingPieceIndexes(Pass, NextCut);
+                (Int32 Bx, Int32 By) BeforeFirst = NextCut.Count > 0
+                    ? NextCut[0].Cell
+                    : default;
+                (Int32 Bx, Int32 By) BeforeLast = NextCut.Count > 0
+                    ? NextCut[NextCut.Count - 1].Cell
+                    : default;
+                Int32 BeforeCount = NextCut.Count;
                 Rebuilt = HaulBuilder.Passes.BuildPass(
                     Grid,
                     NextCut,
@@ -2201,10 +2220,118 @@ namespace HaulBuilder
                     HaulBuilder.Obstacles.EMPTY_OBSTACLES,
                     Ordered: true);
                 CopyRouteIdentity(Pass, Rebuilt);
+                if ((PieceOfCell != null) && (BeforeCount >= 2) && (Rebuilt.CutCells.Count == BeforeCount)
+                    && Rebuilt.CutCells[0].Cell.Equals(BeforeLast)
+                    && Rebuilt.CutCells[Rebuilt.CutCells.Count - 1].Cell.Equals(BeforeFirst)
+                    && !BeforeFirst.Equals(BeforeLast))
+                {
+                    PieceOfCell.Reverse();
+                }
+
+                if (PieceOfCell != null)
+                {
+                    // Cleanup took some cells. The pieces that remain are still the ones the planner chose.
+                    Rebuilt.KeepPieces(PieceOfCell);
+                }
+
                 Output.Add(Rebuilt);
             }
 
             return Output;
+        }
+
+        /// <summary>
+        /// Piece index of each cut cell that survived a depth subtraction, in that list's order.
+        /// Null when the haul was not marked. The survivor list is the cells subtraction kept.
+        /// </summary>
+        /// <param name="Pass">Haul before the cells were stripped.</param>
+        /// <param name="Surviving">Cut cells still on the haul, in the original drive order.</param>
+        /// <returns>One piece index per surviving cell, or null when there is no mark to carry.</returns>
+        private static List<Int32>? SurvivingPieceIndexes
+            (
+            Pass Pass,
+            IReadOnlyList<((Int32 Bx, Int32 By) Cell, Double DepthM)> Surviving
+            )
+        {
+            if ((Pass == null) || (Pass.CutCells == null) || (Surviving == null)
+                || (Pass.CutPieceEnds == null) || (Pass.CutPieceEnds.Count == 0)
+                || (Pass.CutPieceEnds[Pass.CutPieceEnds.Count - 1] != Pass.CutCells.Count))
+            {
+                return null;
+            }
+
+            List<Int32> Indexes = new List<Int32>(Surviving.Count);
+            Int32 Source = 0;
+            Int32 Piece = 0;
+            foreach (((Int32 Bx, Int32 By) Cell, Double DepthM) Entry in Surviving)
+            {
+                while ((Source < Pass.CutCells.Count)
+                    && !Pass.CutCells[Source].Cell.Equals(Entry.Cell))
+                {
+                    Source += 1;
+                }
+
+                if (Source >= Pass.CutCells.Count)
+                {
+                    return null;
+                }
+
+                while ((Piece < Pass.CutPieceEnds.Count) && (Source >= Pass.CutPieceEnds[Piece]))
+                {
+                    Piece += 1;
+                }
+
+                if (Piece >= Pass.CutPieceEnds.Count)
+                {
+                    return null;
+                }
+
+                Indexes.Add(Piece);
+                Source += 1;
+            }
+
+            return Indexes;
+        }
+
+        /// <summary>
+        /// Counts hauls that still carry a cut-piece mark.
+        /// The stamp is set when the mark is written, so a later clear is visible.
+        /// </summary>
+        /// <param name="When">Where in the pipeline the count was taken.</param>
+        /// <param name="Passes">Hauls at that point.</param>
+        /// <returns>One trace line.</returns>
+        private static String CutPieceMarkMessage
+            (
+            String When,
+            IReadOnlyList<Pass> Passes
+            )
+        {
+            Int32 Marked = 0;
+            Int32 Stamped = 0;
+            if (Passes != null)
+            {
+                foreach (Pass Pass in Passes)
+                {
+                    if ((Pass != null) && (Pass.CutPieceEnds != null) && (Pass.CutPieceEnds.Count > 0))
+                    {
+                        Marked += 1;
+                    }
+
+                    if ((Pass != null) && (Pass.CutPieceStamp > 0))
+                    {
+                        Stamped += 1;
+                    }
+                }
+            }
+
+            Int32 Count = Passes == null ? 0 : Passes.Count;
+            return String.Format(
+                CultureInfo.InvariantCulture,
+                "cut_piece_marks {0} {1} of {2} stamped {3}",
+                When,
+                Marked,
+                Count,
+                Stamped);
         }
 
         /// <summary>
@@ -2223,6 +2350,17 @@ namespace HaulBuilder
             To.FillHeadingDeg = From.FillHeadingDeg;
             To.Stage = From.Stage;
             To.RibbonOrder = From.RibbonOrder;
+            // The rebuilt trip kept the same cut cells, so the piece boundaries still apply.
+            if ((From.CutPieceEnds != null)
+                && (From.CutPieceEnds.Count > 0)
+                && (From.CutCells != null)
+                && (To.CutCells != null)
+                && (From.CutCells.Count == To.CutCells.Count)
+                && (From.CutPieceEnds[From.CutPieceEnds.Count - 1] == To.CutCells.Count))
+            {
+                To.CutPieceEnds = new List<Int32>(From.CutPieceEnds);
+                To.CutPieceStamp = To.CutPieceEnds.Count;
+            }
             To.StackedLifts = From.StackedLifts;
             To.Finishing = From.Finishing;
             To.SoilSource = From.SoilSource;

@@ -5,9 +5,9 @@ namespace HaulBuilder
 {
     /// <summary>
     /// Decides whether one more detached cut piece may join a bowl that is still being grown.
-    /// The cap is the driven blade-up between that piece and the previous one, including the
-    /// turn and the lineups. A cap of zero accepts every piece. This type never rewrites a
-    /// haul after it has been built.
+    /// The priced hop is the exit straight, connector, and lineup the lifecycle will drive.
+    /// There is no second estimate. A cap of zero accepts every piece. This type never
+    /// rewrites a haul after it has been built.
     /// </summary>
     internal static class BladeUpCap
     {
@@ -87,24 +87,64 @@ namespace HaulBuilder
             (Double X, Double Y) To = Grid.CellCenterXy(
                 ToCells[0].Cell.Bx,
                 ToCells[0].Cell.By);
-            (Double East, Double North) FromHeading = CellHeading(Grid, FromCells, To.X - From.X, To.Y - From.Y);
-            (Double East, Double North) ToHeading = CellHeading(Grid, ToCells, To.X - From.X, To.Y - From.Y);
-            return DrivenMetres(
-                From.X,
-                From.Y,
-                FromHeading.East,
-                FromHeading.North,
-                To.X,
-                To.Y,
-                ToHeading.East,
-                ToHeading.North);
+            // The lifecycle splits each piece into runs, then joins the last run of this
+            // piece to the first run of the next. Price that join, not a chord between the cells.
+            Double BladeM = SmallLoadRules.BladeWidthM;
+            Double CircleFt = SmallLoadRules.TurningRadiusM
+                / (Constants.HALF_SCALE * Constants.FEET_TO_METERS);
+            CoveragePlanner.PlanResult FromPlan = CoveragePlanner.PlanRibbon(
+                CopyCells(FromCells),
+                Grid,
+                BladeM,
+                CircleFt);
+            CoveragePlanner.PlanResult ToPlan = CoveragePlanner.PlanRibbon(
+                CopyCells(ToCells),
+                Grid,
+                BladeM,
+                CircleFt);
+            if ((FromPlan.Runs.Count == 0) || (ToPlan.Runs.Count == 0))
+            {
+                return 0.0;
+            }
+
+            Double SpacingM = Math.Min(Constants.HALF_SCALE, Grid.GridSizeM);
+            Double LineupM = SmallLoadRules.EquipmentLengthM;
+            RunSequencer.SequencedRun Previous = GuidancePlanner.PrepareCutRun(
+                FromPlan.Runs[FromPlan.Runs.Count - 1],
+                SpacingM,
+                Grid,
+                LineupM);
+            RunSequencer.SequencedRun Next = GuidancePlanner.PrepareCutRun(
+                ToPlan.Runs[0],
+                SpacingM,
+                Grid,
+                LineupM);
+            return LifecyclePlanner.MeasureCutHop(
+                Previous,
+                Next,
+                null,
+                SmallLoadRules.TurningRadiusM,
+                SpacingM,
+                Grid).Metres;
+        }
+
+        /// <summary>Copies cells so the ribbon planner can own the list.</summary>
+        /// <param name="Cells">Cells in drive order.</param>
+        /// <returns>A new list with the same entries.</returns>
+        private static List<((Int32 Bx, Int32 By) Cell, Double DepthM)> CopyCells
+            (
+            IReadOnlyList<((Int32 Bx, Int32 By) Cell, Double DepthM)> Cells
+            )
+        {
+            return new List<((Int32 Bx, Int32 By) Cell, Double DepthM)>(Cells);
         }
 
         /// <summary>
-        /// Driven blade-up between two poses, including the lineup the active mode will draw.
-        /// Join1m adds a 1 m entry and no exit. Current adds an equipment-length straight on both ends.
-        /// The connector is the shortest forward path at the tractor's turning radius.
+        /// Driven blade-up between two work ends, including the lineup the active mode will draw.
+        /// The poses are turned into the same prepared runs the lifecycle builds, then measured
+        /// with <see cref="LifecyclePlanner.MeasureCutHop"/>.
         /// </summary>
+        /// <param name="Grid">Field the connector is planned on.</param>
         /// <param name="FromX">Easting where the previous cut ends.</param>
         /// <param name="FromY">Northing where the previous cut ends.</param>
         /// <param name="FromEast">East component of the heading the previous cut was driving.</param>
@@ -116,6 +156,7 @@ namespace HaulBuilder
         /// <returns>Metres along the exit, the connector, and the entry.</returns>
         internal static Double DrivenMetres
             (
+            Grid Grid,
             Double FromX,
             Double FromY,
             Double FromEast,
@@ -126,59 +167,83 @@ namespace HaulBuilder
             Double ToNorth
             )
         {
-            // The lineups are what the sequencer will attach. A short cell gap still drives them.
-            Double ExitM = SmallLoadRules.Join1mLineup ? 0.0 : SmallLoadRules.EquipmentLengthM;
-            Double EntryM = SmallLoadRules.Join1mLineup
-                ? SmallLoadRules.JOIN_LINEUP_M
-                : SmallLoadRules.EquipmentLengthM;
-            (Double East, Double North) FromHeading = Unit(FromEast, FromNorth, ToX - FromX, ToY - FromY);
-            (Double East, Double North) ToHeading = Unit(ToEast, ToNorth, ToX - FromX, ToY - FromY);
-            Double FromRad = Math.Atan2(FromHeading.North, FromHeading.East);
-            Double ToRad = Math.Atan2(ToHeading.North, ToHeading.East);
-            DubinsConnector.Pose Start = new DubinsConnector.Pose(
-                FromX + (FromHeading.East * ExitM),
-                FromY + (FromHeading.North * ExitM),
-                FromRad);
-            DubinsConnector.Pose End = new DubinsConnector.Pose(
-                ToX - (ToHeading.East * EntryM),
-                ToY - (ToHeading.North * EntryM),
-                ToRad);
-            DubinsConnector.Path Connector = DubinsConnector.Connect(
-                Start,
-                End,
-                SmallLoadRules.TurningRadiusM,
-                null);
-            return ExitM + Connector.LengthM + EntryM;
-        }
-
-        /// <summary>
-        /// Direction a piece is driven, from its first cell to its last.
-        /// A one-cell piece uses the fallback, which is the hop being priced.
-        /// </summary>
-        /// <param name="Grid">Field grid.</param>
-        /// <param name="Cells">Cells in drive order.</param>
-        /// <param name="FallbackEast">East component used when the piece has no length.</param>
-        /// <param name="FallbackNorth">North component used when the piece has no length.</param>
-        /// <returns>A unit heading.</returns>
-        private static (Double East, Double North) CellHeading
-            (
-            Grid Grid,
-            IReadOnlyList<((Int32 Bx, Int32 By) Cell, Double DepthM)> Cells,
-            Double FallbackEast,
-            Double FallbackNorth
-            )
-        {
-            if (Cells.Count >= 2)
+            if (Grid == null)
             {
-                (Double X, Double Y) Start = Grid.CellCenterXy(Cells[0].Cell.Bx, Cells[0].Cell.By);
-                (Double X, Double Y) End = Grid.CellCenterXy(
-                    Cells[Cells.Count - 1].Cell.Bx,
-                    Cells[Cells.Count - 1].Cell.By);
-                (Double East, Double North) Along = Unit(End.X - Start.X, End.Y - Start.Y, FallbackEast, FallbackNorth);
-                return Along;
+                return 0.0;
             }
 
-            return Unit(FallbackEast, FallbackNorth, 1.0, 0.0);
+            (Double East, Double North) FromHeading = Unit(FromEast, FromNorth, ToX - FromX, ToY - FromY);
+            (Double East, Double North) ToHeading = Unit(ToEast, ToNorth, ToX - FromX, ToY - FromY);
+            Double SpacingM = Math.Min(Constants.HALF_SCALE, Grid.GridSizeM);
+            Double LineupM = SmallLoadRules.EquipmentLengthM;
+            // A short step gives the run a heading. The work end stays on the pose that was priced.
+            CoveragePlanner.Run FromRun = StraightRun(
+                FromX - FromHeading.East,
+                FromY - FromHeading.North,
+                FromX,
+                FromY,
+                Compass(FromHeading.East, FromHeading.North));
+            CoveragePlanner.Run ToRun = StraightRun(
+                ToX,
+                ToY,
+                ToX + ToHeading.East,
+                ToY + ToHeading.North,
+                Compass(ToHeading.East, ToHeading.North));
+            return LifecyclePlanner.MeasureCutHop(
+                GuidancePlanner.PrepareCutRun(FromRun, SpacingM, Grid, LineupM),
+                GuidancePlanner.PrepareCutRun(ToRun, SpacingM, Grid, LineupM),
+                null,
+                SmallLoadRules.TurningRadiusM,
+                SpacingM,
+                Grid).Metres;
+        }
+
+        /// <summary>One straight step used only to price a hop. It carries no cells.</summary>
+        /// <param name="StartX">Step start easting.</param>
+        /// <param name="StartY">Step start northing.</param>
+        /// <param name="EndX">Step end easting.</param>
+        /// <param name="EndY">Step end northing.</param>
+        /// <param name="HeadingDeg">Compass heading, 0 north.</param>
+        /// <returns>A run whose centerline is that step.</returns>
+        private static CoveragePlanner.Run StraightRun
+            (
+            Double StartX,
+            Double StartY,
+            Double EndX,
+            Double EndY,
+            Double HeadingDeg
+            )
+        {
+            return new CoveragePlanner.Run(
+                new List<((Int32 Bx, Int32 By) Cell, Double DepthM)>(),
+                (StartX, StartY),
+                (EndX, EndY),
+                HeadingDeg,
+                0.0);
+        }
+
+        /// <summary>Compass heading, 0 north, clockwise.</summary>
+        /// <param name="East">East component.</param>
+        /// <param name="North">North component.</param>
+        /// <returns>Degrees in 0..360.</returns>
+        private static Double Compass
+            (
+            Double East,
+            Double North
+            )
+        {
+            if (((East * East) + (North * North)) < HEADING_EPSILON)
+            {
+                return 0.0;
+            }
+
+            Double Degrees = Math.Atan2(East, North) * Constants.DEGREES_PER_HALF_TURN / Math.PI;
+            if (Degrees < 0.0)
+            {
+                Degrees += Constants.DEGREES_PER_TURN;
+            }
+
+            return Degrees;
         }
 
         /// <summary>

@@ -99,3 +99,94 @@ Branch `profiles`. Work commit `ec57738`, message "Report blade-up as one driven
 
 ## Processes
 No `testhost` or `dotnet` process was left running after the suite, the reference runs, and the debug-trace re-run.
+
+# T08c
+
+## Summary
+The cap now prices the hop the lifecycle drives, and a cut run that whole_plan splits out of one planner piece is omitted when that hop is over the cap. Cap off does neither, so the Finish haul lists are unchanged. On every capped Area C run the longest published blade-up gap is within the cap, and `gaps_over_cap` is 0. Shop 2 Finish still has the 64 m loaded-distance move from T08. The cause is below. It was not changed.
+
+## Kept and reverted
+Kept: one lifecycle measurement for the growth price (`MeasureCutHop`: exit straight, the connector `AppendWorkSequence` would keep, and the lineup). No second Dubins estimate. Intra-piece omission goes through the existing `cut_omitted` list. The haul is not split and nothing is re-planned after that.
+
+Piece marks had to be carried onto the pass whole_plan actually sequences. A mark that dies when cleanup strips cells, a speck is merged, or a loose cell is spliced onto a run cannot tell an intra-piece split from an inter-piece join. The mark is rebuilt from the cells that remain. A thin-cut or cluster trip is one piece. Cap off does not read the mark, so this does not move a Finish list.
+
+## Step A
+The pre-change dumps (`output/profiles/T08c/area-c-andy-before`, `area-c-intermediate-before`) still priced with Dubins, and the piece marks were not on those passes (`marked_hauls=0`). They are not an inter/intra split. The phase strings are. Andy at 29.87 m had 51 published gaps, every one over 30 m. The longest is route 63: driven 205.02 m, Dubins price 209.07 m, straight 112.46 m, ExitCut 13.0 + Transit 179.1 + LineupCut 13.0. Transit is the long leg. A straight gap of 2.6 m still has about 50 m of transit, because the connector is the turnaround, not the chord. Exit and lineup are about a machine length. Intermediate at 30 m had 50 gaps of the same shape.
+
+After the marks survive, those over-cap hops are intra-piece: one planner piece that whole_plan could not cut in one run. The lifecycle price of the hop matches the driven length (delta 0.00 m). On Andy at 100 m the inter-piece hops do too. Route 65, six pieces: driven 63.31 m, priced 63.31 m, straight 21.09 m, ExitCut 13.1 + Transit 37.1 + LineupCut 13.1. Six inter-piece gaps on that run, each with delta 0.00 m.
+
+## Build and tests
+- Build: pass (`ProfileReport` Release to `DotNET/ProfileReport/bin/T08c`, and the test project). ImageSharp 2.1.7 warnings are the pre-existing ones.
+- Tests: fast suite `Category!=Slow` from the default output, 364 passed, 4 failed, 0 skipped, 368 total.
+- The four failures are the same four that remained after T08:
+  - `EquipmentLineupTests.Guidance_CutRun_HasEntryAndExitLineup`
+  - `RoadPadTests.CrossedRoadsOnASlopeFinishOnThePan`
+  - `GuidanceCoverageOmittedTests.Run_ReportsDepthThatGuidanceLeavesOut`
+  - `MinimumWorkLengthTests.Run_DefersShortGuidanceRunsBelowMinimumLength`
+
+## Reference runs
+Finish passes `--plan-profile Finish` and does not set the cap. Area C Intermediate passes `--plan-profile Intermediate` and does not set the cap, so the preset stays 30 m. Andy's row is Finish, grade tolerance 25.4 mm, min load 25%, residue sweep on, cap 29.8704 m, lineup Current.
+
+| Field | Profile/options | Hauls | Det. h | Sched. h | Diesel $ | Mean load % | Cut BCY | Dumped BCY | Residue >tol (BCY / cells) | Land plane (BCY / cells) | Roughness | Drivability warnings | Hauls with cut but no dump | Matches baseline? |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Shop 2 | Finish | 3036 | 182.010 | 227.512 | 7824.31 | 99.9 | 46642.145 | 38868.454 | 118.590 / 121 | 13.662 / 455 | 8.479 mm | 8 | 0 | yes, `44540fe7e104bb76d64e42a0d97388f3f26a5607eaf49e26dba94ba9d733cd68` |
+| Area B | Finish | 86 | 6.077 | 7.597 | 262.50 | 64.7 | 856.621 | 713.837 | 22.890 / 52 | 0.913 / 21 | 18.606 mm | 0 | 0 | yes, `5b499caabcd365b78d6be286ffa8d087049de0323de9a63aacfbe68e6589754b` |
+| Area C | Finish | 163 | 11.193 | 13.991 | 487.43 | 40.6 | 1018.847 | 846.764 | 20.130 / 80 | 9.666 / 236 | 6.774 mm | 0 | 0 | yes, `31992f7ccfb17e6dc27c5c727b2a229bfe2e847d58a1074eb5d12829fe2d7605` |
+| Cross-road | Finish | 3043 | 191.122 | 238.902 | 8210.96 | 99.2 | 46447.352 | 38706.126 | 120.340 | — | 11.931 mm | 10 | 0 | yes, `9684d1c26909969ca86e23e87f9c22825238ec457f20aee668f6ae0fcfec3216` |
+
+Shop 2 hours and diesel are the T08 figures, not the T07 figures. See the question. Area B, Area C Finish, and cross-road hours match T07.
+
+### Cap sweep
+`gaps_over_cap` counts published hops longer than the cap plus 5%. It is 0 when the cap is off. Cut BCY per deterministic hour is `cut_bcy / deterministic_hours`. Andy at 29.8704 m and Andy at 30 m are the same plan.
+
+| Settings | Cap m | Hauls | Det. h | Sched. h | Diesel $ | Mean load % | Cut BCY | BCY / det. h | Residue BCY | Longest gap m | Longest haul sum m | Total blade-up m | Gaps over cap | Pieces declined |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Andy | off | 75 | 4.599 | 5.749 | 199.08 | 79.0 | 911.340 | 198.143 | 80.950 | 130.776 | 348.541 | 5213.980 | 0 | 0 |
+| Andy | 29.8704 | 63 | 3.050 | 3.813 | 130.18 | 87.8 | 851.336 | 279.115 | 184.684 | 0.000 | 0.000 | 0.000 | 0 | 3959 |
+| Andy | 30 | 63 | 3.050 | 3.813 | 130.18 | 87.8 | 851.336 | 279.115 | 184.684 | 0.000 | 0.000 | 0.000 | 0 | 3959 |
+| Andy | 60 | 68 | 3.174 | 3.967 | 135.69 | 83.0 | 868.555 | 273.676 | 151.143 | 55.153 | 73.491 | 310.257 | 0 | 3223 |
+| Andy | 100 | 75 | 4.342 | 5.427 | 187.34 | 79.1 | 912.209 | 210.111 | 78.355 | 90.406 | 256.856 | 3424.321 | 0 | 74 |
+| Andy | 150 | 75 | 4.599 | 5.749 | 199.08 | 79.0 | 911.340 | 198.143 | 80.950 | 130.776 | 348.541 | 5213.980 | 0 | 0 |
+| Andy | 200 | 75 | 4.599 | 5.749 | 199.08 | 79.0 | 911.340 | 198.143 | 80.950 | 130.776 | 348.541 | 5213.980 | 0 | 0 |
+| Intermediate | off | 75 | 3.949 | 4.937 | 173.32 | 79.5 | 917.541 | 232.335 | 69.636 | 98.653 | 207.405 | 3505.527 | 0 | 0 |
+| Intermediate | 30 (preset) | 67 | 2.922 | 3.653 | 125.86 | 84.0 | 866.227 | 296.402 | 163.469 | 26.508 | 26.508 | 72.223 | 0 | 3407 |
+| Intermediate | 60 | 75 | 3.510 | 4.388 | 152.16 | 78.7 | 908.482 | 258.804 | 80.943 | 59.461 | 150.013 | 1613.029 | 0 | 31 |
+| Intermediate | 100 | 75 | 3.949 | 4.937 | 173.32 | 79.5 | 917.541 | 232.335 | 69.636 | 98.653 | 207.405 | 3505.527 | 0 | 0 |
+| Intermediate | 150 | 75 | 3.949 | 4.937 | 173.32 | 79.5 | 917.541 | 232.335 | 69.636 | 98.653 | 207.405 | 3505.527 | 0 | 0 |
+| Intermediate | 200 | 75 | 3.949 | 4.937 | 173.32 | 79.5 | 917.541 | 232.335 | 69.636 | 98.653 | 207.405 | 3505.527 | 0 | 0 |
+
+Andy at 150 m and 200 m is the cap-off plan (`d9750be4…`). Intermediate at 100 m, 150 m, and 200 m is the cap-off plan (`332ddf19…`). The preset was not edited.
+
+## Acceptance checks
+- Every published gap on a capped run is within the cap plus 5%, or listed with a reason: PASS. `gaps_over_cap` is 0 on every row above. The longest gap is inside the cap itself (Andy 60 m: 55.153 m; Andy 100 m: 90.406 m; Intermediate 30 m: 26.508 m; Andy 29.87 m and 30 m: no published gap).
+- Inter-piece price equals the driven hop within 5%: PASS on the published inter-piece gaps. Andy at 100 m has 6, each with priced minus driven = 0.00 m.
+- Intra-piece runs over the cap are omitted through `cut_omitted`, and the haul is not split: PASS. At 29.87 m every such fold was over the cap, so the published blade-up total is 0 m.
+- Cap off skips both: PASS. Andy cap-off and Intermediate cap-off fingerprints match the T08 cap-off plans. Finish fingerprints match T07.
+- Finish fingerprints: PASS. Shop 2, Area B, Area C, cross-road as in the table.
+- Pre-existing failures did not grow: PASS. The same 4 of the original 10.
+- Intermediate preset left at 30 m: PASS. Not edited.
+- Processes closed: PASS.
+
+## Anything outside the brief
+The trace now counts how many hauls still carry a piece mark (`cut_piece_marks`) and names a haul that does not (`cut_piece_unmarked`). `measurement.txt` labels a hop inter, intra, or unmarked, and prints the lifecycle price next to the driven length.
+
+## Questions / concerns for the architect
+Shop 2 Finish, cap off, timing model reverted, haul list identical to T07, and the loaded guidance is still 64.287 m longer. This build: guidance distance 1,747,282.280 m (loaded 747,340.040 m, unloaded 999,942.2399 m). T07: 1,747,217.993 m (loaded 747,275.753 m, unloaded 999,942.2399 m). Unloaded matches to the recorded digit.
+
+The phase table moves in two lines only. Transit 467,521.143 m to 467,599.225 m (+78.082 m). Manual assist 58,966.579 m to 58,952.784 m (−13.795 m). Net +64.287 m. Every other phase, including transit to the next cut, is the same length. Manual assists 655 to 653.
+
+`LifecycleJoinRepair` keeps a replacement arc only when `DrivabilityCheck.CurvatureExceedsLimit` says it is legal. T08 changed that test from a half-metre chord to the heading change over one turning radius. An arc the short chord called too tight is now legal, so the repair keeps it and drops the manual assist. The kept arc is longer and is counted as transit. Two assists were removed. They are the two routes that no longer warn: route 1449 (T07: ExitFill meets ManualAssist, 136°) and route 2680 (T07: ExitCut meets ManualAssist, 171°). Routes 513, 2558, 2768, and 2890 still cannot be rebuilt. T07 reported one issue per route. T08 reports each join, so those four routes are eight warnings (ExitCut meets ManualAssist, and ManualAssist meets LineupCut). Not changed.
+
+At a 30 m cap the turnaround itself is over the cap. A fold whose straight gap is 2–5 m still drives about 40–50 m of transit, so the extra run is omitted and the piece keeps its first cut run. Andy at 29.87 m therefore publishes no blade-up at all (T08 published 4,348.7 m). Deterministic hours fall from 3.814 to 3.050. Cut on the haul list is 851.336 BCY and residue is 184.684 BCY. The omitted cells use the existing omission path and are not rebalanced. I did not add a balancer.
+
+## Output locations
+- `output/profiles/T08c/shop2-finish`, `area-b-finish`, `area-c-finish`, `cross-road-finish`
+- `output/profiles/T08c/area-c-andy-2987f` (29.8704 m) and `area-c-andy-cap-0`, `-30`, `-60`, `-100`, `-150`, `-200`
+- `output/profiles/T08c/area-c-intermediate` and `area-c-intermediate-cap-0`, `-60`, `-100`, `-150`, `-200`
+- `output/profiles/T08c/area-c-andy-before` and `area-c-intermediate-before` are the pre-change Dubins measurement
+
+## Commit
+Branch `profiles`. Recorded after the commit below.
+
+## Processes
+No `testhost` or `dotnet` process was left running after the suite and the reference runs.

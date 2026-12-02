@@ -2603,8 +2603,341 @@ static public class GuidancePlanner
             "whole_plan sequence_failures={0} reported={1}",
             FailureCount,
             ReportedFailures));
+        // Cap off does not enter, so a finish haul keeps every cut run it has today.
+        OmitIntraPieceCutRuns(Route, Grid, Output);
+        // The runs are final. The note is which piece each hop joins, and the price the cap used.
+        NoteCutGaps(Route, Grid, Output);
+        Int32 MarkedPieces = 0;
+        Int32 StampedPieces = 0;
+        foreach (Pass MarkedPass in Route.OrderedPasses)
+        {
+            if ((MarkedPass.CutPieceEnds != null) && (MarkedPass.CutPieceEnds.Count > 0))
+            {
+                MarkedPieces += 1;
+            }
+
+            if (MarkedPass.CutPieceStamp > 0)
+            {
+                StampedPieces += 1;
+            }
+            else
+            {
+                Diagnostic?.Invoke(String.Format(
+                    CultureInfo.InvariantCulture,
+                    "cut_piece_unmarked pass={0} stage={1} source={2} cells={3} ribbon={4}",
+                    Route.OrderedPasses.IndexOf(MarkedPass) + 1,
+                    MarkedPass.Stage,
+                    MarkedPass.SoilSource,
+                    MarkedPass.CutCells == null ? 0 : MarkedPass.CutCells.Count,
+                    MarkedPass.RibbonOrder));
+            }
+        }
+
+        Diagnostic?.Invoke(String.Format(
+            CultureInfo.InvariantCulture,
+            "cut_piece_marks at notes {0} of {1} stamped {2}",
+            MarkedPieces,
+            Route.OrderedPasses.Count,
+            StampedPieces));
         RecordUnrecordedCells(Route, Grid, Output, Diagnostic);
         return Output;
+    }
+
+    /// <summary>
+    /// Drops a cut run whose blade-up hop from the previous kept cut run is over the cap,
+    /// when both runs belong to one planner piece. The cells are listed as cut-omitted.
+    /// They stay on the grid through the omission path that already handles cells guidance
+    /// cannot sequence. The haul is not split, and no further plan is built.
+    /// A cap of zero leaves the sequence alone.
+    /// </summary>
+    /// <param name="Route">Route whose passes hold the piece marks.</param>
+    /// <param name="Grid">Field the connector is planned on.</param>
+    /// <param name="Output">Cut sequences, index-aligned with the route. Replaced when a run is dropped.</param>
+    private static void OmitIntraPieceCutRuns
+        (
+        Route Route,
+        Grid Grid,
+        List<LifecyclePlanner.PassPlan> Output
+        )
+    {
+        Double CapM = SmallLoadRules.MaxBladeUpTransitM;
+        if (!(CapM > 0.0))
+        {
+            return;
+        }
+
+        Double SpacingM = Math.Min(Constants.HALF_SCALE, Grid.GridSizeM);
+        Double RadiusM = PlanningMinimumRadiusM;
+        Int32 Count = Math.Min(Route.OrderedPasses.Count, Output.Count);
+        for (Int32 PassIndex = 0; PassIndex < Count; PassIndex += 1)
+        {
+            LifecyclePlanner.PassPlan Plan = Output[PassIndex];
+            if (Plan.DeferredEntirePass || (Plan.Cut.Runs.Count < 2))
+            {
+                continue;
+            }
+
+            Pass Pass = Route.OrderedPasses[PassIndex];
+            Dictionary<(Int32 Bx, Int32 By, Int64 DepthBits), Queue<Int32>> Pieces = PieceQueues(Pass);
+            Int32 RunCount = Plan.Cut.Runs.Count;
+            Int32[] FirstPiece = new Int32[RunCount];
+            Int32[] LastPiece = new Int32[RunCount];
+            for (Int32 RunIndex = 0; RunIndex < RunCount; RunIndex += 1)
+            {
+                IReadOnlyList<((Int32 Bx, Int32 By) Cell, Double DepthM)> Cells =
+                    Plan.Cut.Runs[RunIndex].Run.Cells;
+                FirstPiece[RunIndex] = PieceOf(Cells, Pieces, FromEnd: false);
+                LastPiece[RunIndex] = (Cells == null) || (Cells.Count <= 1)
+                    ? FirstPiece[RunIndex]
+                    : PieceOf(Cells, Pieces, FromEnd: true);
+            }
+
+            List<RunSequencer.SequencedRun> Kept = new List<RunSequencer.SequencedRun>
+            {
+                Plan.Cut.Runs[0],
+            };
+            List<TransitPlanner.Result> Connectors = new List<TransitPlanner.Result>();
+            List<((Int32 Bx, Int32 By) Cell, Double DepthM)> Omitted =
+                new List<((Int32 Bx, Int32 By) Cell, Double DepthM)>(Plan.CutOmittedCells);
+            Int32 LastKept = 0;
+            Boolean Dropped = false;
+            for (Int32 RunIndex = 1; RunIndex < RunCount; RunIndex += 1)
+            {
+                // A single mark means the planner chose one piece, so every split is inside it.
+                // An empty mark is not a piece. Those hops stay, and the growth price is what capped them.
+                Boolean OnePiece = Pass.CutPieceEnds.Count == 1;
+                Boolean SamePiece = (Pass.CutPieceEnds.Count > 1)
+                    && (LastPiece[LastKept] >= 0)
+                    && (FirstPiece[RunIndex] >= 0)
+                    && (LastPiece[LastKept] == FirstPiece[RunIndex]);
+                Boolean Intra = OnePiece || SamePiece;
+                TransitPlanner.Result? Stored = null;
+                if ((RunIndex == LastKept + 1)
+                    && (RunIndex - 1 < Plan.Cut.Connectors.Count))
+                {
+                    Stored = Plan.Cut.Connectors[RunIndex - 1];
+                }
+
+                LifecyclePlanner.CutHop Hop = LifecyclePlanner.MeasureCutHop(
+                    Kept[Kept.Count - 1],
+                    Plan.Cut.Runs[RunIndex],
+                    Stored,
+                    RadiusM,
+                    SpacingM,
+                    Grid);
+                if (Intra && (Hop.Metres > (CapM + 1e-6)))
+                {
+                    // Same list edge-omission uses. The cells are not driven on this haul.
+                    Omitted.AddRange(Plan.Cut.Runs[RunIndex].Run.Cells);
+                    Dropped = true;
+                    continue;
+                }
+
+                Connectors.Add(Hop.Connector);
+                Kept.Add(Plan.Cut.Runs[RunIndex]);
+                LastKept = RunIndex;
+            }
+
+            if (!Dropped)
+            {
+                continue;
+            }
+
+            Double ConnectorM = 0.0;
+            foreach (TransitPlanner.Result Connector in Connectors)
+            {
+                ConnectorM += Connector.LengthM;
+            }
+
+            Double MinimumLineupM = Double.PositiveInfinity;
+            foreach (RunSequencer.SequencedRun Run in Kept)
+            {
+                MinimumLineupM = Math.Min(
+                    MinimumLineupM,
+                    Math.Min(Run.EntryLineupM, Run.ExitLineupM));
+            }
+
+            RunSequencer.Result Cut = new RunSequencer.Result(
+                true,
+                Kept,
+                Connectors,
+                ConnectorM,
+                Double.IsFinite(MinimumLineupM) ? MinimumLineupM : 0.0,
+                String.Empty);
+            LifecyclePlanner.PassPlan Replaced = new LifecyclePlanner.PassPlan(
+                Cut,
+                Plan.Fill,
+                Omitted,
+                Plan.FillOmittedCells,
+                Plan.CutShortOmittedCells,
+                Plan.FillShortOmittedCells,
+                Plan.DeferredEntirePass);
+            Replaced.FailureReason = Plan.FailureReason;
+            Output[PassIndex] = Replaced;
+        }
+    }
+
+    /// <summary>
+    /// Records every hop between consecutive cut runs.
+    /// A hop is inter-piece when the runs belong to strips the planner chose separately.
+    /// A hop inside one strip is intra-piece: the cells could not be cut in one run.
+    /// </summary>
+    /// <param name="Route">Route whose passes hold the piece marks.</param>
+    /// <param name="Grid">Field grid. The price is measured on cell centres.</param>
+    /// <param name="Output">Final cut sequences, index-aligned with the route.</param>
+    private static void NoteCutGaps
+        (
+        Route Route,
+        Grid Grid,
+        List<LifecyclePlanner.PassPlan> Output
+        )
+    {
+        Int32 Count = Math.Min(Route.OrderedPasses.Count, Output.Count);
+        for (Int32 PassIndex = 0; PassIndex < Count; PassIndex += 1)
+        {
+            Pass Pass = Route.OrderedPasses[PassIndex];
+            RunSequencer.Result Cut = Output[PassIndex].Cut;
+            Pass.CutGapNotes = new List<Pass.CutGapNote>();
+            if ((Cut == null) || (Cut.Runs == null) || (Cut.Runs.Count < 2))
+            {
+                continue;
+            }
+
+            Dictionary<(Int32 Bx, Int32 By, Int64 DepthBits), Queue<Int32>> Pieces =
+                PieceQueues(Pass);
+            Int32[] FirstPiece = new Int32[Cut.Runs.Count];
+            Int32[] LastPiece = new Int32[Cut.Runs.Count];
+            for (Int32 RunIndex = 0; RunIndex < Cut.Runs.Count; RunIndex += 1)
+            {
+                IReadOnlyList<((Int32 Bx, Int32 By) Cell, Double DepthM)> Cells =
+                    Cut.Runs[RunIndex].Run.Cells;
+                // One cell is both ends. Taking it twice would read the next listing.
+                FirstPiece[RunIndex] = PieceOf(Cells, Pieces, FromEnd: false);
+                LastPiece[RunIndex] = (Cells == null) || (Cells.Count <= 1)
+                    ? FirstPiece[RunIndex]
+                    : PieceOf(Cells, Pieces, FromEnd: true);
+            }
+
+            for (Int32 RunIndex = 1; RunIndex < Cut.Runs.Count; RunIndex += 1)
+            {
+                RunSequencer.SequencedRun Previous = Cut.Runs[RunIndex - 1];
+                RunSequencer.SequencedRun Next = Cut.Runs[RunIndex];
+                Int32 PreviousPiece = LastPiece[RunIndex - 1];
+                Int32 NextPiece = FirstPiece[RunIndex];
+                Boolean Inter = (Pass.CutPieceEnds.Count > 1)
+                    && (PreviousPiece >= 0)
+                    && (NextPiece >= 0)
+                    && (PreviousPiece != NextPiece);
+                TransitPlanner.Result? Stored = null;
+                if ((Cut.Connectors != null) && ((RunIndex - 1) < Cut.Connectors.Count))
+                {
+                    Stored = Cut.Connectors[RunIndex - 1];
+                }
+
+                // The note prices the hop these prepared runs will drive, not a second estimate.
+                Double PricedM = LifecyclePlanner.MeasureCutHop(
+                    Previous,
+                    Next,
+                    Stored,
+                    PlanningMinimumRadiusM,
+                    Math.Min(Constants.HALF_SCALE, Grid.GridSizeM),
+                    Grid).Metres;
+                Pass.CutGapNotes.Add(new Pass.CutGapNote
+                {
+                    InterPiece = Inter,
+                    PieceEnds = Pass.CutPieceEnds == null ? 0 : Pass.CutPieceEnds.Count,
+                    PricedM = PricedM,
+                    FromX = Previous.Run.EndXy.X,
+                    FromY = Previous.Run.EndXy.Y,
+                    ToX = Next.Run.StartXy.X,
+                    ToY = Next.Run.StartXy.Y,
+                });
+            }
+        }
+    }
+
+    /// <summary>
+    /// Piece index of each cut cell, in the order the cells were listed.
+    /// A repeated cell keeps a queue so each listing is used once.
+    /// </summary>
+    /// <param name="Pass">Haul whose cut pieces were marked.</param>
+    /// <returns>Queues keyed by cell and depth bits. Empty when the cut was not marked.</returns>
+    private static Dictionary<(Int32 Bx, Int32 By, Int64 DepthBits), Queue<Int32>> PieceQueues
+        (
+        Pass Pass
+        )
+    {
+        Dictionary<(Int32 Bx, Int32 By, Int64 DepthBits), Queue<Int32>> Pieces =
+            new Dictionary<(Int32 Bx, Int32 By, Int64 DepthBits), Queue<Int32>>();
+        if ((Pass.CutPieceEnds == null) || (Pass.CutPieceEnds.Count == 0))
+        {
+            return Pieces;
+        }
+
+        Int32 Piece = 0;
+        for (Int32 Index = 0; Index < Pass.CutCells.Count; Index += 1)
+        {
+            while ((Piece < Pass.CutPieceEnds.Count) && (Index >= Pass.CutPieceEnds[Piece]))
+            {
+                Piece += 1;
+            }
+
+            if (Piece >= Pass.CutPieceEnds.Count)
+            {
+                break;
+            }
+
+            ((Int32 Bx, Int32 By) Cell, Double DepthM) Entry = Pass.CutCells[Index];
+            (Int32 Bx, Int32 By, Int64 DepthBits) Key = (
+                Entry.Cell.Bx,
+                Entry.Cell.By,
+                BitConverter.DoubleToInt64Bits(Entry.DepthM));
+            if (!Pieces.TryGetValue(Key, out Queue<Int32>? Queue) || (Queue == null))
+            {
+                Queue = new Queue<Int32>();
+                Pieces[Key] = Queue;
+            }
+
+            Queue.Enqueue(Piece);
+        }
+
+        return Pieces;
+    }
+
+    /// <summary>
+    /// Piece index of the first or last cell of a run.
+    /// </summary>
+    /// <param name="Cells">Run cells in drive order.</param>
+    /// <param name="Pieces">Piece queues built from the haul.</param>
+    /// <param name="FromEnd">True reads the last cell. False reads the first.</param>
+    /// <returns>The piece index, or -1 when the cell was not marked.</returns>
+    private static Int32 PieceOf
+        (
+        IReadOnlyList<((Int32 Bx, Int32 By) Cell, Double DepthM)> Cells,
+        Dictionary<(Int32 Bx, Int32 By, Int64 DepthBits), Queue<Int32>> Pieces,
+        Boolean FromEnd
+        )
+    {
+        if ((Cells == null) || (Cells.Count == 0) || (Pieces.Count == 0))
+        {
+            return -1;
+        }
+
+        ((Int32 Bx, Int32 By) Cell, Double DepthM) Entry = FromEnd
+            ? Cells[Cells.Count - 1]
+            : Cells[0];
+        (Int32 Bx, Int32 By, Int64 DepthBits) Key = (
+            Entry.Cell.Bx,
+            Entry.Cell.By,
+            BitConverter.DoubleToInt64Bits(Entry.DepthM));
+        if (!Pieces.TryGetValue(Key, out Queue<Int32>? Queue)
+            || (Queue == null)
+            || (Queue.Count == 0))
+        {
+            return -1;
+        }
+
+        return Queue.Dequeue();
     }
 
     /// <summary>
@@ -3033,6 +3366,28 @@ static public class GuidancePlanner
         Grid Grid
         )
     {
+        // Guidance is active here, so the lineup is the one this build was given.
+        return PrepareCutRun(Run, SpacingM, Grid, PlanningPreferredLineupM);
+    }
+
+    /// <summary>
+    /// Lineup for one cut run, using an explicit preferred straight.
+    /// The growth-time cap calls this with the same equipment length guidance uses,
+    /// so the priced hop is the hop the lifecycle will draw.
+    /// </summary>
+    /// <param name="Run">Cut run.</param>
+    /// <param name="SpacingM">Lineup sample step.</param>
+    /// <param name="Grid">Field grid.</param>
+    /// <param name="PreferredLineupM">Straight wanted at each end before the field clips it.</param>
+    /// <returns>Prepared run whose poses match the centerline ends.</returns>
+    internal static RunSequencer.SequencedRun PrepareCutRun
+        (
+        CoveragePlanner.Run Run,
+        Double SpacingM,
+        Grid Grid,
+        Double PreferredLineupM
+        )
+    {
         IReadOnlyList<(Double X, Double Y)> Points =
             (Run.DrivePoints != null) && (Run.DrivePoints.Count >= 2)
                 ? Run.DrivePoints
@@ -3041,8 +3396,8 @@ static public class GuidancePlanner
         (Double X, Double Y) Last = Points[Points.Count - 1];
         (Double X, Double Y) Before = Points[Points.Count - 2];
         Double ExitHeadingDeg = RibbonHeading(Before, Last, Run.HeadingDeg);
-        Double EntryPreferredM = PlanningPreferredLineupM;
-        Double ExitPreferredM = PlanningPreferredLineupM;
+        Double EntryPreferredM = PreferredLineupM;
+        Double ExitPreferredM = PreferredLineupM;
         if (SmallLoadRules.Join1mLineup)
         {
             // A 1 m join where the field has room. The exit straight is not drawn.
