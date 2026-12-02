@@ -238,7 +238,7 @@ Slow tests that used to turn consolidation off, set pair rounds to 0, or set the
 Each directory has `summary.json`, `stats.txt`, `trace.txt`, and `predicted.agd`.
 
 ## Commit
-Branch `profiles`. Work commit pending.
+Branch `profiles`. Work commit `ee813e4`, message "Turn quiet and broken haul settings into internal constants."
 
 ## Processes
 No `dotnet`, `testhost`, or `ProfileReport` process from this task is still running.
