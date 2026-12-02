@@ -95,4 +95,4 @@ Cross-road is a hard-wall run because its settings forbid leaving. Shop 2 entry 
 
 ## Commit
 
-Branch `profiles`. Work commit hash is filled in by the follow-up commit. Message: "Keep the machine footprint inside the field when leave-field is off, without changing the haul list."
+Branch `profiles`. Work commit `3bd02d8`, message "Keep the machine footprint inside the field when leave-field is off, without changing the haul list."
