@@ -22,6 +22,10 @@ namespace HaulBuilder.Tests
             Assert.False(Options.ResidueSweep);
             Assert.Equal(0.0, Options.MaxBladeUpTransitM);
             Assert.Equal(LineupMode.Current, Options.LineupMode);
+            Assert.Null(Options.EntryLineupFt);
+            Assert.Null(Options.ExitStraightFt);
+            Assert.Equal("equipment length", LineupLengths.EntrySource(Options));
+            Assert.Equal("equipment length", LineupLengths.ExitSource(Options));
             Assert.False(Options.Guidance.AllowLeaveField);
             Assert.NotNull(Options.ProfileSources);
             Assert.True(Options.ProfileSources.GradeToleranceFromProfile);
@@ -45,11 +49,14 @@ namespace HaulBuilder.Tests
             Assert.Equal(0.25, Options.MinTripLoadPct);
             Assert.True(Options.ResidueSweep);
             Assert.Equal(0.0, Options.MaxBladeUpTransitM);
-            Assert.Equal(LineupMode.Join1m, Options.LineupMode);
+            Assert.Equal(LineupMode.Current, Options.LineupMode);
+            Assert.Equal(LineupLengths.JOIN_ENTRY_FT, Options.EntryLineupFt!.Value);
+            Assert.Equal(0.0, Options.ExitStraightFt);
+            Assert.Equal("profile", LineupLengths.EntrySource(Options));
+            Assert.Equal("profile", LineupLengths.ExitSource(Options));
             Assert.True(Options.Guidance.AllowLeaveField);
             Assert.False(Options.ProfileSources!.GradeToleranceFromProfile);
             Assert.True(Options.ProfileSources.MinTripLoadFromProfile);
-            Assert.True(Options.ProfileSources.LineupFromProfile);
             Assert.True(Options.ProfileSources.AllowLeaveFromProfile);
         }
 
@@ -72,7 +79,9 @@ namespace HaulBuilder.Tests
             Assert.Equal(10.0, Copy.GradeToleranceMm);
             Assert.False(Copy.Guidance.AllowLeaveField);
             Assert.Equal(0.0, Copy.MaxBladeUpTransitM);
-            Assert.Equal(LineupMode.Join1m, Copy.LineupMode);
+            Assert.Equal(LineupLengths.JOIN_ENTRY_FT, Copy.EntryLineupFt!.Value);
+            Assert.Equal(0.0, Copy.ExitStraightFt);
+            Assert.Equal("profile", LineupLengths.EntrySource(Copy));
             Assert.False(Copy.ProfileSources!.AllowLeaveFromProfile);
             Assert.True(Copy.ProfileSources.MaxBladeUpFromProfile);
         }

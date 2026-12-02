@@ -190,9 +190,11 @@ namespace HaulBuilder
         private Double _MaxBladeUpTransitM;
 
         /// <summary>
-        /// Gets or sets the straight-lineup length.
-        /// <see cref="HaulBuilder.LineupMode.Current"/> keeps today's equipment-length straights.
-        /// Assigning this keeps the profile from replacing it.
+        /// Gets or sets the compatibility name for the two lineup lengths.
+        /// <see cref="HaulBuilder.LineupMode.Current"/> is the equipment length at both ends.
+        /// <see cref="HaulBuilder.LineupMode.Join1m"/> is 1 m in and no exit straight.
+        /// An explicit <see cref="EntryLineupFt"/> or <see cref="ExitStraightFt"/> wins over this.
+        /// Assigning this keeps the profile from replacing the lengths.
         /// </summary>
         public LineupMode LineupMode
         {
@@ -208,8 +210,76 @@ namespace HaulBuilder
             }
         }
 
-        /// <summary>Lineup assigned by the caller, or the profile when the caller did not assign it.</summary>
+        /// <summary>Lineup mode assigned by the caller. The profile does not assign it.</summary>
         private LineupMode _LineupMode;
+
+        /// <summary>
+        /// Gets or sets the straight driven on the run's line before the blade drops, in feet.
+        /// Null means <see cref="EquipmentLengthFt"/>. The shortest accepted value is 3.28 ft (1 m).
+        /// Cut, fill, and grade runs use this. Assigning this, including a later null, keeps the profile and the mode from replacing it.
+        /// </summary>
+        public Double? EntryLineupFt
+        {
+            get
+            {
+                return _EntryLineupFt;
+            }
+
+            set
+            {
+                _EntryLineupFt = value;
+                _ExplicitProfileOptions |= ProfileOptionMarks.EntryLineupFt;
+            }
+        }
+
+        /// <summary>Entry length assigned by the caller, or stored by the profile without that mark.</summary>
+        private Double? _EntryLineupFt;
+
+        /// <summary>
+        /// Gets or sets the straight driven after the blade lifts, before the turn, in feet.
+        /// Null means <see cref="EquipmentLengthFt"/>. Zero draws no exit straight. A negative value is rejected.
+        /// Assigning this, including a later null, keeps the profile and the mode from replacing it.
+        /// </summary>
+        public Double? ExitStraightFt
+        {
+            get
+            {
+                return _ExitStraightFt;
+            }
+
+            set
+            {
+                _ExitStraightFt = value;
+                _ExplicitProfileOptions |= ProfileOptionMarks.ExitStraightFt;
+            }
+        }
+
+        /// <summary>Exit length assigned by the caller, or stored by the profile without that mark.</summary>
+        private Double? _ExitStraightFt;
+
+        /// <summary>
+        /// Stores the profile's entry length without marking it as the caller's choice.
+        /// </summary>
+        /// <param name="Feet">Entry straight in feet. One metre for Intermediate.</param>
+        internal void SetEntryLineupFromProfile
+            (
+            Double Feet
+            )
+        {
+            _EntryLineupFt = Feet;
+        }
+
+        /// <summary>
+        /// Stores the profile's exit length without marking it as the caller's choice.
+        /// </summary>
+        /// <param name="Feet">Exit straight in feet. Zero for Intermediate.</param>
+        internal void SetExitStraightFromProfile
+            (
+            Double Feet
+            )
+        {
+            _ExitStraightFt = Feet;
+        }
 
         /// <summary>
         /// Where the profile options came from after the preset was applied.

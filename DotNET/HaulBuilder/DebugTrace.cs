@@ -186,7 +186,8 @@ namespace HaulBuilder
             {
                 WriteLine(Text, 0, "Turnarounds inside one cut piece cannot be refused at this cap, so gaps over the cap are expected.");
             }
-            WriteLine(Text, 0, "Lineup: " + Options.LineupMode + " (" + ProfileSources.Word(Sources.LineupFromProfile) + ")");
+            WriteLine(Text, 0, "Entry lineup: " + FormatNumber(LineupLengths.EntryFeet(Options)) + " ft (" + LineupLengths.EntrySource(Options) + ")");
+            WriteLine(Text, 0, "Exit straight: " + FormatNumber(LineupLengths.ExitFeet(Options)) + " ft (" + LineupLengths.ExitSource(Options) + ")");
             WriteLine(Text, 0, "Allow leave field: " + YesNo(Options.Guidance.AllowLeaveField) + " (" + ProfileSources.Word(Sources.AllowLeaveFromProfile) + ")");
         }
 

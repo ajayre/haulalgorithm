@@ -3411,13 +3411,13 @@ static public class GuidancePlanner
         (Double X, Double Y) Last = Points[Points.Count - 1];
         (Double X, Double Y) Before = Points[Points.Count - 2];
         Double ExitHeadingDeg = RibbonHeading(Before, Last, Run.HeadingDeg);
+        // The configured length is the most this run will draw. A caller that asks for less keeps the shorter request.
         Double EntryPreferredM = PreferredLineupM;
         Double ExitPreferredM = PreferredLineupM;
-        if (SmallLoadRules.Join1mLineup)
+        if (SmallLoadRules.IsActive)
         {
-            // A 1 m join where the field has room. The exit straight is not drawn.
-            EntryPreferredM = Math.Min(EntryPreferredM, SmallLoadRules.JOIN_LINEUP_M);
-            ExitPreferredM = 0.0;
+            EntryPreferredM = Math.Min(PreferredLineupM, SmallLoadRules.EntryLineupM);
+            ExitPreferredM = Math.Min(PreferredLineupM, SmallLoadRules.ExitStraightM);
         }
 
         Double EntryM = LineupRoom(

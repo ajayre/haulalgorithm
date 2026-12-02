@@ -55,6 +55,8 @@ namespace HaulBuilder.Tests
                 nameof(HaulBuilderOptions.IncludeGuidanceCsv),
                 nameof(HaulBuilderOptions.IncludeGuidancePng),
                 nameof(HaulBuilderOptions.LineupMode),
+                nameof(HaulBuilderOptions.EntryLineupFt),
+                nameof(HaulBuilderOptions.ExitStraightFt),
                 nameof(HaulBuilderOptions.IncludePivotAnimationFrames),
                 nameof(HaulBuilderOptions.IncludePivotAnimationGif),
                 nameof(HaulBuilderOptions.LoadedTravelSpeedMph),

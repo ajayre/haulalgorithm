@@ -2817,14 +2817,21 @@ namespace HaulBuilder
                 Output.Add(ReverseSequencedRun(FillRuns[Index]));
             }
 
-            if (SmallLoadRules.Join1mLineup)
+            // Reversing the fill swaps the entry and the exit. When the two requested
+            // lengths are the same, that swap is the grade. When they differ, the grade
+            // is measured again: a 1 m entry and a zero exit must not become a zero entry
+            // and a 1 m exit. Equal lengths also keep a direct entry that zeroed one end.
+            // Same cap as Prepare: the caller may ask for less than the configured length.
+            Double GradeEntryM = Math.Min(PreferredLineupM, SmallLoadRules.EntryLineupM);
+            Double GradeExitM = Math.Min(PreferredLineupM, SmallLoadRules.ExitStraightM);
+            if (Math.Abs(GradeEntryM - GradeExitM) > Constants.GEOMETRY_COMPARISON_TOLERANCE)
             {
-                // Reversing the fill puts its entry straight on the grade exit.
-                // The grade keeps a 1 m entry where the field has room, and no exit straight.
                 for (Int32 Index = 0; Index < Output.Count; Index += 1)
                 {
-                    Output[Index] = RunSequencer.ApplyJoin1mLineup(
+                    Output[Index] = RunSequencer.ApplyLineup(
                         Output[Index],
+                        GradeEntryM,
+                        GradeExitM,
                         SampleSpacingM,
                         Field);
                 }

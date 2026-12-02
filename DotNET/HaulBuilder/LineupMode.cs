@@ -1,16 +1,17 @@
 namespace HaulBuilder
 {
     /// <summary>
-    /// How long the straight is before work, and whether an exit straight is drawn.
-    /// <see cref="Current"/> is the equipment-length lineup. <see cref="Join1m"/> is the short join.
+    /// Compatibility names for the two lineup lengths.
+    /// <see cref="Current"/> is the equipment length at both ends. <see cref="Join1m"/> is 1 m in and no exit straight.
+    /// An explicit <see cref="HaulBuilderOptions.EntryLineupFt"/> or <see cref="HaulBuilderOptions.ExitStraightFt"/> wins.
     /// </summary>
     public enum LineupMode
     {
-        /// <summary>Equipment-length entry and exit straights. This is today's path.</summary>
+        /// <summary>Entry and exit are the equipment length.</summary>
         Current = 0,
 
         /// <summary>
-        /// A 1 m entry straight where the field has room, and no exit straight after cut, fill, or grade,
+        /// Entry is 1 m where the field has room, and the exit straight is not drawn,
         /// except a short exit where a manual assist or a grade turn would otherwise meet the work at an angle.
         /// </summary>
         Join1m = 1,

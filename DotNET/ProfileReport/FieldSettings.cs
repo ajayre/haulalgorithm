@@ -68,9 +68,22 @@ namespace ProfileReport
         /// <summary>
         /// Gets or sets the lineup mode name, <c>Current</c> or <c>Join1m</c>.
         /// Null or empty leaves the profile, which is <see cref="LineupMode.Current"/> for Finish.
+        /// An explicit entry or exit length wins over this mode.
         /// </summary>
         [JsonPropertyName("lineupMode")]
         public String? LineupModeName { get; set; }
+
+        /// <summary>
+        /// Gets or sets the entry straight in feet.
+        /// Null leaves the mode, the profile, or the equipment length.
+        /// </summary>
+        public Double? EntryLineupFt { get; set; }
+
+        /// <summary>
+        /// Gets or sets the exit straight in feet.
+        /// Null leaves the mode, the profile, or the equipment length.
+        /// </summary>
+        public Double? ExitStraightFt { get; set; }
 
         /// <summary>
         /// Gets or sets the plan profile name, <c>Finish</c> or <c>Intermediate</c>.
@@ -162,6 +175,16 @@ namespace ProfileReport
                 }
 
                 Options.LineupMode = Mode;
+            }
+
+            if (EntryLineupFt.HasValue)
+            {
+                Options.EntryLineupFt = EntryLineupFt.Value;
+            }
+
+            if (ExitStraightFt.HasValue)
+            {
+                Options.ExitStraightFt = ExitStraightFt.Value;
             }
 
             if (!String.IsNullOrWhiteSpace(PlanProfileName))

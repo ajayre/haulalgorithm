@@ -24,6 +24,12 @@ namespace HaulBuilder
 
         /// <summary><see cref="HaulBuilderOptions.LineupMode"/> was assigned.</summary>
         LineupMode = 16,
+
+        /// <summary><see cref="HaulBuilderOptions.EntryLineupFt"/> was assigned.</summary>
+        EntryLineupFt = 32,
+
+        /// <summary><see cref="HaulBuilderOptions.ExitStraightFt"/> was assigned.</summary>
+        ExitStraightFt = 64,
     }
 
     /// <summary>
@@ -44,9 +50,6 @@ namespace HaulBuilder
         /// <summary>True when the blade-up cap was filled by the profile.</summary>
         public Boolean MaxBladeUpFromProfile;
 
-        /// <summary>True when the lineup mode was filled by the profile.</summary>
-        public Boolean LineupFromProfile;
-
         /// <summary>True when leave-field permission was filled by the profile.</summary>
         public Boolean AllowLeaveFromProfile;
 
@@ -65,8 +68,9 @@ namespace HaulBuilder
     }
 
     /// <summary>
-    /// Fills the six profile options from <see cref="HaulBuilderOptions.PlanProfile"/>
+    /// Fills the profile options from <see cref="HaulBuilderOptions.PlanProfile"/>
     /// where the caller did not assign them. An assigned option wins, including an assigned zero.
+    /// Intermediate writes the lineup lengths. It does not write <see cref="LineupMode"/>.
     /// </summary>
     internal static class PlanProfilePresets
     {
@@ -122,10 +126,20 @@ namespace HaulBuilder
                 Sources.MaxBladeUpFromProfile = true;
             }
 
-            if (!Options.ProfileOptionWasSet(ProfileOptionMarks.LineupMode))
+            // The lengths replace the mode. Intermediate is 1 m in and no exit straight.
+            // An explicit length or an explicit mode already won, so the profile leaves those alone.
+            if (Intermediate
+                && !Options.ProfileOptionWasSet(ProfileOptionMarks.LineupMode)
+                && !Options.ProfileOptionWasSet(ProfileOptionMarks.EntryLineupFt))
             {
-                Options.LineupMode = Intermediate ? LineupMode.Join1m : LineupMode.Current;
-                Sources.LineupFromProfile = true;
+                Options.SetEntryLineupFromProfile(LineupLengths.JOIN_ENTRY_FT);
+            }
+
+            if (Intermediate
+                && !Options.ProfileOptionWasSet(ProfileOptionMarks.LineupMode)
+                && !Options.ProfileOptionWasSet(ProfileOptionMarks.ExitStraightFt))
+            {
+                Options.SetExitStraightFromProfile(LineupLengths.MIN_EXIT_FT);
             }
 
             if (!Options.Guidance.AllowLeaveFieldWasSet)

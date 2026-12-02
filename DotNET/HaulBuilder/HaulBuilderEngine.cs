@@ -4501,6 +4501,8 @@ namespace HaulBuilder
                 ResidueSweep = Options.ResidueSweep,
                 MaxBladeUpTransitM = Options.MaxBladeUpTransitM,
                 LineupMode = Options.LineupMode,
+                EntryLineupFt = Options.EntryLineupFt,
+                ExitStraightFt = Options.ExitStraightFt,
                 ScraperCapacityLcy = Options.ScraperCapacityLcy,
                 SwellFactor = Options.SwellFactor,
                 CutFillRatio = Options.CutFillRatio,
@@ -4795,6 +4797,7 @@ namespace HaulBuilder
             if (!Enum.IsDefined(Options.LineupMode))
                 throw new ArgumentOutOfRangeException(
                     nameof(Options.LineupMode));
+            LineupLengths.Validate(Options);
             if (!Enum.IsDefined(Options.PlanProfile))
                 throw new ArgumentOutOfRangeException(
                     nameof(Options.PlanProfile));

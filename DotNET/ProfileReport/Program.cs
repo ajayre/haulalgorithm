@@ -41,7 +41,7 @@ namespace ProfileReport
                 return Sequence(Args.Skip(1).ToArray());
             }
 
-            Console.Error.WriteLine("Use: ProfileReport run --name <field> --agd <path> --out <dir> [--settings <file> | --library-defaults] [--east-road] [--max-depth-mm <mm>] [--grade-tolerance-mm <mm>] [--min-trip-load-pct <fraction>] [--residue-sweep] [--max-blade-up-m <m>] [--lineup-mode Current|Join1m] [--plan-profile Finish|Intermediate] [--repeat] [--expect <summary.json>]");
+            Console.Error.WriteLine("Use: ProfileReport run --name <field> --agd <path> --out <dir> [--settings <file> | --library-defaults] [--east-road] [--max-depth-mm <mm>] [--grade-tolerance-mm <mm>] [--min-trip-load-pct <fraction>] [--residue-sweep] [--max-blade-up-m <m>] [--lineup-mode Current|Join1m] [--entry-lineup-ft <ft>] [--exit-straight-ft <ft>] [--plan-profile Finish|Intermediate] [--repeat] [--expect <summary.json>]");
             Console.Error.WriteLine("  or: ProfileReport sequence --agd <path> --settings <file> --out <dir> --grade-tolerance-mm <mm> [--expect-first <summary>] [--expect-second <summary>]");
             Console.Error.WriteLine("  or: ProfileReport baseline --out <baseline.json> --shop2 <summary> --shop2-repeat <summary> --area-b <summary> --cross-road <summary> --area-c <summary>");
             return 1;
@@ -69,6 +69,8 @@ namespace ProfileReport
             Boolean ResidueSweep = Has(Args, "--residue-sweep");
             String? BladeUpText = Optional(Args, "--max-blade-up-m");
             String? LineupText = Optional(Args, "--lineup-mode");
+            String? EntryLineupText = Optional(Args, "--entry-lineup-ft");
+            String? ExitStraightText = Optional(Args, "--exit-straight-ft");
             String? ProfileText = Optional(Args, "--plan-profile");
             Boolean Repeat = Has(Args, "--repeat");
             String? Expect = Optional(Args, "--expect");
@@ -142,6 +144,16 @@ namespace ProfileReport
                 }
 
                 Options.LineupMode = Mode;
+            }
+
+            if (!String.IsNullOrWhiteSpace(EntryLineupText))
+            {
+                Options.EntryLineupFt = Double.Parse(EntryLineupText, CultureInfo.InvariantCulture);
+            }
+
+            if (!String.IsNullOrWhiteSpace(ExitStraightText))
+            {
+                Options.ExitStraightFt = Double.Parse(ExitStraightText, CultureInfo.InvariantCulture);
             }
 
             if (!String.IsNullOrWhiteSpace(ProfileText))
@@ -444,6 +456,13 @@ namespace ProfileReport
             Summary.ResidueSweep = Result.Options?.ResidueSweep ?? false;
             Summary.MaxBladeUpTransitM = Result.Options?.MaxBladeUpTransitM ?? 0.0;
             Summary.LineupMode = (Result.Options?.LineupMode ?? LineupMode.Current).ToString();
+            if (Result.Options != null)
+            {
+                Summary.EntryLineupFt = LineupLengths.EntryFeet(Result.Options);
+                Summary.ExitStraightFt = LineupLengths.ExitFeet(Result.Options);
+                Summary.EntryLineupSource = LineupLengths.EntrySource(Result.Options);
+                Summary.ExitStraightSource = LineupLengths.ExitSource(Result.Options);
+            }
             Summary.BladeUpTotalM = Result.BladeUpTotalM;
             Summary.BladeUpMaxM = Result.BladeUpMaxM;
             Summary.BladeUpHaulMaxM = Result.BladeUpHaulMaxM;
@@ -465,7 +484,7 @@ namespace ProfileReport
                 Summary.MinTripLoadSource = ProfileSources.Word(Sources.MinTripLoadFromProfile);
                 Summary.ResidueSweepSource = ProfileSources.Word(Sources.ResidueSweepFromProfile);
                 Summary.MaxBladeUpSource = ProfileSources.Word(Sources.MaxBladeUpFromProfile);
-                Summary.LineupSource = ProfileSources.Word(Sources.LineupFromProfile);
+                Summary.LineupSource = Summary.EntryLineupSource;
                 Summary.AllowLeaveSource = ProfileSources.Word(Sources.AllowLeaveFromProfile);
             }
             if (EastRoad && (Error == null))
@@ -668,6 +687,10 @@ namespace ProfileReport
             Stats.AppendLine("residue_sweep=" + (Summary.ResidueSweep ? "yes" : "no"));
             Stats.AppendLine("max_blade_up_m=" + Summary.MaxBladeUpTransitM.ToString("0.000", CultureInfo.InvariantCulture));
             Stats.AppendLine("lineup_mode=" + Summary.LineupMode);
+            Stats.AppendLine("entry_lineup_ft=" + Summary.EntryLineupFt.ToString("0.####", CultureInfo.InvariantCulture));
+            Stats.AppendLine("entry_lineup_source=" + Summary.EntryLineupSource);
+            Stats.AppendLine("exit_straight_ft=" + Summary.ExitStraightFt.ToString("0.####", CultureInfo.InvariantCulture));
+            Stats.AppendLine("exit_straight_source=" + Summary.ExitStraightSource);
             Stats.AppendLine("blade_up_total_m=" + Summary.BladeUpTotalM.ToString("0.000", CultureInfo.InvariantCulture));
             Stats.AppendLine("blade_up_max_m=" + Summary.BladeUpMaxM.ToString("0.000", CultureInfo.InvariantCulture));
             Stats.AppendLine("blade_up_haul_max_m=" + Summary.BladeUpHaulMaxM.ToString("0.000", CultureInfo.InvariantCulture));
@@ -1243,6 +1266,18 @@ namespace ProfileReport
 
         /// <summary>Gets or sets the lineup mode name. Current is today's straight.</summary>
         public String LineupMode { get; set; } = "Current";
+
+        /// <summary>Gets or sets the entry straight in feet. The equipment length when that is the source.</summary>
+        public Double EntryLineupFt { get; set; }
+
+        /// <summary>Gets or sets where the entry straight came from.</summary>
+        public String EntryLineupSource { get; set; } = String.Empty;
+
+        /// <summary>Gets or sets the exit straight in feet. The equipment length when that is the source.</summary>
+        public Double ExitStraightFt { get; set; }
+
+        /// <summary>Gets or sets where the exit straight came from.</summary>
+        public String ExitStraightSource { get; set; } = String.Empty;
 
         /// <summary>Gets or sets blade-up between cut pieces, summed over the hauls, in metres.</summary>
         public Double BladeUpTotalM { get; set; }

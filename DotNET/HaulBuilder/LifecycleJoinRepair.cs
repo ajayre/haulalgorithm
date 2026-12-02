@@ -68,7 +68,7 @@ namespace HaulBuilder
                 return;
             }
 
-            // Join1m drops the exit. Put a short one back only where that would meet the work at an angle.
+            // No exit straight leaves the turn on the work. Put a short one back only where that meets at an angle.
             KeepShortExits(Segments, RadiusM, Field);
 
             // A join that cannot be made tangent is remembered so the scan does not retry it.
@@ -494,11 +494,11 @@ namespace HaulBuilder
 
             if ((Best == null) && !LeaveFieldMeasure.RejectsOutsidePaths)
             {
-                if (SmallLoadRules.Join1mLineup)
+                // A real exit already carries the heading, so Finish keeps the connector it had.
+                // With no exit straight, the shortest in-field word can sample to a kink.
+                if (SmallLoadRules.ExitStraightM < MIN_SHORT_EXIT_M)
                 {
-                    // The shortest in-field word can sample to a kink on a boundary reversal.
-                    // Any other tangent word is a legal join. Current mode does not do this,
-                    // so a Finish plan keeps the connector it already had.
+                    // Any other tangent word is a legal join.
                     List<DubinsConnector.Path> Words = DubinsConnector.AllWords(Start, End, RadiusM);
                     for (Int32 Index = 0; Index < Words.Count; Index += 1)
                     {
@@ -794,9 +794,10 @@ namespace HaulBuilder
         }
 
         /// <summary>
-        /// Keeps a short exit where Join1m would let a manual assist or a grade turn meet the work at an angle.
+        /// Keeps a short exit where a missing exit straight would let a manual assist or a grade turn meet the work at an angle.
         /// The haul list is not touched. The drivability limits are not changed.
         /// A grade turn that would arrive off the lineup is rebuilt from the end of that exit.
+        /// An exit the caller asked for, including one the field clipped to a stub, is left as it was drawn.
         /// </summary>
         /// <param name="Segments">Lifecycle in drive order. Updated in place.</param>
         /// <param name="RadiusM">Minimum turning radius in metres.</param>
@@ -808,7 +809,8 @@ namespace HaulBuilder
             Grid Field
             )
         {
-            if (!SmallLoadRules.Join1mLineup)
+            // The requested exit is long enough to be its own segment. A clipped stub stays a stub.
+            if (!(SmallLoadRules.ExitStraightM < MIN_SHORT_EXIT_M))
             {
                 return;
             }
@@ -1055,7 +1057,7 @@ namespace HaulBuilder
 
         /// <summary>
         /// End of a short exit along the work heading, or on the grade lineup when that point is already there.
-        /// The exit stays inside the field and is at most the 1 m join.
+        /// The exit stays inside the field and is at most the entry straight.
         /// </summary>
         /// <param name="WorkEnd">Last point of the work.</param>
         /// <param name="WorkHeading">Departure heading, radians anticlockwise from east.</param>
@@ -1078,10 +1080,11 @@ namespace HaulBuilder
                 Double Dx = AnchorStart.X - WorkEnd.X;
                 Double Dy = AnchorStart.Y - WorkEnd.Y;
                 Double Dist = Math.Sqrt((Dx * Dx) + (Dy * Dy));
-                // The Join1m grade entry sits about one metre past the fill, facing back.
-                // Ending the exit on that point makes the turn a reversal instead of a one-metre straight.
+                // The grade entry sits about one entry-length past the fill, facing back.
+                // Ending the exit on that point makes the turn a reversal instead of a short straight.
+                Double EntryM = SmallLoadRules.EntryLineupM;
                 if ((Dist >= MIN_SHORT_EXIT_M)
-                    && (Dist <= SmallLoadRules.JOIN_LINEUP_M + 0.05)
+                    && (Dist <= EntryM + 0.05)
                     && Field.ContainsWorldXy(AnchorStart.X, AnchorStart.Y)
                     && !DrivabilityCheck.HeadingJumpExceedsAllowance(WorkHeading, Math.Atan2(Dy, Dx)))
                 {
@@ -1091,9 +1094,10 @@ namespace HaulBuilder
 
             Double Room = 0.0;
             Double Step = 0.25;
-            while ((Room + Step) <= SmallLoadRules.JOIN_LINEUP_M + 1e-6)
+            Double CapM = SmallLoadRules.EntryLineupM;
+            while ((Room + Step) <= CapM + 1e-6)
             {
-                Double Next = Math.Min(SmallLoadRules.JOIN_LINEUP_M, Room + Step);
+                Double Next = Math.Min(CapM, Room + Step);
                 Double X = WorkEnd.X + (Math.Cos(WorkHeading) * Next);
                 Double Y = WorkEnd.Y + (Math.Sin(WorkHeading) * Next);
                 if (!Field.ContainsWorldXy(X, Y))

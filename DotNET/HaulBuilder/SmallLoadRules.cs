@@ -30,9 +30,6 @@ namespace HaulBuilder
         /// <summary>Most fragments one packed trip may visit.</summary>
         public const Int32 DEFAULT_MAX_FRAGMENTS_PER_TRIP = 8;
 
-        /// <summary>Entry straight used by <see cref="LineupMode.Join1m"/>, in metres.</summary>
-        internal const Double JOIN_LINEUP_M = 1.0;
-
         /// <summary>How many leftover headings may be swept before the rest is finished.</summary>
         public const Int32 DEFAULT_MAX_CLEANUP_SWEEPS = 2;
 
@@ -106,11 +103,40 @@ namespace HaulBuilder
             Ambient.Value?.MaxBladeUpTransitM ?? 0.0;
 
         /// <summary>
-        /// True when this run draws a 1 m entry and no exit straight.
-        /// False when no scope is set, which keeps the equipment-length lineup.
+        /// Entry straight for this run, in metres.
+        /// The equipment length when no scope is set.
         /// </summary>
-        internal static Boolean Join1mLineup =>
-            Ambient.Value?.Join1m ?? false;
+        internal static Double EntryLineupM
+        {
+            get
+            {
+                Snapshot? Current = Ambient.Value;
+                if (Current == null)
+                {
+                    return DefaultEquipmentLengthM;
+                }
+
+                return Current.EntryLineupM;
+            }
+        }
+
+        /// <summary>
+        /// Exit straight for this run, in metres.
+        /// The equipment length when no scope is set. Zero draws no exit straight.
+        /// </summary>
+        internal static Double ExitStraightM
+        {
+            get
+            {
+                Snapshot? Current = Ambient.Value;
+                if (Current == null)
+                {
+                    return DefaultEquipmentLengthM;
+                }
+
+                return Current.ExitStraightM;
+            }
+        }
 
         /// <summary>
         /// Pieces this run left off a growing bowl because the cap could not reach them.
@@ -447,7 +473,8 @@ namespace HaulBuilder
                 MaxBladeUpTransitM = Options.MaxBladeUpTransitM > 0.0
                     ? Options.MaxBladeUpTransitM
                     : 0.0,
-                Join1m = Options.LineupMode == LineupMode.Join1m,
+                EntryLineupM = LineupLengths.EntryMetres(Options),
+                ExitStraightM = LineupLengths.ExitMetres(Options),
                 LandPlaneMaxMoveM = Options.Optimization.LandPlaneMaxMoveMm > 0.0
                     ? Options.Optimization.LandPlaneMaxMoveMm / 1000.0
                     : (DEFAULT_LAND_PLANE_MAX_MOVE_MM / 1000.0),
@@ -527,8 +554,11 @@ namespace HaulBuilder
             /// <summary>Blade-up cap in metres. Zero does not limit a growing bowl.</summary>
             public Double MaxBladeUpTransitM;
 
-            /// <summary>True when the 1 m join is drawn and exit straights are not.</summary>
-            public Boolean Join1m;
+            /// <summary>Entry straight in metres. The equipment length when the option is unset.</summary>
+            public Double EntryLineupM;
+
+            /// <summary>Exit straight in metres. Zero draws no straight after the blade lifts.</summary>
+            public Double ExitStraightM;
 
             /// <summary>Pieces the cap left for another haul.</summary>
             public Int32 PiecesDeclined;

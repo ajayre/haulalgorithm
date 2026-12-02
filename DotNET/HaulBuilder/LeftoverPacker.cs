@@ -1270,10 +1270,10 @@ namespace HaulBuilder
             )
         {
             Double TurnV = Math.Max(SmallLoadRules.TurnSpeedMps, 0.01);
-            Double LineupM = SmallLoadRules.EquipmentLengthM;
             Double RadiusM = SmallLoadRules.TurningRadiusM;
-            // Two lineups and the half-turn onto the fill. Every separate trip pays this.
-            return ((2.0 * LineupM) + (Math.PI * RadiusM)) / TurnV;
+            // The trip pays the entry and the exit it will actually drive, plus the half-turn.
+            // A 1 m entry and no exit is not priced as two equipment lengths.
+            return (SmallLoadRules.EntryLineupM + SmallLoadRules.ExitStraightM + (Math.PI * RadiusM)) / TurnV;
         }
 
         /// <summary>

@@ -20,6 +20,8 @@ namespace HaulBuilder.Tests
             HaulBuilderOptions Options = new HaulBuilderOptions();
             Assert.Equal(0.0, Options.MaxBladeUpTransitM);
             Assert.Equal(LineupMode.Current, Options.LineupMode);
+            Assert.Null(Options.EntryLineupFt);
+            Assert.Null(Options.ExitStraightFt);
         }
 
         /// <summary>
@@ -40,7 +42,8 @@ namespace HaulBuilder.Tests
             using (SmallLoadRules.Push(On))
             {
                 Assert.Equal(30.0, SmallLoadRules.MaxBladeUpTransitM);
-                Assert.True(SmallLoadRules.Join1mLineup);
+                Assert.Equal(1.0, SmallLoadRules.EntryLineupM, 9);
+                Assert.Equal(0.0, SmallLoadRules.ExitStraightM);
                 // The cap is one hop. Ten metres already driven does not shrink the next hop.
                 Assert.True(BladeUpCap.Allows(10.0, 20.0));
                 Assert.True(BladeUpCap.Allows(10.0, 25.0));
@@ -52,13 +55,13 @@ namespace HaulBuilder.Tests
             using (SmallLoadRules.Push(Off))
             {
                 Assert.Equal(0.0, SmallLoadRules.MaxBladeUpTransitM);
-                Assert.False(SmallLoadRules.Join1mLineup);
+                Assert.True(SmallLoadRules.ExitStraightM > 1.0);
                 Assert.True(BladeUpCap.Allows(0.0, 1000.0));
                 Assert.Equal(0, SmallLoadRules.PiecesDeclined);
             }
 
             Assert.Equal(0.0, SmallLoadRules.MaxBladeUpTransitM);
-            Assert.False(SmallLoadRules.Join1mLineup);
+            Assert.True(SmallLoadRules.ExitStraightM > 1.0);
         }
 
         /// <summary>

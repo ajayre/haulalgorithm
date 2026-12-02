@@ -1739,13 +1739,15 @@ namespace HaulBuilder
             Grid Field
             )
         {
+            // The configured length is the most this run will draw. A caller that asks for less
+            // keeps the shorter request: the fill repack asks for the lineup already achieved.
+            // An unscoped call still uses the single length passed in, which is what the tests measure.
             Double EntryPreferredM = PreferredLineupM;
             Double ExitPreferredM = PreferredLineupM;
-            if (SmallLoadRules.Join1mLineup)
+            if (SmallLoadRules.IsActive)
             {
-                // A 1 m join where the field has room. The exit straight is not drawn.
-                EntryPreferredM = Math.Min(PreferredLineupM, SmallLoadRules.JOIN_LINEUP_M);
-                ExitPreferredM = 0.0;
+                EntryPreferredM = Math.Min(PreferredLineupM, SmallLoadRules.EntryLineupM);
+                ExitPreferredM = Math.Min(PreferredLineupM, SmallLoadRules.ExitStraightM);
             }
 
             CoveragePlanner.Run DriveRun = MinimumRadiusM > 0.0
@@ -1776,16 +1778,21 @@ namespace HaulBuilder
         }
 
         /// <summary>
-        /// Puts a 1 m entry on a run that was already sequenced, and drops the exit straight.
-        /// The work centreline is not moved. Current mode does not call this.
+        /// Measures the entry and exit straights on a run that was already sequenced.
+        /// The work centreline is not moved. Grade runs call this when the two lengths differ,
+        /// because reversing a fill would swap them.
         /// </summary>
         /// <param name="Source">Run whose poses are replaced.</param>
-        /// <param name="SampleSpacingM">Sample step used to measure the room ahead.</param>
-        /// <param name="Field">Field the straight must stay inside.</param>
-        /// <returns>The same work with the short join.</returns>
-        internal static SequencedRun ApplyJoin1mLineup
+        /// <param name="EntryPreferredM">Straight wanted before the blade drops.</param>
+        /// <param name="ExitPreferredM">Straight wanted after the blade lifts. Zero draws none.</param>
+        /// <param name="SampleSpacingM">Sample step used to measure the room.</param>
+        /// <param name="Field">Field the straights must stay inside.</param>
+        /// <returns>The same work with those straights.</returns>
+        internal static SequencedRun ApplyLineup
             (
             SequencedRun Source,
+            Double EntryPreferredM,
+            Double ExitPreferredM,
             Double SampleSpacingM,
             Grid Field
             )
@@ -1797,7 +1804,14 @@ namespace HaulBuilder
                 Source.Run.StartXy,
                 -UnitX,
                 -UnitY,
-                SmallLoadRules.JOIN_LINEUP_M,
+                EntryPreferredM,
+                SampleSpacingM,
+                Field);
+            Double ExitM = AvailableStraight(
+                Source.Run.EndXy,
+                UnitX,
+                UnitY,
+                ExitPreferredM,
                 SampleSpacingM,
                 Field);
             return new SequencedRun(
@@ -1807,11 +1821,11 @@ namespace HaulBuilder
                     Source.Run.StartXy.Y - (UnitY * EntryM),
                     Source.Run.HeadingDeg),
                 new ConnectorPlanner.Pose(
-                    Source.Run.EndXy.X,
-                    Source.Run.EndXy.Y,
+                    Source.Run.EndXy.X + (UnitX * ExitM),
+                    Source.Run.EndXy.Y + (UnitY * ExitM),
                     Source.Run.HeadingDeg),
                 EntryM,
-                0.0,
+                ExitM,
                 Source.StartCoverageShortfallM,
                 Source.EndCoverageShortfallM);
         }

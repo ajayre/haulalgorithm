@@ -814,11 +814,12 @@ namespace HaulBuilder
             }
 
             // Hard turning-radius bound on blade-down sweeps before obstacle detours.
+            // One length at this API is both straights. The planner passes the entry and the exit separately.
             Raw = EnforceMinTurnRadius(
-                Raw, EffectiveTurnRadiusM, TurnThresholdDeg, Math.Max(Grid.GridSizeM, Constants.HALF_SCALE), Grid, LineupM);
+                Raw, EffectiveTurnRadiusM, TurnThresholdDeg, Math.Max(Grid.GridSizeM, Constants.HALF_SCALE), Grid, LineupM, LineupM);
             // Intent: straighten the train before and after each CUT/FILL run.
             Double SampleM = Math.Max(Grid.GridSizeM, Constants.HALF_SCALE);
-            Raw = EnforceEquipmentLineup(Raw, LineupM, SampleM, EffectiveTurnRadiusM, Grid);
+            Raw = EnforceEquipmentLineup(Raw, LineupM, LineupM, SampleM, EffectiveTurnRadiusM, Grid);
             // Intent: exit/entry spurs change HAUL/MOVE chords — re-apply R-bounded transit.
             if (LineupM > Constants.GEOMETRY_COMPARISON_TOLERANCE)
             {
@@ -3069,17 +3070,18 @@ namespace HaulBuilder
         }
 
         /// <summary>
-        /// Inserts a straight blade-up lineup of equipment length before and after each CUT/FILL run.
+        /// Inserts a straight blade-up lineup before and after each CUT/FILL run.
         /// </summary>
         /// <remarks>
-        /// The tractor+scraper train must be traveling straight along the run heading for
-        /// approximately <paramref name="EquipmentLengthM"/> before the blade engages and again
-        /// after it lifts, so cutting/filling starts and finishes aligned. Arrival tips
-        /// (START/RETURN/HAUL) near the run start are relocated to the entry lineup; exit
-        /// inserts a MOVE spur past the run tip before the next travel/turn.
+        /// The tractor and scraper must be traveling straight along the run heading for
+        /// approximately <paramref name="EntryLineupM"/> before the blade engages and
+        /// <paramref name="ExitStraightM"/> after it lifts, so cutting and filling start and finish aligned.
+        /// Arrival tips (START/RETURN/HAUL) near the run start are relocated to the entry lineup; the exit
+        /// inserts a MOVE spur past the run tip before the next travel or turn.
         /// </remarks>
         /// <param name="Raw">Track after turn-radius enforcement.</param>
-        /// <param name="EquipmentLengthM">Required straight approach/exit length in metres.</param>
+        /// <param name="EntryLineupM">Required straight approach length in metres. Zero skips the entry.</param>
+        /// <param name="ExitStraightM">Required straight exit length in metres. Zero skips the exit.</param>
         /// <param name="SampleM">Sample spacing in metres.</param>
         /// <param name="TurnRadiusM">Turn radius for reconnect headlands.</param>
         /// <param name="Field">Field mask for in-field reconnect turns.</param>
@@ -3087,13 +3089,17 @@ namespace HaulBuilder
         static private List<RawPoint> EnforceEquipmentLineup
             (
             List<RawPoint> Raw,
-            Double EquipmentLengthM,
+            Double EntryLineupM,
+            Double ExitStraightM,
             Double SampleM,
             Double TurnRadiusM,
             Grid Field
             )
         {
-            if ((EquipmentLengthM <= Constants.GEOMETRY_COMPARISON_TOLERANCE) || (Raw.Count < 2))
+            // Both straights absent is the old zero-length skip. One of them can still be drawn.
+            if (((EntryLineupM <= Constants.GEOMETRY_COMPARISON_TOLERANCE)
+                    && (ExitStraightM <= Constants.GEOMETRY_COMPARISON_TOLERANCE))
+                || (Raw.Count < 2))
             {
                 return Raw;
             }
@@ -3128,19 +3134,19 @@ namespace HaulBuilder
                     }
                 }
 
-                if (RunStart)
+                if (RunStart && (EntryLineupM > Constants.GEOMETRY_COMPARISON_TOLERANCE))
                 {
-                    InsertEntryLineup(Out, Raw, I, Cur, EquipmentLengthM, SampleM, TurnRadiusM, Field);
+                    InsertEntryLineup(Out, Raw, I, Cur, EntryLineupM, SampleM, TurnRadiusM, Field);
                 }
 
                 Out.Add(Cur);
 
-                if (RunEnd && !InRunHeadland)
+                if (RunEnd && !InRunHeadland && (ExitStraightM > Constants.GEOMETRY_COMPARISON_TOLERANCE))
                 {
-                    InsertExitLineup(Out, Raw, I, Cur, EquipmentLengthM, SampleM, Field, TurnRadiusM);
+                    InsertExitLineup(Out, Raw, I, Cur, ExitStraightM, SampleM, Field, TurnRadiusM);
                     // Intent: drop tip-based HAUL loop and rebuild one path from the exit tip.
                     Int32 SkipTo = RebuildHaulAfterExit(
-                        Out, Raw, I, EquipmentLengthM, SampleM, TurnRadiusM, Field);
+                        Out, Raw, I, ExitStraightM, SampleM, TurnRadiusM, Field);
                     if (SkipTo > I)
                     {
                         I = SkipTo;
@@ -3449,6 +3455,7 @@ namespace HaulBuilder
             {
                 RawPoint Prev = OutPts[OutPts.Count - 1];
                 (Double X, Double Y) P = (Prev.Xs, Prev.Ys);
+                // The tip may slide by a fraction of the entry straight, and never less than 2 m.
                 Double TipTol = Math.Max(2.0, 0.15 * EquipmentLengthM);
                 if (Dist(P, B) <= TipTol)
                 {
@@ -3548,6 +3555,7 @@ namespace HaulBuilder
                 (Double X, Double Y) Pd = (Raw[J].Xs, Raw[J].Ys);
                 Double Along = ((Pd.X - E.X) * U.X) + ((Pd.Y - E.Y) * U.Y);
                 Double Lateral = Math.Abs(((Pd.X - E.X) * (-U.Y)) + ((Pd.Y - E.Y) * U.X));
+                // Same-heading fill ahead is inside the exit corridor. The width follows the exit straight.
                 Double Corridor = Math.Max(2.0, Constants.HALF_SCALE * EquipmentLengthM);
                 if ((Along > Constants.PATH_JOIN_COMPARISON_TOLERANCE) && (Lateral <= Corridor))
                 {
@@ -3843,7 +3851,8 @@ namespace HaulBuilder
         /// <param name="TurnThresholdDeg">Minimum heading change treated as a turn.</param>
         /// <param name="SampleM">Arc sample spacing in metres.</param>
         /// <param name="Field">Field mask used to flip out-of-field keyholes/CSC.</param>
-        /// <param name="EquipmentLengthM">Straight lineup before/after a coalesced U-turn (metres).</param>
+        /// <param name="EntryLineupM">Straight into the reverse run after a coalesced U-turn (metres).</param>
+        /// <param name="ExitStraightM">Straight out of the inbound tip before that U-turn (metres).</param>
         /// <returns>Track with MOVE arcs inserted; coverage raw coords preserved.</returns>
         static private List<RawPoint> EnforceMinTurnRadius
             (
@@ -3852,7 +3861,8 @@ namespace HaulBuilder
             Double TurnThresholdDeg,
             Double SampleM,
             Grid Field,
-            Double EquipmentLengthM = 0.0
+            Double EntryLineupM = 0.0,
+            Double ExitStraightM = 0.0
             )
         {
             if ((TurnRadiusM <= 0.0) || (Raw.Count < 3))
@@ -3968,12 +3978,13 @@ namespace HaulBuilder
                         // Intent: leave the inbound tip straight for L, turn, then enter reverse straight for L.
                         (Double X, Double Y) KeyStart = B;
                         (Double X, Double Y) KeyEnd = EndPt;
-                        if (EquipmentLengthM > Constants.GEOMETRY_COMPARISON_TOLERANCE)
+                        if ((EntryLineupM > Constants.GEOMETRY_COMPARISON_TOLERANCE)
+                            || (ExitStraightM > Constants.GEOMETRY_COMPARISON_TOLERANCE))
                         {
                             // Intent: lineup spurs must stay in-field; a full L past the tip often exits the mask.
-                            Double ExitL = InFieldRayLengthM(B, Uin, EquipmentLengthM, Field);
+                            Double ExitL = InFieldRayLengthM(B, Uin, ExitStraightM, Field);
                             Double EntryL = InFieldRayLengthM(
-                                EndPt, (-Uout.X, -Uout.Y), EquipmentLengthM, Field);
+                                EndPt, (-Uout.X, -Uout.Y), EntryLineupM, Field);
                             KeyStart = (B.X + (ExitL * Uin.X), B.Y + (ExitL * Uin.Y));
                             KeyEnd = (EndPt.X - (EntryL * Uout.X), EndPt.Y - (EntryL * Uout.Y));
                         }
