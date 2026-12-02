@@ -179,6 +179,13 @@ namespace HaulBuilder
             WriteLine(Text, 0, "Min trip load: " + FormatNumber(Options.MinTripLoadPct * 100.0) + "% (" + ProfileSources.Word(Sources.MinTripLoadFromProfile) + ")");
             WriteLine(Text, 0, "Residue sweep: " + YesNo(Options.ResidueSweep) + " (" + ProfileSources.Word(Sources.ResidueSweepFromProfile) + ")");
             WriteLine(Text, 0, "Max blade-up transit: " + FormatNumber(Options.MaxBladeUpTransitM) + " m (" + ProfileSources.Word(Sources.MaxBladeUpFromProfile) + ")");
+            // The same hop the lifecycle drives. Printed beside the cap so a short cap is visible.
+            Double TurnaroundM = GuidancePlanner.MinimumTurnaroundM(Options);
+            WriteLine(Text, 0, "Minimum turnaround: " + FormatNumber(TurnaroundM) + " m");
+            if ((Options.MaxBladeUpTransitM > 0.0) && (Options.MaxBladeUpTransitM < TurnaroundM))
+            {
+                WriteLine(Text, 0, "Turnarounds inside one cut piece cannot be refused at this cap, so gaps over the cap are expected.");
+            }
             WriteLine(Text, 0, "Lineup: " + Options.LineupMode + " (" + ProfileSources.Word(Sources.LineupFromProfile) + ")");
             WriteLine(Text, 0, "Allow leave field: " + YesNo(Options.Guidance.AllowLeaveField) + " (" + ProfileSources.Word(Sources.AllowLeaveFromProfile) + ")");
         }
@@ -317,6 +324,20 @@ namespace HaulBuilder
             WriteLine(Text, 2, "Failed routes: " + Result.FailedRouteCount.ToString(CultureInfo.InvariantCulture));
             WriteLine(Text, 2, "Repacked routes: " + Result.RepackedRouteCount.ToString(CultureInfo.InvariantCulture));
             WriteLine(Text, 2, "Guidance points: " + (Result.GuidancePoints == null ? "0" : Result.GuidancePoints.Count.ToString(CultureInfo.InvariantCulture)));
+            WriteLine(Text, 2, "unrecorded_cut_bcy: " + FormatNumber(Result.UnrecordedCutBcy) + " BCY");
+            WriteLine(Text, 2, "guided_cut_bcy: " + FormatNumber(Result.GuidedCutBcy) + " BCY");
+            Double GuidedPerHour = (Metrics != null) && (Metrics.DeterministicHours > 0.0)
+                ? Result.GuidedCutBcy / Metrics.DeterministicHours
+                : 0.0;
+            WriteLine(Text, 2, "guided_cut_bcy_per_det_hour: " + FormatNumber(GuidedPerHour) + " BCY/h");
+            if (Options.MaxBladeUpTransitM > 0.0)
+            {
+                WriteLine(Text, 2, String.Format(
+                    CultureInfo.InvariantCulture,
+                    "Gaps over cap: {0}, longest {1} m",
+                    Result.BladeUpGapsOverCap.ToString(CultureInfo.InvariantCulture),
+                    FormatNumber(Result.BladeUpMaxM)));
+            }
             WriteLine(Text, 2, "Manual assists: " + (Result.LifecycleGuidance == null ? "not built" : Result.LifecycleGuidance.ManualAssistCount.ToString(CultureInfo.InvariantCulture)));
             WriteGuidanceTime(Text, Result);
             WriteDiesel(Text, Result);

@@ -44,7 +44,7 @@ namespace HaulBuilder.Tests
             Assert.Equal(0.0, Options.GradeToleranceMm);
             Assert.Equal(0.25, Options.MinTripLoadPct);
             Assert.True(Options.ResidueSweep);
-            Assert.Equal(30.0, Options.MaxBladeUpTransitM);
+            Assert.Equal(0.0, Options.MaxBladeUpTransitM);
             Assert.Equal(LineupMode.Join1m, Options.LineupMode);
             Assert.True(Options.Guidance.AllowLeaveField);
             Assert.False(Options.ProfileSources!.GradeToleranceFromProfile);
@@ -71,7 +71,7 @@ namespace HaulBuilder.Tests
             Assert.False(Options.Guidance.AllowLeaveField);
             Assert.Equal(10.0, Copy.GradeToleranceMm);
             Assert.False(Copy.Guidance.AllowLeaveField);
-            Assert.Equal(30.0, Copy.MaxBladeUpTransitM);
+            Assert.Equal(0.0, Copy.MaxBladeUpTransitM);
             Assert.Equal(LineupMode.Join1m, Copy.LineupMode);
             Assert.False(Copy.ProfileSources!.AllowLeaveFromProfile);
             Assert.True(Copy.ProfileSources.MaxBladeUpFromProfile);

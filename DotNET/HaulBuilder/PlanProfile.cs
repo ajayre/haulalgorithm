@@ -14,7 +14,7 @@ namespace HaulBuilder
         Finish = 0,
 
         /// <summary>
-        /// Grade band 25 mm, publish floor 25 percent, residue sweep on, blade-up cap 30 m, and the 1 m lineup.
+        /// Grade band 25 mm, publish floor 25 percent, residue sweep on, blade-up cap off, and the 1 m lineup.
         /// Leave-field permission is on unless the caller set it.
         /// </summary>
         Intermediate = 1,

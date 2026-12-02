@@ -76,8 +76,8 @@ namespace HaulBuilder
         /// <summary>Intermediate publish floor, as a fraction of the bowl. 25 percent.</summary>
         public const Double INTERMEDIATE_FLOOR = 0.25;
 
-        /// <summary>Intermediate blade-up cap, in metres.</summary>
-        public const Double INTERMEDIATE_BLADE_UP_M = 30.0;
+        /// <summary>Intermediate blade-up cap, in metres. Zero leaves the cap off.</summary>
+        public const Double INTERMEDIATE_BLADE_UP_M = 0.0;
 
         /// <summary>
         /// Writes the profile into the options the run will read.

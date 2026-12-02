@@ -349,6 +349,26 @@ namespace HaulBuilder.Tests
         }
 
         /// <summary>
+        /// The shortest reversal is longer than a 60 m cap on the default machine,
+        /// and the 1 m lineup shortens that same hop.
+        /// </summary>
+        [Fact]
+        public void MinimumTurnaround_IsTheLifecycleHop
+            (
+            )
+        {
+            HaulBuilderOptions Current = new HaulBuilderOptions();
+            Double CurrentM = GuidancePlanner.MinimumTurnaroundM(Current);
+            HaulBuilderOptions Join = new HaulBuilderOptions();
+            Join.LineupMode = LineupMode.Join1m;
+            Double JoinM = GuidancePlanner.MinimumTurnaroundM(Join);
+            Assert.True(CurrentM > 60.0);
+            Assert.True(CurrentM < 120.0);
+            Assert.True(JoinM > 0.0);
+            Assert.True(JoinM < CurrentM);
+        }
+
+        /// <summary>
         /// Builds a flat grid of one-metre cells.
         /// </summary>
         /// <param name="Size">Width and height in cells.</param>

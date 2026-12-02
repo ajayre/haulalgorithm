@@ -415,3 +415,82 @@ Branch `profiles`. Work commit `7806bba`, message "Revert the haul split, and re
 
 ## Processes
 No `testhost`, `ProfileReport`, or `dotnet` process was left running after the suite, the sweep, and the Finish baselines.
+
+# T08f
+
+## Summary
+The Intermediate preset cap is off. `INTERMEDIATE_BLADE_UP_M` is 0. An explicit cap still wins. Nothing else in the planner changed. The strip, residue-sweep, and thin-cut folds were not chased.
+
+The trace prints the shortest reversal this machine's lineup and turning circle actually drive, beside the cap. That hop is the lifecycle hop: both lineup straights plus the connector. On the Current lineup it is 76.261 m. On the 1 m lineup it is 51.219 m, because the exit straight is not drawn. When the cap is on and shorter than that hop, the trace says turnarounds inside one cut piece cannot be refused at this cap, so gaps over the cap are expected. When the cap is on, the trace and the stats file both print `Gaps over cap: N, longest X m`.
+
+Area C Intermediate with the preset and no explicit cap is the T08e cap-off plan `332ddf19…`. Andy at 30 m and 60 m are the T08e plans, and both traces carry the warning. The four Finish fingerprints match.
+
+## Kept and reverted
+Kept: the T08e planner. The first run stays. A later run over the cap goes back on the grid. Nothing opens a new haul.
+
+Changed: the Intermediate preset cap, from 30 m to off. The trace and the stats text. No haul was repriced by that text.
+
+## Build and tests
+- Build: pass (`ProfileReport` Release). ImageSharp 2.1.7 warnings are the pre-existing ones.
+- Tests: fast suite `Category!=Slow` from the default output, 366 passed, 4 failed, 0 skipped, 370 total. The extra passing test is `BladeUpAndLineupTests.MinimumTurnaround_IsTheLifecycleHop`.
+- A first pass of the same suite, run while Shop 2 and cross-road were still planning, also failed `GuidanceBuildProgressTests.Run_ReportsGuidanceProgressPercentages`. That is the T08d progress flake. The quiet re-run above did not fail it.
+- The four failures are the same four that remained after T08:
+  - `EquipmentLineupTests.Guidance_CutRun_HasEntryAndExitLineup`
+  - `RoadPadTests.CrossedRoadsOnASlopeFinishOnThePan`
+  - `GuidanceCoverageOmittedTests.Run_ReportsDepthThatGuidanceLeavesOut`
+  - `MinimumWorkLengthTests.Run_DefersShortGuidanceRunsBelowMinimumLength`
+
+## Reference runs
+Finish passes `--plan-profile Finish` and does not set the cap. Area C Intermediate passes `--plan-profile Intermediate` and does not set the cap, so the preset is off. Andy's row is Finish, grade tolerance 25.4 mm, min load 25%, residue sweep on, lineup Current, and the cap on the command line.
+
+| Field | Profile/options | Hauls | Det. h | Sched. h | Diesel $ | Mean load % | Cut BCY | Dumped BCY | Residue >tol (BCY / cells) | Land plane (BCY / cells) | Roughness | Drivability warnings | Hauls with cut but no dump | Matches baseline? |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Shop 2 | Finish | 3036 | 182.010 | 227.512 | 7824.31 | 99.9 | 46642.145 | 38868.454 | 118.590 / 121 | 13.662 / 455 | 8.479 mm | 8 | 0 | yes, `44540fe7e104bb76d64e42a0d97388f3f26a5607eaf49e26dba94ba9d733cd68` |
+| Area B | Finish | 86 | 6.077 | 7.597 | 262.50 | 64.7 | 856.621 | 713.837 | 22.890 / 52 | 0.913 / 21 | 18.606 mm | 0 | 0 | yes, `5b499caabcd365b78d6be286ffa8d087049de0323de9a63aacfbe68e6589754b` |
+| Area C | Finish | 163 | 11.193 | 13.991 | 487.43 | 40.6 | 1018.847 | 846.764 | 20.130 / 80 | 9.666 / 236 | 6.774 mm | 0 | 0 | yes, `31992f7ccfb17e6dc27c5c727b2a229bfe2e847d58a1074eb5d12829fe2d7605` |
+| Cross-road | Finish | 3043 | 191.122 | 238.902 | 8210.96 | 99.2 | 46447.352 | 38706.126 | 120.340 / 379 | 0.717 / 20 | 11.931 mm | 10 | 0 | yes, `9684d1c26909969ca86e23e87f9c22825238ec457f20aee668f6ae0fcfec3216` |
+| Area C | Intermediate, cap off | 75 | 3.949 | 4.937 | 173.32 | 79.5 | 917.541 | 764.609 | 69.636 / 167 | 141.622 / 1298 | 14.711 mm | 0 | 0 | yes, the T08e cap-off plan `332ddf19d6f9e2c1ed1eb917195f63fda347bc1a753b5aca830757c709cfaae3` |
+| Area C | Andy 30 m | 71 | 4.640 | 5.800 | 204.12 | 80.4 | 878.318 | 731.938 | 142.183 / 350 | 144.253 / 1298 | 18.693 mm | 0 | 0 | yes, the T08e plan `bbc8783280a78ab1082c56943230d3412aabd9c8a3f4d502cd1b2d74` |
+| Area C | Andy 60 m | 74 | 4.088 | 5.110 | 177.26 | 78.3 | 891.389 | 742.824 | 114.450 / 262 | 144.744 / 1323 | 17.001 mm | 0 | 0 | yes, the T08e plan `b1b3114bb392336ce1025dffed3e4e91b74d3da01644762892353dbb6895ec3b` |
+
+Shop 2 hours are the T08c figures. The 64 m loaded-distance move accepted in T08d is unchanged. Area C Finish cycle violations are 8, the same as T08c.
+
+### Trace lines
+The minimum is measured on an open field, so the field does not clip the straight. Current uses the equipment-length lineup at both ends. Join1m uses no exit straight and a 1 m entry.
+
+| Run | Cap | Lineup | Minimum turnaround | Warning | Gaps over cap |
+|---|---|---|---|---|---|
+| Area C Intermediate | 0 (profile) | Join1m | 51.219 m | no, the cap is off | not printed |
+| Andy 30 m | 30 explicit | Current | 76.261 m | yes | `Gaps over cap: 41, longest 256.003 m` |
+| Andy 60 m | 60 explicit | Current | 76.261 m | yes | `Gaps over cap: 14, longest 103.62 m` |
+| Finish baselines | 0 | Current | 76.261 m | no, the cap is off | not printed |
+
+Andy at 30 m, the header lines are: `Max blade-up transit: 30 m (explicit)`, `Minimum turnaround: 76.2609 m`, and `Turnarounds inside one cut piece cannot be refused at this cap, so gaps over the cap are expected.` The same gaps sentence is in `stats.txt`. The trace stats also keep `unrecorded_cut_bcy`, `guided_cut_bcy`, and `guided_cut_bcy_per_det_hour`.
+
+## Acceptance checks
+- Intermediate preset cap is off: PASS. The preset run is `332ddf19…`, 75 hauls, 3.949 det h, residue 69.636 BCY. The cap source is the profile.
+- Explicit cap still available: PASS. Andy at 30 m and 60 m keep the T08e fingerprints.
+- Minimum turnaround printed beside the cap, from the lifecycle hop: PASS. Current 76.261 m. Join1m 51.219 m.
+- Warning when the cap is on and below that hop: PASS on Andy at 30 m and 60 m. Not printed when the cap is off.
+- `Gaps over cap: N, longest X m` in the trace and in stats when the cap is on: PASS. Andy 30 m is 41 and 256.003 m. Andy 60 m is 14 and 103.62 m.
+- Truth stats kept, and now in the trace: PASS. They do not change the plan.
+- No other planning change: PASS. Finish fingerprints match. Folds were not chased.
+- Pre-existing failures did not grow: PASS. The same 4. The progress flake appeared once while the baselines were running and did not appear on the re-run.
+- Processes closed: PASS.
+
+## Anything outside the brief
+The warning and the gaps sentence are text written after the plan is finished. Measuring the turnaround pushes the run's options again so the lineup mode and the turning circle are the ones this run used. That push does not plan.
+
+## Questions / concerns for the architect
+None. The Join1m minimum is 51.219 m because that lineup does not draw the exit straight. The Current minimum is 76.261 m, which is the exit straight, the turn, and the entry straight. Both numbers come from the same hop builder. I did not change either lineup.
+
+## Output locations
+- `output/profiles/T08f/area-c-intermediate`
+- `output/profiles/T08f/area-c-andy-30`, `area-c-andy-60`
+- `output/profiles/T08f/shop2-finish`, `area-b-finish`, `area-c-finish`, `cross-road-finish`
+
+## Commit
+Branch `profiles`. Hash recorded after this section is committed.
+
+## Processes
+No `testhost`, `ProfileReport`, or `dotnet` process was left running after the suite and the reference runs.

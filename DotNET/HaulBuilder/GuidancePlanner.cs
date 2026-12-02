@@ -3283,6 +3283,90 @@ static public class GuidancePlanner
     }
 
     /// <summary>
+    /// Shortest cut-to-cut hop this machine drives when one run reverses into the next.
+    /// The lineups and the connector are the ones the lifecycle hop builder draws.
+    /// </summary>
+    /// <param name="Options">Machine length, turning diameter, and lineup mode for this run.</param>
+    /// <returns>Hop length in metres, including both lineup straights.</returns>
+    internal static Double MinimumTurnaroundM
+        (
+        HaulBuilderOptions Options
+        )
+    {
+        using (SmallLoadRules.Push(Options))
+        {
+            // Open ground, so the field does not clip the straight the machine asked for.
+            Grid Field = OpenTurnaroundField();
+            Double LineupM = SmallLoadRules.EquipmentLengthM;
+            Double SpacingM = Math.Min(Constants.HALF_SCALE, Field.GridSizeM);
+            (Double X, Double Y) Meet = (
+                Field.MinX + (Field.Width * Field.GridSizeM * Constants.HALF_SCALE),
+                Field.MinY + (Field.Height * Field.GridSizeM * Constants.HALF_SCALE));
+            CoveragePlanner.Run Leaving = new CoveragePlanner.Run(
+                new List<((Int32 Bx, Int32 By) Cell, Double DepthM)>(),
+                (Meet.X, Meet.Y - 20.0),
+                Meet,
+                0.0,
+                0.0);
+            // The next run starts where the first ended and heads back the way it came.
+            CoveragePlanner.Run Entering = new CoveragePlanner.Run(
+                new List<((Int32 Bx, Int32 By) Cell, Double DepthM)>(),
+                Meet,
+                (Meet.X, Meet.Y - 20.0),
+                180.0,
+                0.0);
+            RunSequencer.SequencedRun Previous = PrepareCutRun(Leaving, SpacingM, Field, LineupM);
+            RunSequencer.SequencedRun Next = PrepareCutRun(Entering, SpacingM, Field, LineupM);
+            return LifecyclePlanner.MeasureCutHop(
+                Previous,
+                Next,
+                null,
+                SmallLoadRules.TurningRadiusM,
+                SpacingM,
+                Field).Metres;
+        }
+    }
+
+    /// <summary>
+    /// Flat open field large enough for an equipment-length lineup and one turning circle.
+    /// </summary>
+    /// <returns>A 160 m square of valid cells.</returns>
+    private static Grid OpenTurnaroundField
+        (
+        )
+    {
+        const Int32 Size = 160;
+        Boolean[,] Valid = new Boolean[Size, Size];
+        Double[,] Existing = new Double[Size, Size];
+        Double[,] Target = new Double[Size, Size];
+        for (Int32 By = 0; By < Size; By += 1)
+        {
+            for (Int32 Bx = 0; Bx < Size; Bx += 1)
+            {
+                Valid[By, Bx] = true;
+            }
+        }
+
+        return new Grid(
+            1.0,
+            Size,
+            Size,
+            0.0,
+            0.0,
+            12,
+            true,
+            0.0,
+            0.0,
+            Existing,
+            Target,
+            Valid,
+            1.0,
+            1.0,
+            0.0,
+            new List<List<(Double X, Double Y)>>());
+    }
+
+    /// <summary>
     /// Lineup for one ribbon strip. Entry and exit headings follow the curve,
     /// so a strip that bends does not arrive at the fill facing backwards.
     /// </summary>
