@@ -186,7 +186,7 @@ At a 30 m cap the turnaround itself is over the cap. A fold whose straight gap i
 - `output/profiles/T08c/area-c-andy-before` and `area-c-intermediate-before` are the pre-change Dubins measurement
 
 ## Commit
-Branch `profiles`. Recorded after the commit below.
+Branch `profiles`. Work commit `e64db41`, message "Price the blade-up cap with the lifecycle hop, and omit an intra-piece run that still exceeds it."
 
 ## Processes
 No `testhost` or `dotnet` process was left running after the suite and the reference runs.
