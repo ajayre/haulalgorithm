@@ -107,7 +107,7 @@ The clocks that still ignore a changed machine, on a path Area C does run, are `
 Each directory has `summary.json`, `stats.txt`, `trace.txt`, and `predicted.agd`.
 
 ## Commit
-Branch `profiles`. Work commit to be recorded.
+Branch `profiles`. Work commit `546b6fa`, message "Record which machine constants still ignore the user's speeds."
 
 ## Processes
 No `dotnet`, `testhost`, or `ProfileReport` process from this task is still running.
