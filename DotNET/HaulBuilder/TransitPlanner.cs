@@ -143,6 +143,38 @@ namespace HaulBuilder
         }
 
         /// <summary>
+        /// Manual-assist length. The omitted argument is 45 ft, which a live scope replaces
+        /// with the user's turning diameter. Any other requested length is kept.
+        /// </summary>
+        /// <param name="RequestedM">Length the caller asked for, in metres.</param>
+        /// <returns>The length to enforce, in metres.</returns>
+        internal static Double ManualAssistCapM
+            (
+            Double RequestedM
+            )
+        {
+            Double LegacyM = 45.0 * Constants.FEET_TO_METERS;
+            Boolean Scope = SmallLoadRules.IsActive;
+            Double DiameterFt = SmallLoadRules.TurningDiameterFt;
+            Double CapM = RequestedM;
+            // Keep the caller's bits at the default diameter so an unchanged machine stays unchanged.
+            if (Scope
+                && (Math.Abs(RequestedM - LegacyM) <= 1e-6)
+                && (Math.Abs(DiameterFt - Constants.DEFAULT_TURNING_CIRCLE_FT) > 1e-6))
+            {
+                CapM = DiameterFt * Constants.FEET_TO_METERS;
+            }
+
+            DebugTrace.NoteOnce(
+                "manual-assist",
+                "Manual assist cap: "
+                    + (CapM / Constants.FEET_TO_METERS).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)
+                    + " ft "
+                    + (Scope ? "(scope)" : "(fallback)"));
+            return CapM;
+        }
+
+        /// <summary>
         /// Uses an in-field automatic curve when possible, otherwise a safe positional transit.
         /// </summary>
         static public Result Connect
@@ -159,6 +191,8 @@ namespace HaulBuilder
             Boolean RetainResult = false
             )
         {
+            // The omitted 45 ft cap is the turning diameter. A live scope with another diameter replaces it.
+            MaxManualAssistM = ManualAssistCapM(MaxManualAssistM);
             ConnectCacheKey Key = new ConnectCacheKey(
                 BitConverter.DoubleToInt64Bits(Start.X),
                 BitConverter.DoubleToInt64Bits(Start.Y),

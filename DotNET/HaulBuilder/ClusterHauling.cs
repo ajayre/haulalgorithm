@@ -285,6 +285,32 @@ namespace HaulBuilder
         }
 
         /// <summary>
+        /// Haul seconds both ways at the user's loaded and empty speeds, plus the 12 s speed change at each end.
+        /// </summary>
+        /// <param name="HaulM">Straight-line haul in metres.</param>
+        /// <returns>Seconds.</returns>
+        internal static Double HaulSeconds
+            (
+            Double HaulM
+            )
+        {
+            Double Loaded = SmallLoadRules.LoadedSpeedMps;
+            Double Empty = SmallLoadRules.ReturnSpeedMps;
+            DebugTrace.NoteOnce(
+                "cluster-haul",
+                "Cluster haul: loaded "
+                    + (Loaded / Constants.MPH_TO_MPS).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)
+                    + " mph, empty "
+                    + (Empty / Constants.MPH_TO_MPS).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)
+                    + " mph "
+                    + (SmallLoadRules.IsActive ? "(scope)" : "(fallback)"));
+            return (HaulM / Loaded)
+                + (HaulM / Empty)
+                + Constants.DEFAULT_ACCELERATION_TIME_S
+                + Constants.DEFAULT_DECELERATION_TIME_S;
+        }
+
+        /// <summary>
         /// Ranks cut and fill pairs by haul seconds per yard and keeps the cheapest.
         /// A pair under a quarter bowl is left for correcting, the same floor the pairing uses.
         /// </summary>
@@ -344,11 +370,8 @@ namespace HaulBuilder
                     Double DCol = (Cut.CentroidCol - Fill.CentroidCol) * CellSizeM;
                     Double DRow = (Cut.CentroidRow - Fill.CentroidRow) * CellSizeM;
                     Double HaulM = Math.Sqrt((DCol * DCol) + (DRow * DRow));
-                    // Fixed seconds for the speed change, then the haul both ways. A larger load wins a tie.
-                    Double HaulS = (HaulM / ResidualPairing.V_LOADED_MS)
-                        + (HaulM / ResidualPairing.V_EMPTY_MS)
-                        + Constants.DEFAULT_ACCELERATION_TIME_S
-                        + Constants.DEFAULT_DECELERATION_TIME_S;
+                    // The haul uses the user's loaded and empty speeds. The 12 s each end stays the speed change.
+                    Double HaulS = HaulSeconds(HaulM);
                     Ranked.Add(new RankedPair
                     {
                         Cost = HaulS / Payload,

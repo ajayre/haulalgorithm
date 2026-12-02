@@ -945,10 +945,41 @@ namespace HaulBuilder
 
         /// <summary>
         /// The machine speeds the cycle clock uses when a caller does not pass its own.
+        /// A live scope supplies the four travel speeds and the turn speed.
+        /// Built-in speeds are used only when no scope exists.
         /// </summary>
-        /// <returns>The default time parameters.</returns>
-        private static TimeParams DefaultClock()
+        /// <returns>The time parameters.</returns>
+        internal static TimeParams DefaultClock()
         {
+            if (SmallLoadRules.IsActive)
+            {
+                Double Cut = SmallLoadRules.CutSpeedMps / Constants.MPH_TO_MPS;
+                Double Loaded = SmallLoadRules.LoadedSpeedMps / Constants.MPH_TO_MPS;
+                Double Fill = SmallLoadRules.FillSpeedMps / Constants.MPH_TO_MPS;
+                Double Empty = SmallLoadRules.ReturnSpeedMps / Constants.MPH_TO_MPS;
+                Double Turn = SmallLoadRules.TurnSpeedMps / Constants.MPH_TO_MPS;
+                DebugTrace.NoteOnce(
+                    "default-clock",
+                    "Default clock: cut " + Cut.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)
+                        + " loaded " + Loaded.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)
+                        + " fill " + Fill.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)
+                        + " empty " + Empty.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)
+                        + " turn " + Turn.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)
+                        + " mph (scope)");
+                return new TimeParams(
+                    Cut,
+                    Loaded,
+                    Fill,
+                    Empty,
+                    Constants.DEFAULT_ACCELERATION_TIME_S,
+                    Constants.DEFAULT_DECELERATION_TIME_S,
+                    Constants.DEFAULT_FIELD_EFFICIENCY,
+                    Turn);
+            }
+
+            DebugTrace.NoteOnce(
+                "default-clock",
+                "Default clock: cut 4 loaded 10 fill 5 empty 13 turn 4 mph (fallback)");
             return new TimeParams(
                 Constants.DEFAULT_CUT_SPEED_MPH,
                 Constants.DEFAULT_LOADED_TRAVEL_SPEED_MPH,

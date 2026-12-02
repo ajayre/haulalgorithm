@@ -22,14 +22,70 @@ namespace HaulBuilder
         /// <summary>Most the ledger may finish a grade cell above target, in millimetres. Area placement does not use it.</summary>
         public const Double SURPLUS_MAX_MM = 10.0;
 
-        /// <summary>Cut speed. Four miles an hour.</summary>
-        public const Double V_CUT_MPS = Constants.DEFAULT_CUT_SPEED_MPH * Constants.MPH_TO_MPS;
+        /// <summary>Cut speed. The user's cut speed, or 4 mph when no scope is set.</summary>
+        public static Double V_CUT_MPS => LaneSpeed(SmallLoadRules.CutSpeedMps, "strip-cut", "Strip cut");
 
-        /// <summary>Fill speed. Five miles an hour.</summary>
-        public const Double V_FILL_MPS = Constants.DEFAULT_FILL_SPEED_MPH * Constants.MPH_TO_MPS;
+        /// <summary>Fill speed. The user's fill speed, or 5 mph when no scope is set.</summary>
+        public static Double V_FILL_MPS => LaneSpeed(SmallLoadRules.FillSpeedMps, "strip-fill", "Strip fill");
 
-        /// <summary>Seconds charged for each extra pass. The first pass has no loop.</summary>
-        public const Double T_LOOP_S = 35.0;
+        /// <summary>
+        /// Seconds charged for each extra pass. 35 s on the default machine.
+        /// It scales with the turning diameter and the inverse of the turn speed.
+        /// </summary>
+        public static Double T_LOOP_S => LoopSeconds();
+
+        /// <summary>
+        /// Records a strip speed the first time this run reads it.
+        /// </summary>
+        /// <param name="MetresPerSecond">Speed from the scope, or the built-in fallback.</param>
+        /// <param name="Key">Trace key.</param>
+        /// <param name="Label">Trace label.</param>
+        /// <returns>The same speed.</returns>
+        private static Double LaneSpeed
+            (
+            Double MetresPerSecond,
+            String Key,
+            String Label
+            )
+        {
+            DebugTrace.NoteOnce(
+                Key,
+                Label + ": "
+                    + (MetresPerSecond / Constants.MPH_TO_MPS).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)
+                    + " mph "
+                    + (SmallLoadRules.IsActive ? "(scope)" : "(fallback)"));
+            return MetresPerSecond;
+        }
+
+        /// <summary>
+        /// Extra-band seconds. 35 at the 45 ft circle and 4 mph, scaled by diameter and turn speed.
+        /// </summary>
+        /// <returns>Seconds per extra band.</returns>
+        private static Double LoopSeconds
+            (
+            )
+        {
+            Double Turn = SmallLoadRules.TurnSpeedMps;
+            Double TurnMph = (Turn > 0.0)
+                ? (Turn / Constants.MPH_TO_MPS)
+                : Constants.DEFAULT_TURN_SPEED_MPH;
+            Double DiameterFt = SmallLoadRules.TurningDiameterFt;
+            // 35 s on the default machine. A wider or slower turn takes longer.
+            Double Seconds = 35.0
+                * (DiameterFt / Constants.DEFAULT_TURNING_CIRCLE_FT)
+                * (Constants.DEFAULT_TURN_SPEED_MPH / TurnMph);
+            DebugTrace.NoteOnce(
+                "strip-loop",
+                "Strip loop: "
+                    + Seconds.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)
+                    + " s, diameter "
+                    + DiameterFt.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)
+                    + " ft, turn "
+                    + TurnMph.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)
+                    + " mph "
+                    + (SmallLoadRules.IsActive ? "(scope)" : "(fallback)"));
+            return Seconds;
+        }
 
         /// <summary>Depths and yards below this are treated as nothing.</summary>
         private const Double EPS = 1e-9;

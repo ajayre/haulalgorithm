@@ -5283,6 +5283,32 @@ namespace HaulBuilder
         }
 
         /// <summary>
+        /// Seconds for a blade-up grade gap. The gap is a grade lane, so the speed is the user's fill speed.
+        /// </summary>
+        /// <param name="LengthM">Gap length in metres.</param>
+        /// <param name="Clock">Speeds. Fill speed is the grade-lane speed.</param>
+        /// <returns>Seconds. Zero when the fill speed is not positive.</returns>
+        internal static Double GradeGapSeconds
+            (
+            Double LengthM,
+            TimeParams Clock
+            )
+        {
+            Double Speed = Clock.FillSpeedMph * Constants.MPH_TO_MPS;
+            DebugTrace.NoteOnce(
+                "grade-gap",
+                "Grade gap: fill "
+                    + Clock.FillSpeedMph.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)
+                    + " mph");
+            if (Speed <= 0.0)
+            {
+                return 0.0;
+            }
+
+            return LengthM / Speed;
+        }
+
+        /// <summary>
         /// Adds a straight blade-up gap. Used between correcting fragments that
         /// already share a line, so the machine does not turn around in the gap.
         /// </summary>
@@ -5356,11 +5382,8 @@ namespace HaulBuilder
             Double Seconds = 0.0;
             if (Action == GuidanceAction.Grade)
             {
-                Double Speed = Constants.DEFAULT_FILL_SPEED_MPH * Constants.MPH_TO_MPS;
-                if (Speed > 0.0)
-                {
-                    Seconds = Length / Speed;
-                }
+                // The gap is a grade lane, so it uses the user's fill speed.
+                Seconds = GradeGapSeconds(Length, Clock);
             }
             else
             {

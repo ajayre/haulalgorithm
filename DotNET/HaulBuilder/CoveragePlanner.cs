@@ -829,6 +829,24 @@ namespace HaulBuilder
         }
 
         /// <summary>
+        /// Radius of the ribbon fillet. The user's turning radius, or the 45 ft circle when no scope is set.
+        /// </summary>
+        /// <returns>Metres.</returns>
+        internal static Double RibbonFilletRadiusM
+            (
+            )
+        {
+            Double RadiusM = SmallLoadRules.TurningRadiusM;
+            DebugTrace.NoteOnce(
+                "ribbon-fillet",
+                "Ribbon fillet: diameter "
+                    + SmallLoadRules.TurningDiameterFt.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)
+                    + " ft "
+                    + (SmallLoadRules.IsActive ? "(scope)" : "(fallback)"));
+            return RadiusM;
+        }
+
+        /// <summary>
         /// Collapses a blade-wide ribbon to the spine the scraper actually drives.
         /// Each step records the whole blade, so drawing every cell scribbles sideways.
         /// The ends stay on the spine. Pinning them to the outer blade cells forks the cut.
@@ -857,8 +875,10 @@ namespace HaulBuilder
             if (Spine.Count == 0) Spine.Add(Start);
             Double SpacingM = Math.Max(0.5, Grid.GridSizeM * 0.5);
             FieldEdgePolicy Edge = new FieldEdgePolicy(Grid, Grid.GridSizeM);
+            // The fillet follows the user's turning diameter. No scope keeps the 45 ft circle.
+            Double FilletRadiusM = RibbonFilletRadiusM();
             return ResampleFlow(
-                FilletFlow(SmoothFlow(Spine, Edge), COVERAGE_MINIMUM_RADIUS_M, SpacingM, Edge),
+                FilletFlow(SmoothFlow(Spine, Edge), FilletRadiusM, SpacingM, Edge),
                 SpacingM);
         }
 

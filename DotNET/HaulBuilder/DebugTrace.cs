@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -16,6 +17,63 @@ namespace HaulBuilder
     /// </summary>
     internal static class DebugTrace
     {
+        /// <summary>True while the run in progress asked for a trace file.</summary>
+        private static volatile Boolean Recording;
+
+        /// <summary>Notes collected for the machine-quantity section.</summary>
+        private static readonly List<String> Notes = new List<String>();
+
+        /// <summary>Keys already noted, so a hot reader records one line.</summary>
+        private static readonly ConcurrentDictionary<String, Byte> Noted =
+            new ConcurrentDictionary<String, Byte>();
+
+        /// <summary>Guards the note list.</summary>
+        private static readonly Object NoteGate = new Object();
+
+        /// <summary>
+        /// Starts or clears the machine-quantity notes for one run.
+        /// </summary>
+        /// <param name="Options">Options about to be planned.</param>
+        internal static void Begin
+            (
+            HaulBuilderOptions Options
+            )
+        {
+            lock (NoteGate)
+            {
+                Notes.Clear();
+                Noted.Clear();
+                Recording = (Options != null) && Options.EnableDebugTrace;
+            }
+        }
+
+        /// <summary>
+        /// Records one machine quantity the first time a site reads it.
+        /// </summary>
+        /// <param name="Key">Site name. Later reads with the same key are dropped.</param>
+        /// <param name="Line">The value the site used.</param>
+        internal static void NoteOnce
+            (
+            String Key,
+            String Line
+            )
+        {
+            if (!Recording)
+            {
+                return;
+            }
+
+            if (!Noted.TryAdd(Key, 0))
+            {
+                return;
+            }
+
+            lock (NoteGate)
+            {
+                Notes.Add(Line);
+            }
+        }
+
         /// <summary>
         /// Checks the trace path when the trace is on, and creates its folder.
         /// A run with the trace off does not need a path.
@@ -29,6 +87,7 @@ namespace HaulBuilder
             HaulBuilderOptions Options
             )
         {
+            Begin(Options);
             if ((Options == null) || !Options.EnableDebugTrace)
             {
                 return;
@@ -57,6 +116,7 @@ namespace HaulBuilder
             WriteHeader(Text, FullPath, Failure, Elapsed, Options, Result);
             WriteLine(Text, 0, "Options");
             WriteCatalogue(Text, Options);
+            WriteMachineQuantities(Text);
             WriteDecisions(Text, Result);
             WriteStats(Text, Options, Result);
             WriteHauls(Text, Options, Result);
@@ -234,6 +294,32 @@ namespace HaulBuilder
             catch (Exception Ex) when (Ex is IOException || Ex is UnauthorizedAccessException)
             {
                 return "not available";
+            }
+        }
+
+        /// <summary>Writes the machine quantities the scrap-trip and geometry sites actually used.</summary>
+        /// <param name="Text">Trace being built.</param>
+        private static void WriteMachineQuantities
+            (
+            StringBuilder Text
+            )
+        {
+            List<String> Copy;
+            lock (NoteGate)
+            {
+                if (Notes.Count == 0)
+                {
+                    return;
+                }
+
+                Copy = new List<String>(Notes);
+            }
+
+            Text.AppendLine();
+            WriteLine(Text, 0, "Machine quantities");
+            for (Int32 Index = 0; Index < Copy.Count; Index += 1)
+            {
+                WriteLine(Text, 2, Copy[Index]);
             }
         }
 

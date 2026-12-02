@@ -366,6 +366,14 @@ namespace HaulBuilder
             }
         }
 
+        /// <summary>Turning diameter in feet. 45 ft when no scope is set.</summary>
+        internal static Double TurningDiameterFt =>
+            TurningRadiusM / (Constants.HALF_SCALE * Constants.FEET_TO_METERS);
+
+        /// <summary>Turning diameter in metres. The 45 ft circle when no scope is set.</summary>
+        internal static Double TurningDiameterM =>
+            TurningRadiusM / Constants.HALF_SCALE;
+
         /// <summary>Minimum blade-down run in metres. Zero when no scope is set, which keeps every run.</summary>
         internal static Double MinimumWorkLengthM =>
             Ambient.Value?.MinimumWorkLengthM ?? 0.0;
