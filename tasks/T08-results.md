@@ -411,7 +411,7 @@ The decline sites do not see the cell list whole_plan sequences. On Andy at 30 m
 - `output/profiles/T08e-fold/` is the same 30 m and 60 m plans with the strip label spelled out. Fingerprints match the sweep.
 
 ## Commit
-Branch `profiles`. Hash recorded after this section is committed.
+Branch `profiles`. Work commit `7806bba`, message "Revert the haul split, and report the folds the blade-up price still misses."
 
 ## Processes
 No `testhost`, `ProfileReport`, or `dotnet` process was left running after the suite, the sweep, and the Finish baselines.
