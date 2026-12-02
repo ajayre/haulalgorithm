@@ -219,8 +219,6 @@ namespace HaulBuilder
             Row("Ponding.SpillToleranceFt", SettingGroup.Ponding, SettingRank.Secondary, "ft", "How close a spill may sit to the outlet."),
             Row("Ponding.Weight", SettingGroup.Ponding, SettingRank.Secondary, "", "Weight of the ponding objective."),
             Row("Ponding.CheckpointInterval", SettingGroup.Ponding, SettingRank.Secondary, "passes", "Passes between ponding checkpoints."),
-            Row("Ponding.WhiteBoxToolsPath", SettingGroup.Ponding, SettingRank.Secondary, "", "Whitebox Tools executable. The in-process analyser is used."),
-            Row("Ponding.WhiteBoxToolsWorkDirectory", SettingGroup.Ponding, SettingRank.Secondary, "", "Work folder recorded for Whitebox Tools."),
             Row("Ponding.WarnDepthFt", SettingGroup.Ponding, SettingRank.Secondary, "ft", "Pond depth that raises a warning."),
             Row("Ponding.WarnVolumeBcy", SettingGroup.Ponding, SettingRank.Secondary, "BCY", "Pond volume that raises a warning."),
             Row("Ponding.DesignRainfallIn", SettingGroup.Ponding, SettingRank.Secondary, "in", "Design rainfall."),

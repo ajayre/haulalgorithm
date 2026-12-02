@@ -329,7 +329,6 @@ namespace HaulBuilder
                     .Concat(EdgeCompletion.Passes)
                     .ToList();
                 }
-                HaulMultiRouteExchangeOptimizer.Result? MultiRouteExchange = null;
                 HaulRouteConsolidationOptimizer.Result? RouteConsolidation = null;
                 // Consolidation rebuilds passes as unordered cell groups. That
                 // throws away the ribbon and the guidance falls back to lanes.
@@ -352,8 +351,6 @@ namespace HaulBuilder
                     OptimizedPasses = RouteConsolidation.Passes;
                     Result.HaulRouteConsolidation = RouteConsolidation;
                 }
-                // Multi-route exchange stays off. Turning it on duplicated cells.
-                // The optimizer class remains and is not called.
                 // Bulk stages are done. A cell sitting on a run's line joins that
                 // run before the short trips are packed into their own loads.
                 Double LaneM = Opt.BladeWidthMm / Constants.MILLIMETERS_PER_METER;
@@ -389,7 +386,6 @@ namespace HaulBuilder
                 if ((PairRefinement != null)
                     || (EdgeCompletion != null)
                     || (RouteConsolidation != null)
-                    || (MultiRouteExchange != null)
                     || DidPack
                     || DidExtend)
                 {
@@ -480,18 +476,6 @@ namespace HaulBuilder
                         Optimized.PairRefinementBeforeM,
                         Optimized.PairRefinementAfterM));
                 }
-                if ((MultiRouteExchange != null)
-                    && (MultiRouteExchange.AcceptedGroups > 0))
-                {
-                    Result.Messages.Add(String.Format(
-                        CultureInfo.InvariantCulture,
-                        "Multi-route exchange committed {0} closed groups across {1} routes and reduced its compactness proxy from {2:F1} m to {3:F1} m; exact conservation={4}.",
-                        MultiRouteExchange.AcceptedGroups,
-                        MultiRouteExchange.RoutesChanged,
-                        MultiRouteExchange.BeforeM,
-                        MultiRouteExchange.AfterM,
-                        MultiRouteExchange.ConservationValidated));
-                }
                 if ((RouteConsolidation != null)
                     && (RouteConsolidation.RemovedCycles > 0))
                 {
@@ -567,7 +551,6 @@ namespace HaulBuilder
             Result.Route = Route;
 
             GuidancePlanner.BuildResult? PrecomputedGuidancePlan = null;
-            // Cycle-chain exchange stays off. The optimizer class remains and is not called.
 
             if (Opt.Ponding.Audit || Opt.Ponding.Optimize)
             {
@@ -4487,8 +4470,6 @@ namespace HaulBuilder
             Destination.SpillToleranceFt = Source.SpillToleranceFt;
             Destination.Weight = Source.Weight;
             Destination.CheckpointInterval = Source.CheckpointInterval;
-            Destination.WhiteBoxToolsPath = Source.WhiteBoxToolsPath;
-            Destination.WhiteBoxToolsWorkDirectory = Source.WhiteBoxToolsWorkDirectory;
             Destination.WarnDepthFt = Source.WarnDepthFt;
             Destination.WarnVolumeBcy = Source.WarnVolumeBcy;
             Destination.DesignRainfallIn = Source.DesignRainfallIn;

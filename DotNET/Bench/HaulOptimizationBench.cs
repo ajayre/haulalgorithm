@@ -64,17 +64,9 @@ internal static class HaulOptimizationBench
             String.Equals(Arg, "--split-failures", StringComparison.OrdinalIgnoreCase));
         Boolean PairTwoOpt = Args.Any(Arg =>
             String.Equals(Arg, "--pair-2opt", StringComparison.OrdinalIgnoreCase));
-        Boolean MultiRouteExchange = Args.Any(Arg => String.Equals(
-            Arg,
-            "--multi-route-exchange",
-            StringComparison.OrdinalIgnoreCase));
         Boolean ConsolidateRoutes = Args.Any(Arg => String.Equals(
             Arg,
             "--consolidate-routes",
-            StringComparison.OrdinalIgnoreCase));
-        Boolean JointChain = Args.Any(Arg => String.Equals(
-            Arg,
-            "--joint-chain",
             StringComparison.OrdinalIgnoreCase));
         Int32 ReorderWindow = ReadIntOption(Args, "--reorder-window=", 200);
         Int32 EdgeMaximumRunsPerKind = Math.Max(
@@ -87,21 +79,6 @@ internal static class HaulOptimizationBench
             Args, "--pair-2opt-rounds=", 8);
         Int32 PairTwoOptSeed = ReadIntOption(
             Args, "--pair-2opt-seed=", 0);
-        Int32 MultiRouteExchangeRounds = Math.Max(
-            1,
-            ReadIntOption(Args, "--multi-route-exchange-rounds=", 2));
-        Int32 MultiRouteExchangeGroupRoutes = Math.Max(
-            3,
-            ReadIntOption(Args, "--multi-route-exchange-group-routes=", 8));
-        Int32 MultiRouteExchangeMaximumGroups = Math.Max(
-            1,
-            ReadIntOption(Args, "--multi-route-exchange-max-groups=", 100));
-        Double MultiRouteExchangeMinimumImprovementM = Math.Max(
-            0.0,
-            ReadDoubleOption(
-                Args,
-                "--multi-route-exchange-min-improvement-m=",
-                1.0));
         Int32 OmitCompactFailures = ReadIntOption(
             Args, "--omit-compact-failures=", 0);
         HaulDifficultCycleFilter.OmissionPriority OmissionPriority =
@@ -120,10 +97,6 @@ internal static class HaulOptimizationBench
                     : HaulPairDistanceRefiner.PairMetric.Centroid;
         Double FlowPenaltyWeight = ReadDoubleOption(
             Args, "--flow-weight=", 0.20);
-        Int32 JointChainRounds = Math.Max(
-            1, ReadIntOption(Args, "--joint-chain-rounds=", 2));
-        Int32 JointChainCandidates = Math.Max(
-            1, ReadIntOption(Args, "--joint-chain-candidates=", 4));
         HashSet<Int32> DiagnosticPasses = ReadIntSetOption(
             Args, "--diagnostic-pass=");
         Int32 RandomRoutePngCount = ReadIntOption(
@@ -266,7 +239,6 @@ internal static class HaulOptimizationBench
                 .Concat(EdgeCandidatePasses)
                 .ToList();
         }
-        HaulMultiRouteExchangeOptimizer.Result? MultiRouteExchangeResult = null;
         HaulRouteConsolidationOptimizer.Result? ConsolidationResult = null;
         Boolean RouteCombinedPlan = false;
         if (ConsolidateRoutes)
@@ -287,32 +259,6 @@ internal static class HaulOptimizationBench
                 InteriorCandidatePasses = CandidatePasses;
                 EdgeCandidatePasses = new List<Pass>();
                 RouteCombinedPlan = true;
-            }
-        }
-        if (MultiRouteExchange)
-        {
-            MultiRouteExchangeResult = HaulMultiRouteExchangeOptimizer.Optimize(
-                CandidatePasses,
-                Grid,
-                Grid.MaxDepthMm / Constants.MILLIMETERS_PER_METER,
-                MultiRouteExchangeRounds,
-                MultiRouteExchangeGroupRoutes,
-                MultiRouteExchangeMaximumGroups,
-                MinimumImprovementM:
-                    MultiRouteExchangeMinimumImprovementM,
-                BladeWidthM: Options.BladeWidthMm / Constants.MILLIMETERS_PER_METER,
-                GradeReturn: true,
-                Obstacles: Obstacles.EMPTY_OBSTACLES);
-            CandidatePasses = MultiRouteExchangeResult.Passes;
-            if (CompleteDeferredEdge)
-            {
-                Int32 InteriorCount = InteriorCandidatePasses.Count;
-                InteriorCandidatePasses = CandidatePasses
-                    .Take(InteriorCount)
-                    .ToList();
-                EdgeCandidatePasses = CandidatePasses
-                    .Skip(InteriorCount)
-                    .ToList();
             }
         }
         Int32 OmittedCompactCycles = 0;
@@ -422,7 +368,6 @@ internal static class HaulOptimizationBench
                 Options,
                 out Refinement);
         }
-        HaulCycleChainOptimizer.Result? JointChainResult = null;
         TimeParams Parameters = new TimeParams(
             Options.CutSpeedMph,
             Options.LoadedTravelSpeedMph,
@@ -431,45 +376,6 @@ internal static class HaulOptimizationBench
             Options.AccelerationTimeS,
             Options.DecelerationTimeS,
             Options.FieldEfficiency);
-        if (JointChain)
-        {
-            JointChainResult = HaulCycleChainOptimizer.Optimize(
-                Route.OrderedPasses,
-                Grid,
-                Options.BladeWidthMm / Constants.MILLIMETERS_PER_METER,
-                true,
-                true,
-                Options.UnloadedTravelSpeedMph,
-                Options.TurnSpeedMph,
-                Options.MinimumTurningDiameterFt,
-                Parameters,
-                JointChainRounds,
-                JointChainCandidates,
-                Obstacles: Obstacles.EMPTY_OBSTACLES);
-            CandidatePasses = JointChainResult.Passes;
-            Route = new Route(
-                Route.Order.ToList(),
-                JointChainResult.Passes,
-                Routing.CalculateDeadhead(
-                    JointChainResult.Passes,
-                    true,
-                    Obstacles.EMPTY_OBSTACLES));
-            (Double Before, Double After, Int32 Moves) ChainRefinement =
-                Routing.RefineRouteOrder(
-                    Route,
-                    ReorderWindow,
-                    true,
-                    true,
-                    Options.UnloadedTravelSpeedMph,
-                    Options.TurnSpeedMph,
-                    Options.MinimumTurningDiameterFt,
-                    20,
-                    Obstacles.EMPTY_OBSTACLES);
-            Refinement = (
-                Refinement.Before + ChainRefinement.Before,
-                Refinement.After + ChainRefinement.After,
-                Refinement.Moves + ChainRefinement.Moves);
-        }
         TimeResult ProxyTime = Timemodel.EstimateTime(
             Grid, Route, Parameters);
 
@@ -487,9 +393,7 @@ internal static class HaulOptimizationBench
         Console.WriteLine("defer_edge_work={0}", DeferEdgeWork);
         Console.WriteLine("complete_deferred_edge={0}", CompleteDeferredEdge);
         Console.WriteLine("edge_maximum_runs_per_kind={0}", EdgeMaximumRunsPerKind);
-        Console.WriteLine("multi_route_exchange={0}", MultiRouteExchange);
         Console.WriteLine("consolidate_routes={0}", ConsolidateRoutes);
-        Console.WriteLine("joint_chain={0}", JointChain);
         Console.WriteLine(String.Format(
             CultureInfo.InvariantCulture,
             "flow_penalty_weight={0:F3}",
@@ -666,24 +570,6 @@ internal static class HaulOptimizationBench
         {
             Console.WriteLine("validation_issue={0}", Issue);
         }
-        if (MultiRouteExchangeResult != null)
-        {
-            HaulPlanValidation ExchangeValidation = Ledger.ValidateComplete(
-                CandidatePasses,
-                MaximumLoadBcy,
-                Grid.MaxDepthMm / Constants.MILLIMETERS_PER_METER,
-                AllowDeferredWork: true);
-            Console.WriteLine(String.Format(
-                CultureInfo.InvariantCulture,
-                "multi_route_exchange_groups={0} rejected={1} routes_changed={2} before_m={3:F3} after_m={4:F3} conservation={5} validation={6}",
-                MultiRouteExchangeResult.AcceptedGroups,
-                MultiRouteExchangeResult.RejectedGroups,
-                MultiRouteExchangeResult.RoutesChanged,
-                MultiRouteExchangeResult.BeforeM,
-                MultiRouteExchangeResult.AfterM,
-                MultiRouteExchangeResult.ConservationValidated,
-                ExchangeValidation.Success));
-        }
         if (ConsolidationResult != null)
         {
             Console.WriteLine(String.Format(
@@ -693,22 +579,6 @@ internal static class HaulOptimizationBench
                 ConsolidationResult.CandidateAttempts,
                 ConsolidationResult.BeforeGuidanceM,
                 ConsolidationResult.AfterGuidanceM));
-        }
-        if (JointChainResult != null)
-        {
-            Console.WriteLine(String.Format(
-                CultureInfo.InvariantCulture,
-                "joint_chain_swaps={0} evaluations={1} before_objective_s={2:F1} after_objective_s={3:F1} before_proxy_s={4:F1} after_proxy_s={5:F1} before_compact_m={6:F1} after_compact_m={7:F1} before_transition_s={8:F1} after_transition_s={9:F1}",
-                JointChainResult.AcceptedSwaps,
-                JointChainResult.ExactCandidateEvaluations,
-                JointChainResult.BeforeObjectiveSeconds,
-                JointChainResult.AfterObjectiveSeconds,
-                JointChainResult.BeforeProxySeconds,
-                JointChainResult.AfterProxySeconds,
-                JointChainResult.BeforeCompactM,
-                JointChainResult.AfterCompactM,
-                JointChainResult.BeforeTransitionSeconds,
-                JointChainResult.AfterTransitionSeconds));
         }
         Console.WriteLine(String.Format(
             CultureInfo.InvariantCulture,

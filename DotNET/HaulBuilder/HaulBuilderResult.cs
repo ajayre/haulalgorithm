@@ -269,20 +269,8 @@ namespace HaulBuilder
         /// </summary>
         public Int32 UnsequenceablePassCount { get; set; }
 
-        /// <summary>Gets or sets optional multi-route fragment-exchange diagnostics.</summary>
-        public HaulMultiRouteExchangeOptimizer.Result? HaulMultiRouteExchange { get; set; }
-
         /// <summary>Gets or sets capacity-flexible route-consolidation diagnostics.</summary>
         public HaulRouteConsolidationOptimizer.Result? HaulRouteConsolidation { get; set; }
-
-        /// <summary>Gets or sets optional field-wide cut/fill-chain diagnostics.</summary>
-        public HaulCycleChainOptimizer.Result? HaulCycleChainOptimization { get; set; }
-
-        /// <summary>
-        /// Gets or sets whether the provisional cycle-chain result strictly
-        /// improved full production guidance and became the final route plan.
-        /// </summary>
-        public Boolean HaulCycleChainPromoted { get; set; }
 
         /// <summary>
         /// Gets or sets route sequencing result.

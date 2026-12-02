@@ -183,8 +183,6 @@ namespace HaulBuilder.Tests
                 nameof(PondingOptions.WarnDepthFt),
                 nameof(PondingOptions.WarnVolumeBcy),
                 nameof(PondingOptions.Weight),
-                nameof(PondingOptions.WhiteBoxToolsPath),
-                nameof(PondingOptions.WhiteBoxToolsWorkDirectory),
             };
             PondingOptions Options = new PondingOptions();
 

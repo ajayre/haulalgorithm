@@ -245,31 +245,6 @@ namespace HaulBuilder.Tests
             Assert.Equal(2, Layer2.PondingLayerMin);
         }
 
-        /// <summary>Verifies a missing WhiteBoxTools path fails before route mutation.</summary>
-        [Fact]
-        public void ExplicitMissingWhiteBoxToolsPath_FailsBeforeRouteMutation()
-        {
-            Grid Grid = MakeGrid(Filled(3, 3, 0.0));
-            Pass Pass = MakePass(Array.Empty<((Int32, Int32), Double)>(),
-                Array.Empty<((Int32, Int32), Double)>());
-            Route Route = new(new List<Int32> { 0 },
-                new List<Pass> { Pass }, 0.0);
-            PondingOptions Options = new()
-            {
-                Optimize = true,
-                TargetSpillOutlets = false,
-                WhiteBoxToolsPath = Path.Combine(Path.GetTempPath(),
-                    $"missing-whitebox-{Guid.NewGuid():N}"),
-            };
-
-            InvalidOperationException Error = Assert.Throws<InvalidOperationException>(() =>
-                Ponding.Run(Grid, new List<Pass> { Pass }, Route, Options,
-                    13.0, 4.0, 50.0));
-
-            Assert.Contains("WhiteBoxTools executable was not found", Error.Message);
-            Assert.Same(Pass, Route.OrderedPasses[0]);
-        }
-
         /// <summary>Builds a small square test grid from an existing elevation raster.</summary>
         /// <param name="Existing">Existing elevation values.</param>
         /// <returns>Planning grid with uniform soil factors.</returns>
