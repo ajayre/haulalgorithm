@@ -124,8 +124,7 @@ namespace HaulBuilder.Tests
             Assert.Equal(4.0, HaulSettingConstants.EndFragmentGapRadii);
             Assert.Equal(0.5, HaulSettingConstants.NearEmptyRadii);
             Assert.Equal(0.01, HaulSettingConstants.NearEmptyBowlFraction);
-            Assert.Equal(TripGuidance.TURN_SPEED_MPH, HaulSettingConstants.ArcSpeedMph);
-            Assert.Equal(Constants.DEFAULT_FILL_SPEED_MPH, HaulSettingConstants.GradeLaneSpeedMph);
+            // Arc and grade-lane speeds are the user's turn and fill speeds.
             Assert.False(new HaulBuilderOptions().AllowLeaveField);
         }
 

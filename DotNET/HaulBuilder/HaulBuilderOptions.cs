@@ -385,16 +385,14 @@ namespace HaulBuilder
         public Boolean IncludeGuidanceCsv { get; set; }
 
         /// <summary>
-        /// Gets or sets turn speed in miles per hour for route order and the
-        /// production guidance planner. Dubins arcs use
-        /// <see cref="HaulSettingConstants.ArcSpeedMph"/>.
+        /// Gets or sets turn speed in miles per hour for route order, the
+        /// production guidance planner, and Dubins arcs.
         /// </summary>
         public Double TurnSpeedMph { get; set; }
 
         /// <summary>
         /// Gets or sets grade-return speed in miles per hour for the production
-        /// guidance planner. A Dubins grade lane uses
-        /// <see cref="HaulSettingConstants.GradeLaneSpeedMph"/>.
+        /// guidance planner. A Dubins grade lane uses <see cref="FillSpeedMph"/>.
         /// </summary>
         public Double GradeSpeedMph { get; set; }
 

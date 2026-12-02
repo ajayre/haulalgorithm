@@ -273,7 +273,8 @@ namespace HaulBuilder
                             Opt.UnloadedTravelSpeedMph,
                             Opt.AccelerationTimeS,
                             Opt.DecelerationTimeS,
-                            Opt.FieldEfficiency),
+                            Opt.FieldEfficiency,
+                            Opt.TurnSpeedMph),
                         BeforeCorrecting: PlaceRoad,
                         AfterCorrecting: CloseReserve);
                 List<Pass> OptimizedPasses = Optimized.PassResult.Passes;
@@ -969,7 +970,8 @@ namespace HaulBuilder
                 Options.UnloadedTravelSpeedMph,
                 Options.AccelerationTimeS,
                 Options.DecelerationTimeS,
-                Options.FieldEfficiency);
+                Options.FieldEfficiency,
+                Options.TurnSpeedMph);
             Double TotalCutBcyBefore = 0.0;
             Double TotalFillBcyBefore = 0.0;
             for (Int32 Iter = 0; Iter < Route.OrderedPasses.Count; Iter += 1)
@@ -2756,7 +2758,8 @@ namespace HaulBuilder
                 Options.UnloadedTravelSpeedMph,
                 Options.AccelerationTimeS,
                 Options.DecelerationTimeS,
-                Options.FieldEfficiency);
+                Options.FieldEfficiency,
+                Options.TurnSpeedMph);
             TimeResult Time = Timemodel.EstimateTime(Grid, Route, Params);
             Result.TimeResult = Time;
 

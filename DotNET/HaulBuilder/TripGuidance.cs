@@ -40,8 +40,8 @@ namespace HaulBuilder
     static public class TripGuidance
     {
         /// <summary>
-        /// Default speed on every arc, miles per hour. Straights keep the haul clock.
-        /// <see cref="HaulSettingConstants.ArcSpeedMph"/> is this value.
+        /// Former fixed arc speed, miles per hour. Dubins arcs read
+        /// <see cref="TimeParams.TurnSpeedMph"/>.
         /// </summary>
         public const Double TURN_SPEED_MPH = 5.0;
 
@@ -4263,7 +4263,8 @@ namespace HaulBuilder
 
         /// <summary>
         /// Adds a lane and its points. Lane time is length over the lane speed.
-        /// The grade pass uses <see cref="HaulSettingConstants.GradeLaneSpeedMph"/>.
+        /// A grade lane uses <see cref="TimeParams.FillSpeedMph"/>. A quarter-circle
+        /// is limited by <see cref="TimeParams.TurnSpeedMph"/>.
         /// </summary>
         private static void AddLane
             (
@@ -4297,15 +4298,16 @@ namespace HaulBuilder
             }
             else if (Action == GuidanceAction.Grade)
             {
-                SpeedMph = HaulSettingConstants.GradeLaneSpeedMph;
+                // The grade lane is the user's fill speed. The default is 5 mph.
+                SpeedMph = Clock.FillSpeedMph;
             }
 
             Double Seconds = 0.0;
             if (SpeedMph > 0.0)
             {
                 // The straight runs at cut or fill speed. The quarter circle is
-                // the same speed, and never faster than the arc speed.
-                Double ArcMph = Math.Min(SpeedMph, HaulSettingConstants.ArcSpeedMph);
+                // the same speed, and never faster than the user's turn speed.
+                Double ArcMph = Math.Min(SpeedMph, Clock.TurnSpeedMph);
                 Seconds = Lane.StraightLengthM / (SpeedMph * Constants.MPH_TO_MPS);
                 if (ArcMph > 0.0)
                 {
@@ -4826,9 +4828,10 @@ namespace HaulBuilder
                         Clock.AccelerationTimeS,
                         Clock.DecelerationTimeS);
                 }
-                else
+                else if (Clock.TurnSpeedMph > 0.0)
                 {
-                    Seconds += Piece.LengthM / (HaulSettingConstants.ArcSpeedMph * Constants.MPH_TO_MPS);
+                    // An arc reads the user's turn speed. The default is 4 mph.
+                    Seconds += Piece.LengthM / (Clock.TurnSpeedMph * Constants.MPH_TO_MPS);
                 }
             }
 

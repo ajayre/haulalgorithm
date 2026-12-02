@@ -1002,7 +1002,8 @@ namespace HaulBuilder
                 Options.UnloadedTravelSpeedMph,
                 Options.AccelerationTimeS,
                 Options.DecelerationTimeS,
-                Options.FieldEfficiency);
+                Options.FieldEfficiency,
+                Options.TurnSpeedMph);
             Double Seconds = 0.0;
             Double Load = 0.0;
             foreach (Pass Pass in Passes)
@@ -4363,7 +4364,8 @@ namespace HaulBuilder
                 Options.UnloadedTravelSpeedMph,
                 Options.AccelerationTimeS,
                 Options.DecelerationTimeS,
-                Options.FieldEfficiency);
+                Options.FieldEfficiency,
+                Options.TurnSpeedMph);
             Double RadiusM = Options.MinimumTurningDiameterFt * Constants.FEET_TO_METERS * Constants.HALF_SCALE;
             Double BladeM = Options.BladeWidthMm / Constants.MILLIMETERS_PER_METER;
             Double BowlM3 = (Constants.M3_TO_CY > 0.0) ? (BowlBcy / Constants.M3_TO_CY) : 0.0;

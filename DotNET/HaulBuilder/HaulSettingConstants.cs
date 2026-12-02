@@ -43,12 +43,6 @@ namespace HaulBuilder
         /// <summary>Lane volume, as a fraction of the bowl, below which a cut or spread does not separate connectors.</summary>
         public const Double NearEmptyBowlFraction = 0.01;
 
-        /// <summary>Arc speed in miles per hour. Straights keep the haul clock.</summary>
-        public const Double ArcSpeedMph = TripGuidance.TURN_SPEED_MPH;
-
-        /// <summary>Speed of a grade lane in miles per hour.</summary>
-        public const Double GradeLaneSpeedMph = Constants.DEFAULT_FILL_SPEED_MPH;
-
         /// <summary>Capacity-flexible route consolidation stays on. A ribbon plan keeps its passes.</summary>
         public const Boolean EnableRouteConsolidation = true;
 
