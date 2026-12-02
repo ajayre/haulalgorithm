@@ -15,6 +15,14 @@ namespace HaulBuilder
         /// <summary>Connectors measured on this run. Null until <see cref="Begin"/>.</summary>
         private static readonly AsyncLocal<Report> Current = new AsyncLocal<Report>();
 
+        /// <summary>
+        /// Segments whose published centreline was written by the join repair.
+        /// Planning does not read this set. It exists so a later measurement can
+        /// name the code path without rebuilding the haul list.
+        /// </summary>
+        private static readonly AsyncLocal<HashSet<LifecyclePlanner.Segment>> JoinRepaired =
+            new AsyncLocal<HashSet<LifecyclePlanner.Segment>>();
+
         /// <summary>True on the shadow repair that must not leave the mask.</summary>
         private static readonly AsyncLocal<Boolean> RejectOutside = new AsyncLocal<Boolean>();
 
@@ -33,6 +41,41 @@ namespace HaulBuilder
             )
         {
             Current.Value = new Report();
+            // A new set per run. The previous run's segments must not stay marked.
+            JoinRepaired.Value = new HashSet<LifecyclePlanner.Segment>();
+        }
+
+        /// <summary>
+        /// Remembers that join repair wrote this segment's centreline.
+        /// The points are not changed. A run that never called <see cref="Begin"/> records nothing.
+        /// </summary>
+        /// <param name="Segment">Segment the repair inserted or rewrote.</param>
+        internal static void MarkJoinRepair
+            (
+            LifecyclePlanner.Segment Segment
+            )
+        {
+            HashSet<LifecyclePlanner.Segment>? Set = JoinRepaired.Value;
+            if ((Set == null) || (Segment == null))
+            {
+                return;
+            }
+
+            Set.Add(Segment);
+        }
+
+        /// <summary>
+        /// True when join repair wrote this segment during the current run.
+        /// </summary>
+        /// <param name="Segment">Published lifecycle segment.</param>
+        /// <returns>True when <see cref="MarkJoinRepair"/> saw this instance.</returns>
+        internal static Boolean WasJoinRepair
+            (
+            LifecyclePlanner.Segment Segment
+            )
+        {
+            HashSet<LifecyclePlanner.Segment>? Set = JoinRepaired.Value;
+            return (Set != null) && (Segment != null) && Set.Contains(Segment);
         }
 
         /// <summary>The count for this run, or null when <see cref="Begin"/> was not called.</summary>

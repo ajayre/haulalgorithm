@@ -354,6 +354,8 @@ namespace HaulBuilder
             LifecyclePlanner.Segment Rebuilt = new LifecyclePlanner.Segment(Phase, false, Path);
             Rebuilt.RouteNumber = RouteNumber;
             Rebuilt.Loaded = Loaded;
+            // Measurement only. The centreline inserted above is unchanged.
+            LeaveFieldMeasure.MarkJoinRepair(Rebuilt);
             Int32 Remove = Span.Right - Span.Left - 1;
             if (Remove > 0)
             {
@@ -925,6 +927,7 @@ namespace HaulBuilder
                 {
                     Segments[Connector].Points.Clear();
                     Segments[Connector].Points.AddRange(Rebuilt);
+                    LeaveFieldMeasure.MarkJoinRepair(Segments[Connector]);
                 }
                 else
                 {
@@ -933,6 +936,7 @@ namespace HaulBuilder
                     if ((ConnectorPoints.Count > 0) && (Distance(ConnectorPoints[0], WorkEnd) <= 0.05))
                     {
                         ConnectorPoints[0] = ExitEnd;
+                        LeaveFieldMeasure.MarkJoinRepair(Segments[Connector]);
                     }
                 }
 
@@ -1142,6 +1146,7 @@ namespace HaulBuilder
                 LifecyclePlanner.Segment Exit = Segments[ExitIndex];
                 Exit.Points.Clear();
                 Exit.Points.AddRange(Points);
+                LeaveFieldMeasure.MarkJoinRepair(Exit);
                 return;
             }
 
@@ -1151,7 +1156,33 @@ namespace HaulBuilder
                 Points,
                 Work.Loaded);
             Created.RouteNumber = Work.RouteNumber;
+            LeaveFieldMeasure.MarkJoinRepair(Created);
             Segments.Insert(WorkIndex + 1, Created);
+        }
+
+        /// <summary>
+        /// Tries the join repair's tangent connector with the mask as a hard wall.
+        /// The published repair is not used and is not changed. A curve that leaves
+        /// the mask is refused, including the fallback the published repair keeps.
+        /// </summary>
+        /// <param name="Start">Pose the previous anchor left on.</param>
+        /// <param name="End">Pose the next anchor arrives on.</param>
+        /// <param name="RadiusM">Minimum turning radius in metres.</param>
+        /// <param name="Field">Field mask.</param>
+        /// <returns>An in-field centreline, or null when every tangent word leaves or kinks.</returns>
+        internal static List<(Double X, Double Y)>? TryHardWall
+            (
+            DubinsConnector.Pose Start,
+            DubinsConnector.Pose End,
+            Double RadiusM,
+            Grid Field
+            )
+        {
+            // RejectsOutsidePaths skips the branch that keeps a leaving word.
+            using (LeaveFieldMeasure.ForbidLeaving())
+            {
+                return BuildTangentPath(Start, End, RadiusM, Field, false);
+            }
         }
 
         /// <summary>Straight distance between two points.</summary>

@@ -257,6 +257,12 @@ namespace ProfileReport
             WriteTexts(OutDir, Result, Summary);
             String SummaryPath = Path.Combine(OutDir, "summary.json");
             File.WriteAllText(SummaryPath, JsonSerializer.Serialize(Summary, JsonOptions()), new UTF8Encoding(false));
+            if (Result != null)
+            {
+                // After the summary is on disk. The measure reads the published path and does not rewrite it.
+                Console.WriteLine("Measuring field-boundary crossings.");
+                BoundaryCrossingMeasure.Write(Result, OutDir);
+            }
             Console.WriteLine(String.Format(
                 CultureInfo.InvariantCulture,
                 "Done {0}. hauls={1} fingerprint={2} roughness={3:F3} mm",
