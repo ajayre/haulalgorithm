@@ -214,4 +214,4 @@ Headings past 30 degrees are the largest Shop 2 refusal (789). Those poses have 
 
 ## Commit
 
-Branch `profiles`. The work commit hash is written here after the commit that adds this file.
+Branch `profiles`. Work commit `e9f38a4`, message "Measure field-boundary crossings with leave-field off so a later fix can see what leaves, without changing the plan."
