@@ -82,7 +82,7 @@ The published hours did not move. These five jobs have no road cells, so they ne
 Each directory has `summary.json`, `stats.txt`, `trace.txt`, and `predicted.agd`.
 
 ## Commit
-Branch `profiles`. Work commit to be recorded.
+Branch `profiles`. Work commit `c4cec7d`, message "Time Dubins grade lanes and arcs from the fill and turn speeds."
 
 ## Processes
 No `dotnet`, `testhost`, or `ProfileReport` process from this task is still running.
