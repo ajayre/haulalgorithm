@@ -1,3 +1,5 @@
+Reverted by T13r; see T13r.
+
 # T13 results
 
 ## Summary

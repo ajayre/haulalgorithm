@@ -44,9 +44,7 @@ namespace HaulBuilder.Tests
 
         /// <summary>
         /// A pass with no ribbon drive points used to fail the lifecycle when
-        /// the in-field transit did not exist. The lifecycle still succeeds.
-        /// The cuts sit on invalid ground and the valid patches are narrower than
-        /// the blade, so the hard wall does not draw them outside.
+        /// the in-field transit did not exist. It now keeps both cuts.
         /// </summary>
         [Fact]
         public void Build_HeadingPastOperatorLimit_JoinsStraight
@@ -79,25 +77,14 @@ namespace HaulBuilder.Tests
 
             Assert.True(Result.Success, Result.FailureReason);
             Assert.Equal(String.Empty, Result.FailureReason);
-            // The valid patches are narrower than the blade, and the cut ends sit on invalid ground.
-            // The hard wall must not draw that outside. It warns instead of failing the lifecycle.
-            Assert.NotNull(Result.HardWall);
-            Assert.True(Result.HardWall!.Warnings > 0);
-            Assert.Contains("Route", Result.HardWall.Issues[0].Warning, StringComparison.Ordinal);
-            foreach (LifecyclePlanner.Segment Segment in Result.Segments)
-            {
-                foreach ((Double X, Double Y) Point in Segment.Points)
-                {
-                    Assert.Equal(0.0, Grid.MetresOutside(Point.X, Point.Y, out _));
-                }
-            }
-
-            BoundaryCrossingMeasure.GeometryReport Measured = BoundaryCrossingMeasure.MeasureGeometry(
-                Grid,
-                Result.Segments,
-                7.0 * Constants.FEET_TO_METERS);
-            Assert.Equal(0.0, Measured.CenterlineMetres);
-            Assert.Equal(0.0, Measured.FootprintMetres);
+            Assert.Contains(Result.Segments, Segment =>
+                (Segment.Phase == LifecyclePlanner.Phase.Cut)
+                && (Segment.Points[0] == (4.0, 10.0)));
+            Assert.Contains(Result.Segments, Segment =>
+                (Segment.Phase == LifecyclePlanner.Phase.Cut)
+                && (Segment.Points[Segment.Points.Count - 1] == (16.0, 16.0)));
+            Assert.Contains(Result.Segments, Segment =>
+                Segment.Phase == LifecyclePlanner.Phase.TransitToNextCut);
         }
 
         /// <summary>

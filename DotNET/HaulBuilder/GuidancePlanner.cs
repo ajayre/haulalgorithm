@@ -302,8 +302,7 @@ static public class GuidancePlanner
                 Grid,
                 Progress: LifecycleProgress,
                 FillSequencesPrepared: true,
-                CancellationToken: CancellationToken,
-                EquipmentWidthFt: Options.EquipmentWidthFt);
+                CancellationToken: CancellationToken);
             if (!Lifecycle.Success)
             {
                 String Detail = PlanningDiagnostics.LastOrDefault(Message =>
@@ -433,48 +432,16 @@ static public class GuidancePlanner
             }
         }
 
-        // The stitch is a new join. Lane ends were already inset on each half.
-        // Leaving-on runs return before any point is written.
-        HardWallGuidance.Report? StitchWall = HardWallGuidance.Apply(
-            Segments,
-            StitchRadiusM,
-            Math.Min(Constants.HALF_SCALE, Grid.GridSizeM),
-            Grid,
-            Options.EquipmentWidthFt);
-        HardWallGuidance.Report? Wall = null;
-        if ((Head.Lifecycle.HardWall != null) || (Tail.Lifecycle.HardWall != null) || (StitchWall != null))
-        {
-            Wall = new HardWallGuidance.Report(
-                StitchWall != null
-                    ? StitchWall.HalfWidthM
-                    : Head.Lifecycle.HardWall != null
-                        ? Head.Lifecycle.HardWall.HalfWidthM
-                        : Tail.Lifecycle.HardWall.HalfWidthM);
-            Wall.Absorb(Head.Lifecycle.HardWall);
-            Wall.Absorb(Tail.Lifecycle.HardWall);
-            Wall.Absorb(StitchWall);
-        }
-
-        Int32 AssistCount = 0;
-        for (Int32 Index = 0; Index < Segments.Count; Index += 1)
-        {
-            if (Segments[Index].Phase == LifecyclePlanner.Phase.ManualAssist)
-            {
-                AssistCount += 1;
-            }
-        }
-
         // The stitch repair can lengthen the join. Hours are checked against the repaired centreline.
         LifecyclePlanner.Result Lifecycle = new LifecyclePlanner.Result(
             Head.Lifecycle.Success && Tail.Lifecycle.Success,
             Segments,
-            AssistCount,
+            Head.Lifecycle.ManualAssistCount + Tail.Lifecycle.ManualAssistCount,
             LifecyclePlanner.TotalDistance(Segments),
             Head.Lifecycle.Success
                 ? Tail.Lifecycle.FailureReason
                 : Head.Lifecycle.FailureReason);
         Lifecycle.LeavingForbiddenSegments = Forbidden;
-        Lifecycle.HardWall = Wall;
         GuidanceTiming.Result Timing = GuidanceTiming.Estimate(
             Lifecycle, new GuidanceTiming.Options(Options));
         GuidanceResult Guidance = BuildGuidanceResult(

@@ -43,8 +43,7 @@ namespace HaulBuilder
             Int64 MaximumManual,
             Int64 EdgeAllowance,
             Boolean AllowDetour,
-            Boolean AllowLeave,
-            Boolean RefuseExterior
+            Boolean AllowLeave
             );
         private static readonly Object ConnectCacheLock = new Object();
         private static readonly Dictionary<Grid,
@@ -177,7 +176,6 @@ namespace HaulBuilder
 
         /// <summary>
         /// Uses an in-field automatic curve when possible, otherwise a safe positional transit.
-        /// The last argument skips the one-cell exterior curve. The default keeps that curve, so haul search is unchanged.
         /// </summary>
         static public Result Connect
             (
@@ -190,8 +188,7 @@ namespace HaulBuilder
             Double MaxManualAssistM = 45.0 * Constants.FEET_TO_METERS,
             Double EdgeAllowanceM = Constants.DEFAULT_BLADE_WIDTH_MM / Constants.MILLIMETERS_PER_METER,
             Boolean AllowForwardDetour = false,
-            Boolean RetainResult = false,
-            Boolean RefuseExteriorCurves = false
+            Boolean RetainResult = false
             )
         {
             // The omitted 45 ft cap is the turning diameter. A live scope with another diameter replaces it.
@@ -209,8 +206,7 @@ namespace HaulBuilder
                 BitConverter.DoubleToInt64Bits(MaxManualAssistM),
                 BitConverter.DoubleToInt64Bits(EdgeAllowanceM),
                 AllowForwardDetour,
-                LeaveField.Allowed,
-                RefuseExteriorCurves);
+                LeaveField.Allowed);
             lock (ConnectCacheLock)
             {
                 if (RetainedConnectCache.TryGetValue(
@@ -245,8 +241,7 @@ namespace HaulBuilder
                 AllowManualAssist,
                 MaxManualAssistM,
                 EdgeAllowanceM,
-                AllowForwardDetour,
-                RefuseExteriorCurves);
+                AllowForwardDetour);
             lock (ConnectCacheLock)
             {
                 if (!ConnectCache.TryGetValue(
@@ -395,8 +390,7 @@ namespace HaulBuilder
             Boolean AllowManualAssist,
             Double MaxManualAssistM,
             Double EdgeAllowanceM,
-            Boolean AllowForwardDetour,
-            Boolean RefuseExteriorCurves
+            Boolean AllowForwardDetour
             )
         {
             List<(Double X, Double Y)> Gentle = GentleBend(
@@ -516,16 +510,10 @@ namespace HaulBuilder
                 }
             }
 
-            // The hard-wall guidance pass refuses the one-cell exterior curve.
-            // Haul search keeps the default, so the published haul list does not move.
-            if (!RefuseExteriorCurves)
-            {
-                Result? Exterior = TryExteriorConnector(
-                    Start, End, MinimumRadiusM, SampleSpacingM, Field, EdgeAllowanceM,
-                    AllowForwardDetour);
-                if (Exterior != null) return Exterior;
-            }
-
+            Result? Exterior = TryExteriorConnector(
+                Start, End, MinimumRadiusM, SampleSpacingM, Field, EdgeAllowanceM,
+                AllowForwardDetour);
+            if (Exterior != null) return Exterior;
             if (InFieldFallback != null) return InFieldFallback;
 
             return new Result(false, true, new List<(Double X, Double Y)>(), 0.0,
