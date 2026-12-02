@@ -496,6 +496,8 @@ namespace HaulBuilder
                 // The added cell sits on a run the planner already chose, so it stays in that piece.
                 Rebuilt.KeepPieces(CutPieces);
             }
+
+            BladeUpCap.NoteCutAssembly(Rebuilt, Grid, "loose-cell splice");
             Passes[Chosen.PassIndex] = Rebuilt;
         }
 

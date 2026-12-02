@@ -569,6 +569,7 @@ namespace HaulBuilder
                             // Keep data parity by only changing in-patch ordering, not bins or quantities.
                             Pass.CutCells = BCells;
                             Pass.CutKnotReduced = true;
+                            BladeUpCap.NoteCutAssembly(Pass, Grid, "other (reorder)");
                             Count += 1;
                         }
                     }

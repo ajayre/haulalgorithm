@@ -709,6 +709,10 @@ namespace HaulBuilder
                 Priced.Pass.MarkCutPieces(new List<Int32> { Priced.Pass.CutCells.Count });
             }
 
+            // The cells were planned when the trip was built. Only the step name depends on the stage.
+            Priced.Pass.CutAssemblyStep = Stage == HaulStage.ThinCut
+                ? "thin-cut"
+                : (Stage == HaulStage.Clusters ? "cluster" : "other (cost search)");
             Passes.Add(Priced.Pass);
             Left.RemoveAt(Priced.Index);
             // The cached route was built before this trip took its cells. Drop it with the trip.

@@ -861,6 +861,9 @@ namespace HaulBuilder
             // The lifecycle is already built. This only reads it.
             BladeUpMeasure.Attach(Result);
             Result.PiecesDeclinedByCap = SmallLoadRules.PiecesDeclined;
+            Result.UnrecordedCutBcy = SmallLoadRules.UnrecordedCutBcy;
+            Result.UnrecordedFillBcy = SmallLoadRules.UnrecordedFillBcy;
+            Result.GuidedCutBcy = SmallLoadRules.GuidedCutBcy;
             if (Opt.MaxBladeUpTransitM > 0.0)
             {
                 Result.Messages.Add(String.Format(
@@ -2200,6 +2203,8 @@ namespace HaulBuilder
                         Rebuilt.LastTouchedRoute = Index + 1;
                     }
 
+                    // Cells removed for a later sweep are a new list. The old step did not write it.
+                    BladeUpCap.RetagIfCutChanged(Pass, Rebuilt, Grid, "other (strip)");
                     OneSided.Add(Rebuilt);
                     continue;
                 }
@@ -2234,6 +2239,8 @@ namespace HaulBuilder
                     Rebuilt.KeepPieces(PieceOfCell);
                 }
 
+                // A shorter list can open a fold the earlier plan did not have.
+                BladeUpCap.RetagIfCutChanged(Pass, Rebuilt, Grid, "other (strip)");
                 Output.Add(Rebuilt);
             }
 
@@ -2365,6 +2372,10 @@ namespace HaulBuilder
             To.Finishing = From.Finishing;
             To.SoilSource = From.SoilSource;
             To.LastTouchedRoute = From.LastTouchedRoute;
+            // The measurement label travels with the haul. A later edit replaces it.
+            To.CutAssemblyStep = From.CutAssemblyStep;
+            To.DecisionRunsRecorded = From.DecisionRunsRecorded;
+            To.DecisionRunEnds = new List<(Int32 Bx, Int32 By)>(From.DecisionRunEnds);
         }
 
         /// <summary>Aggregates cell depths for destructive subtraction.</summary>

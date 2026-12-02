@@ -733,7 +733,6 @@ namespace HaulBuilder
             Double EndX = Seed.EndX;
             Double EndY = Seed.EndY;
             List<((Int32 Bx, Int32 By) Cell, Double DepthM)> PreviousCut = Seed.Cut;
-            Double UsedM = 0.0;
             Double Carry = SmallLoadRules.CARRY_LOAD_FRACTION * BowlBcy;
             Int32 FragmentCap = Math.Max(1, SmallLoadRules.MaxFragmentsPerTrip);
             Double Heading = Seed.HeadingDeg;
@@ -794,16 +793,11 @@ namespace HaulBuilder
                     continue;
                 }
 
-                // The time test uses the straight gap. The cap uses the path the blade-up drive will take.
-                if (SmallLoadRules.MaxBladeUpTransitM > 0.0)
+                // The time test uses the straight gap. The cap uses every run whole_plan will cut.
+                if ((SmallLoadRules.MaxBladeUpTransitM > 0.0)
+                    && !BladeUpCap.CandidateRunsFit(Grid, PreviousCut, Candidate.Cut))
                 {
-                    Double DrivenM = BladeUpCap.DrivenBetweenCells(Grid, PreviousCut, Candidate.Cut);
-                    if (!BladeUpCap.Allows(UsedM, DrivenM))
-                    {
-                        continue;
-                    }
-
-                    UsedM += DrivenM;
+                    continue;
                 }
 
                 Candidate.Used = true;
@@ -947,6 +941,7 @@ namespace HaulBuilder
             Built.SoilSource = LastRoute > 0
                 ? RouteSoilSource.Packing
                 : RouteSoilSource.Leftover;
+            BladeUpCap.NoteCutAssembly(Built, Grid, "leftover packer");
             if (Dominant.Source != null)
             {
                 Built.CutHeadingDeg = Dominant.Source.CutHeadingDeg;
@@ -1798,7 +1793,6 @@ namespace HaulBuilder
             Double EndX = Seed.EndX;
             Double EndY = Seed.EndY;
             List<((Int32 Bx, Int32 By) Cell, Double DepthM)> PreviousCells = Seed.Cells;
-            Double UsedM = 0.0;
             Double Carry = SmallLoadRules.CARRY_LOAD_FRACTION * BowlBcy;
             Int32 FragmentCap = Math.Max(1, SmallLoadRules.MaxFragmentsPerTrip);
             Double Heading = Seed.HeadingDeg;
@@ -1844,16 +1838,11 @@ namespace HaulBuilder
                     continue;
                 }
 
-                // The time test uses the straight gap. The cap uses the path the blade-up drive will take.
-                if (SmallLoadRules.MaxBladeUpTransitM > 0.0)
+                // The time test uses the straight gap. The cap uses every run whole_plan will cut.
+                if ((SmallLoadRules.MaxBladeUpTransitM > 0.0)
+                    && !BladeUpCap.CandidateRunsFit(Grid, PreviousCells, Candidate.Cells))
                 {
-                    Double DrivenM = BladeUpCap.DrivenBetweenCells(Grid, PreviousCells, Candidate.Cells);
-                    if (!BladeUpCap.Allows(UsedM, DrivenM))
-                    {
-                        continue;
-                    }
-
-                    UsedM += DrivenM;
+                    continue;
                 }
 
                 Candidate.Used = true;
@@ -1986,6 +1975,7 @@ namespace HaulBuilder
             Built.RibbonOrder = Boundary;
             Built.StackedLifts = CellsRepeat(Cut) || CellsRepeat(Fill);
             Built.SoilSource = RouteSoilSource.Cleanup;
+            BladeUpCap.NoteCutAssembly(Built, Grid, "leftover packer");
             return Built;
         }
 

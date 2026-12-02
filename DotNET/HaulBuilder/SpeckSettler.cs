@@ -341,6 +341,7 @@ namespace HaulBuilder
             Built.LastTouchedRoute = Host.LastTouchedRoute;
             Built.CutHeadingDeg = Host.CutHeadingDeg;
             Built.FillHeadingDeg = Host.FillHeadingDeg;
+            BladeUpCap.NoteCutAssembly(Built, Grid, "speck merge");
             return Built;
         }
 

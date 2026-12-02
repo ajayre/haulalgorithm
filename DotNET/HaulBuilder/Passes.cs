@@ -157,6 +157,26 @@ namespace HaulBuilder
 
             /// <summary>Northing where the next cut run starts.</summary>
             public Double ToY { get; set; }
+
+            /// <summary>
+            /// Planner step that wrote the cut cells this hop sits on.
+            /// Measurement only.
+            /// </summary>
+            public String AssemblyStep { get; set; } = "unspecified";
+
+            /// <summary>
+            /// True when the coverage plan of those cells had this later run.
+            /// Meaningful only when <see cref="PlanRecorded"/> is true.
+            /// </summary>
+            public Boolean PlanShowedRun { get; set; }
+
+            /// <summary>
+            /// True when a coverage plan was recorded for the cells this hop sits on.
+            /// </summary>
+            public Boolean PlanRecorded { get; set; }
+
+            /// <summary>Bank cubic yards of the later run. The run the hop arrives at.</summary>
+            public Double LaterRunBcy { get; set; }
         }
 
         /// <summary>Gets or sets the haul heading north. Zero on a flow haul.</summary>
@@ -192,6 +212,26 @@ namespace HaulBuilder
         /// Zero means the mark was cleared or this haul was never marked.
         /// </summary>
         public Int32 CutPieceStamp { get; set; }
+
+        /// <summary>
+        /// Planner step that last wrote <see cref="CutCells"/>. Measurement only.
+        /// It is not read when a haul is accepted or declined.
+        /// </summary>
+        public String CutAssemblyStep { get; set; } = "unspecified";
+
+        /// <summary>
+        /// True when <see cref="DecisionRunEnds"/> was filled from the coverage plan
+        /// of the cut cells at the moment <see cref="CutAssemblyStep"/> wrote them.
+        /// </summary>
+        public Boolean DecisionRunsRecorded { get; set; }
+
+        /// <summary>
+        /// Either end of each coverage run after the first, from the plan recorded
+        /// with <see cref="CutAssemblyStep"/>. Empty when that plan was not recorded.
+        /// Measurement only.
+        /// </summary>
+        public List<(Int32 Bx, Int32 By)> DecisionRunEnds { get; set; } =
+            new List<(Int32 Bx, Int32 By)>();
 
         /// <summary>
         /// One note per gap between consecutive cut runs, in drive order.

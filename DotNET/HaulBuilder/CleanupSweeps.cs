@@ -573,6 +573,7 @@ namespace HaulBuilder
                 Built.MarkCutPieces(new List<Int32> { Built.CutCells.Count });
                 Built.Stage = HaulStage.Flow;
                 Built.SoilSource = RouteSoilSource.Cleanup;
+                BladeUpCap.NoteCutAssembly(Built, Grid, "cleanup sweep");
                 Built.CutHeadingDeg = Cut.HeadingDeg;
                 Passes.Add(Built);
             }

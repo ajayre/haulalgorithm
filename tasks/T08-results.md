@@ -190,3 +190,228 @@ Branch `profiles`. Work commit `e64db41`, message "Price the blade-up cap with t
 
 ## Processes
 No `testhost` or `dotnet` process was left running after the suite and the reference runs.
+
+# T08e
+
+## Summary
+The haul split is reverted. A run that is over the cap stays on the grid for a later haul, or it stays on the haul that already owned the cells. It is not moved onto a new haul. The tree keeps the removal of the T08c intra-piece omission, the run-level lifecycle price at the decline sites that already existed, and the unrecorded and guided cut stats. No new planner mechanism was added. The measurement below is a label on the haul. It does not accept or decline cells.
+
+On this tree the cap does not hold. Andy at 30 m still publishes 41 gaps over the cap, the longest 256.00 m. Andy at 60 m publishes 14. Intermediate at 30 m publishes 26, the longest 203.04 m. Intermediate at 60 m publishes 2. Finish haul lists match T08c. Cap-off Area C matches the T08c cap-off plans.
+
+## Kept and reverted
+Reverted: the pass that took each over-cap run off its haul and appended a new haul (`SeparateOverCapRuns`). That was the split the decisions forbid.
+
+Kept: intra-piece omission is gone. At the existing decline sites the first piece is broken with the same run builder whole_plan uses, the first run is kept, and each later run is priced with the lifecycle hop. A run over the cap goes back on the grid. The unrecorded cut is the sum of the whole_plan blocks. The guided cut is the cut on the plans guidance actually drives.
+
+## Build and tests
+- Build: pass (`ProfileReport` Release). ImageSharp 2.1.7 warnings are the pre-existing ones.
+- Tests: fast suite `Category!=Slow` from the default output, 365 passed, 4 failed, 0 skipped, 369 total.
+- The four failures are the same four that remained after T08:
+  - `EquipmentLineupTests.Guidance_CutRun_HasEntryAndExitLineup`
+  - `RoadPadTests.CrossedRoadsOnASlopeFinishOnThePan`
+  - `GuidanceCoverageOmittedTests.Run_ReportsDepthThatGuidanceLeavesOut`
+  - `MinimumWorkLengthTests.Run_DefersShortGuidanceRunsBelowMinimumLength`
+- The extra test is `BladeUpAndLineupTests.SplitFirstPiece_KeepsTheFirstRun_AndLeavesTheFarRun`. It passed.
+
+## Reference runs
+Finish passes `--plan-profile Finish` and does not set the cap. Andy's row is Finish, grade tolerance 25.4 mm, min load 25%, residue sweep on, lineup Current, and the cap on the command line. Intermediate passes `--plan-profile Intermediate` and the same caps on the command line. The preset constant is still 30 m. It was not edited.
+
+| Field | Profile/options | Hauls | Det. h | Sched. h | Diesel $ | Mean load % | Cut BCY | Dumped BCY | Residue >tol (BCY / cells) | Land plane (BCY / cells) | Roughness | Drivability warnings | Hauls with cut but no dump | Matches baseline? |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Shop 2 | Finish | 3036 | 182.010 | 227.512 | 7824.31 | 99.9 | 46642.145 | 38868.454 | 118.590 / 121 | 13.662 / 455 | 8.479 mm | 8 | 0 | yes, `44540fe7e104bb76d64e42a0d97388f3f26a5607eaf49e26dba94ba9d733cd68` |
+| Area B | Finish | 86 | 6.077 | 7.597 | 262.50 | 64.7 | 856.621 | 713.837 | 22.890 / 52 | 0.913 / 21 | 18.606 mm | 0 | 0 | yes, `5b499caabcd365b78d6be286ffa8d087049de0323de9a63aacfbe68e6589754b` |
+| Area C | Finish | 163 | 11.193 | 13.991 | 487.43 | 40.6 | 1018.847 | 846.764 | 20.130 / 80 | 9.666 / 236 | 6.774 mm | 0 | 0 | yes, `31992f7ccfb17e6dc27c5c727b2a229bfe2e847d58a1074eb5d12829fe2d7605` |
+| Cross-road | Finish | 3043 | 191.122 | 238.902 | 8210.96 | 99.2 | 46447.352 | 38706.126 | 120.340 / 379 | 0.717 / 20 | 11.931 mm | 10 | 0 | yes, `9684d1c26909969ca86e23e87f9c22825238ec457f20aee668f6ae0fcfec3216` |
+
+Shop 2 hours are the T08c figures. The 64 m loaded-distance move accepted in T08d is unchanged.
+
+Finish, cap off. Unrecorded cut is the sum of the whole_plan blocks. Guided cut is the published plans.
+
+| Field | Unrecorded cut BCY | Guided cut BCY | Guided BCY / det. h | Gaps over cap |
+|---|---|---|---|---|
+| Shop 2 | 2.654 | 46639.491 | 256.247 | 0 |
+| Area B | 164.915 | 774.939 | 127.511 | 0 |
+| Area C | 45.716 | 978.770 | 87.446 | 0 |
+| Cross-road | 3.213 | 46317.907 | 242.348 | 0 |
+
+### Cap sweep
+`gaps_over_cap` counts published hops longer than the cap plus 5%. It is 0 when the cap is off. `cut_bcy_per_det_hour` uses the haul-list cut. `guided_cut_bcy_per_det_hour` uses the guided cut.
+
+| Settings | Cap m | Hauls | Det. h | Sched. h | Diesel $ | Mean load % | Cut BCY | BCY / det. h | Residue BCY | Longest gap m | Longest haul sum m | Total blade-up m | Gaps over cap | Pieces declined | Unrecorded cut BCY | Guided cut BCY | Guided BCY / det. h |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Andy | off | 75 | 4.599 | 5.749 | 199.08 | 79.0 | 911.340 | 198.143 | 80.950 | 130.776 | 348.541 | 5213.980 | 0 | 0 | 43.242 | 848.133 | 184.401 |
+| Andy | 30 | 71 | 4.640 | 5.800 | 204.12 | 80.4 | 878.318 | 189.279 | 142.183 | 256.003 | 948.689 | 3823.418 | 41 | 13873 | 57.684 | 812.296 | 175.051 |
+| Andy | 60 | 74 | 4.088 | 5.110 | 177.26 | 78.3 | 891.389 | 218.034 | 114.450 | 103.620 | 185.235 | 2060.959 | 14 | 3847 | 24.731 | 818.660 | 200.244 |
+| Andy | 100 | 80 | 4.498 | 5.623 | 194.39 | 73.4 | 903.720 | 200.909 | 84.756 | 102.963 | 530.640 | 3931.467 | 0 | 186 | 36.335 | 838.351 | 186.377 |
+| Andy | 150 | 75 | 4.599 | 5.749 | 199.08 | 79.0 | 911.340 | 198.143 | 80.950 | 130.776 | 348.541 | 5213.980 | 0 | 0 | 43.242 | 848.133 | 184.401 |
+| Andy | 200 | 75 | 4.599 | 5.749 | 199.08 | 79.0 | 911.340 | 198.143 | 80.950 | 130.776 | 348.541 | 5213.980 | 0 | 0 | 43.242 | 848.133 | 184.401 |
+| Intermediate | off | 75 | 3.949 | 4.937 | 173.32 | 79.5 | 917.541 | 232.335 | 69.636 | 98.653 | 207.405 | 3505.527 | 0 | 0 | 38.497 | 847.918 | 214.705 |
+| Intermediate | 30 | 77 | 3.706 | 4.633 | 162.77 | 74.3 | 880.332 | 237.511 | 140.940 | 203.044 | 203.044 | 1446.129 | 26 | 6115 | 30.390 | 818.158 | 220.737 |
+| Intermediate | 60 | 80 | 3.756 | 4.695 | 163.75 | 73.7 | 907.351 | 241.583 | 87.576 | 65.692 | 284.758 | 2479.696 | 2 | 72 | 38.652 | 853.222 | 227.171 |
+| Intermediate | 100 | 75 | 3.949 | 4.937 | 173.32 | 79.5 | 917.541 | 232.335 | 69.636 | 98.653 | 207.405 | 3505.527 | 0 | 3 | 38.497 | 847.918 | 214.705 |
+| Intermediate | 150 | 75 | 3.949 | 4.937 | 173.32 | 79.5 | 917.541 | 232.335 | 69.636 | 98.653 | 207.405 | 3505.527 | 0 | 0 | 38.497 | 847.918 | 214.705 |
+| Intermediate | 200 | 75 | 3.949 | 4.937 | 173.32 | 79.5 | 917.541 | 232.335 | 69.636 | 98.653 | 207.405 | 3505.527 | 0 | 0 | 38.497 | 847.918 | 214.705 |
+
+Andy at 150 m and 200 m is the cap-off plan (`d9750be4e2364327bd443ea2bbc545fa3b03aa32d86bebc49510457afcf18682`). Intermediate at off, 100 m, 150 m, and 200 m is the cap-off plan (`332ddf19d6f9e2c1ed1eb917195f63fda347bc1a753b5aca830757c709cfaae3`). Intermediate at 100 m declined 3 pieces during the search and still published that list. Andy at 30 m is `bbc8783280a78ab1082c56943230d3412aabd9c8a3f4d502cd1b2f876f1b2d74` (71 hauls). Andy at 60 m is `b1b3114bb392336ce1025dffed3e4e91b74d3da01644762892353dbb6895ec3b`. Intermediate at 30 m is `5acf722da0c5c0044aa7989427ab5b090710a25cd680b5f879d9230230e29fc0`. Intermediate at 60 m is `fd3f28edfb2d5044bb409d47aac388a0bf6f2c122c6a9e4c24c1eb65a608eb88`.
+
+### Folds the price misses
+For each published hop longer than the cap plus 5%, the step is the last writer of that haul's cut cells. `showed yes` means the coverage plan of those cells already had the later run: the published run starts on either end of a run after the first. A ribbon haul is planned with `PlanRibbon`. Any other haul is planned with `Plan`. `showed no` means that plan does not have the run, and whole_plan still drove the hop. The later-run BCY is the bank volume of the run the hop arrives at.
+
+`other (strip)` is the pass that removes cells a later sweep already owns (`StripAllocatedCellsFromPasses`). It is not one of the named builders. On these four runs every `other` gap is that strip. No over-cap gap was left by cluster, the leftover packer, a cleanup sweep, a speck merge, a loose-cell reorder, or a correcting merge.
+
+Andy at 30 m, 41 hops, 88.211 BCY on the later runs.
+
+| Step | Count | Later BCY | Showed yes | Showed no |
+|---|---|---|---|---|
+| residue sweep | 20 | 28.788 | 18 | 2 |
+| other (strip) | 14 | 33.410 | 9 | 5 |
+| thin-cut | 5 | 12.441 | 3 | 2 |
+| loose-cell splice | 2 | 13.572 | 2 | 0 |
+
+| Route | Step | Showed | Hop m | Later BCY |
+|---|---|---|---|---|
+| 45 | other (strip) | yes | 71.21 | 0.236 |
+| 46 | other (strip) | no | 69.75 | 2.030 |
+| 48 | loose-cell splice | yes | 72.75 | 0.628 |
+| 49 | loose-cell splice | yes | 74.87 | 12.944 |
+| 50 | other (strip) | yes | 61.45 | 2.115 |
+| 51 | thin-cut | no | 67.79 | 1.755 |
+| 51 | thin-cut | yes | 60.26 | 2.430 |
+| 52 | other (strip) | yes | 69.51 | 2.997 |
+| 52 | other (strip) | no | 58.63 | 2.427 |
+| 52 | other (strip) | yes | 55.74 | 4.161 |
+| 53 | other (strip) | yes | 66.35 | 2.614 |
+| 53 | other (strip) | no | 60.08 | 2.736 |
+| 53 | other (strip) | yes | 62.44 | 1.490 |
+| 54 | other (strip) | no | 58.63 | 1.918 |
+| 55 | thin-cut | yes | 60.26 | 2.032 |
+| 55 | thin-cut | no | 50.92 | 2.475 |
+| 55 | thin-cut | yes | 61.16 | 3.749 |
+| 56 | other (strip) | no | 70.35 | 1.855 |
+| 56 | other (strip) | yes | 62.70 | 2.102 |
+| 58 | residue sweep | yes | 60.26 | 2.050 |
+| 58 | residue sweep | yes | 49.58 | 3.451 |
+| 58 | residue sweep | yes | 60.26 | 2.233 |
+| 59 | other (strip) | yes | 72.81 | 4.132 |
+| 60 | other (strip) | yes | 66.05 | 2.597 |
+| 61 | residue sweep | yes | 67.79 | 2.082 |
+| 62 | residue sweep | yes | 61.45 | 3.950 |
+| 63 | residue sweep | no | 88.12 | 1.712 |
+| 63 | residue sweep | yes | 66.01 | 1.175 |
+| 68 | residue sweep | no | 68.43 | 1.161 |
+| 68 | residue sweep | yes | 70.93 | 1.899 |
+| 69 | residue sweep | yes | 253.17 | 2.147 |
+| 69 | residue sweep | yes | 71.99 | 0.286 |
+| 69 | residue sweep | yes | 74.68 | 0.536 |
+| 70 | residue sweep | yes | 246.46 | 1.071 |
+| 70 | residue sweep | yes | 238.47 | 2.397 |
+| 70 | residue sweep | yes | 43.43 | 0.401 |
+| 71 | residue sweep | yes | 246.46 | 0.951 |
+| 71 | residue sweep | yes | 243.56 | 1.284 |
+| 71 | residue sweep | yes | 70.23 | 0.000 |
+| 71 | residue sweep | yes | 256.00 | 0.000 |
+| 71 | residue sweep | yes | 132.44 | 0.000 |
+
+Andy at 60 m, 14 hops, 39.915 BCY on the later runs.
+
+| Step | Count | Later BCY | Showed yes | Showed no |
+|---|---|---|---|---|
+| other (strip) | 10 | 32.952 | 7 | 3 |
+| residue sweep | 2 | 5.342 | 2 | 0 |
+| thin-cut | 1 | 1.333 | 1 | 0 |
+| flow ribbon | 1 | 0.288 | 1 | 0 |
+
+| Route | Step | Showed | Hop m | Later BCY |
+|---|---|---|---|---|
+| 3 | other (strip) | yes | 69.75 | 5.355 |
+| 41 | other (strip) | yes | 69.38 | 2.595 |
+| 41 | other (strip) | yes | 65.20 | 1.071 |
+| 42 | other (strip) | yes | 67.74 | 0.536 |
+| 42 | other (strip) | yes | 74.30 | 10.171 |
+| 48 | other (strip) | no | 69.01 | 0.854 |
+| 51 | other (strip) | no | 67.52 | 1.906 |
+| 52 | other (strip) | yes | 69.99 | 1.738 |
+| 54 | flow ribbon | yes | 86.95 | 0.288 |
+| 56 | thin-cut | yes | 103.62 | 1.333 |
+| 57 | other (strip) | yes | 69.75 | 4.376 |
+| 62 | other (strip) | no | 67.79 | 4.352 |
+| 63 | residue sweep | yes | 68.46 | 2.127 |
+| 67 | residue sweep | yes | 70.06 | 3.215 |
+
+Intermediate at 30 m, 26 hops, 58.613 BCY on the later runs.
+
+| Step | Count | Later BCY | Showed yes | Showed no |
+|---|---|---|---|---|
+| other (strip) | 14 | 31.506 | 11 | 3 |
+| residue sweep | 7 | 15.102 | 2 | 5 |
+| thin-cut | 5 | 12.005 | 4 | 1 |
+
+| Route | Step | Showed | Hop m | Later BCY |
+|---|---|---|---|---|
+| 45 | thin-cut | yes | 46.48 | 3.098 |
+| 48 | other (strip) | yes | 44.74 | 2.925 |
+| 50 | other (strip) | yes | 44.31 | 4.327 |
+| 51 | thin-cut | yes | 36.41 | 1.607 |
+| 51 | thin-cut | yes | 45.08 | 1.488 |
+| 52 | other (strip) | yes | 56.52 | 4.456 |
+| 53 | other (strip) | yes | 57.62 | 2.127 |
+| 53 | other (strip) | yes | 40.01 | 2.965 |
+| 54 | other (strip) | yes | 52.08 | 1.607 |
+| 54 | other (strip) | yes | 36.27 | 1.607 |
+| 54 | other (strip) | yes | 34.91 | 2.498 |
+| 55 | other (strip) | no | 36.24 | 1.089 |
+| 55 | other (strip) | yes | 40.93 | 0.908 |
+| 58 | thin-cut | yes | 47.55 | 4.112 |
+| 58 | thin-cut | no | 41.85 | 1.700 |
+| 60 | other (strip) | no | 41.97 | 2.906 |
+| 61 | other (strip) | yes | 47.68 | 1.905 |
+| 61 | other (strip) | no | 52.34 | 0.951 |
+| 63 | residue sweep | no | 40.96 | 2.142 |
+| 64 | other (strip) | yes | 47.55 | 1.235 |
+| 70 | residue sweep | no | 46.06 | 1.899 |
+| 71 | residue sweep | no | 44.91 | 2.613 |
+| 72 | residue sweep | no | 43.39 | 2.368 |
+| 73 | residue sweep | no | 41.97 | 1.854 |
+| 74 | residue sweep | yes | 44.74 | 1.839 |
+| 77 | residue sweep | yes | 203.04 | 2.387 |
+
+Intermediate at 60 m, 2 hops, 13.292 BCY on the later runs. Both are flow ribbon and both showed.
+
+| Route | Step | Showed | Hop m | Later BCY |
+|---|---|---|---|---|
+| 5 | flow ribbon | yes | 65.69 | 9.172 |
+| 17 | flow ribbon | yes | 64.11 | 4.120 |
+
+The long residue hops on Andy at 30 m (routes 69, 70, and 71, 238 m to 256 m) are on the cells the residue sweep committed, and the coverage plan of those cells has the run. The flow price runs on the ribbon before the volume match, and the residue haul is built later. The published list is the one whole_plan sequences.
+
+## Acceptance checks
+- Haul split reverted: PASS. Andy at 30 m has 71 hauls, against 75 with the cap off. The over-cap runs were not given their own hauls.
+- Cap holds on the published gaps: FAIL. Counts are in the sweep table. Andy at 30 m has 41 gaps over the cap, longest 256.003 m.
+- Unrecorded cut on a capped run is within the cap-off sum plus 10 BCY: FAIL on Andy at 30 m (57.684 against 43.242 + 10). PASS on Andy at 60 m (24.731) and Andy at 100 m (36.335). PASS on Intermediate at 30 m (30.390 against 38.497 + 10) and Intermediate at 60 m (38.652).
+- Finish fingerprints: PASS. All four match the table.
+- Cap off matches the T08c cap-off plans: PASS. Andy `d9750be4…`, Intermediate `332ddf19…`.
+- Pre-existing failures did not grow: PASS. The same 4.
+- Intermediate preset left at 30 m: PASS. `INTERMEDIATE_BLADE_UP_M` is 30. Not edited.
+- Processes closed: PASS.
+
+## Anything outside the brief
+The measurement records the step that last wrote the cut cells, and whether the coverage plan of those cells had the later run. It is written into `measurement.txt` under `Missed folds`. It does not change which cells are kept. Cap off records the step name and does not plan.
+
+## Questions / concerns for the architect
+The decline sites do not see the cell list whole_plan sequences. On Andy at 30 m, 20 of the 41 over-cap hops are on residue-sweep hauls, and 18 of those 20 are runs the coverage plan of that haul already has. Fourteen more appear when the strip removes cells a later sweep owns. The flow ribbon itself accounts for one hop on Andy at 60 m and both hops on Intermediate at 60 m. I did not add a place that prices the list after the strip or after the residue sweep.
+
+`pieces_declined` counts every refused run on every probe. Andy at 30 m records 13873 declines and publishes 71 hauls.
+
+`showed no` (9 of 41 on Andy at 30 m, 3 of 14 on Andy at 60 m, 9 of 26 on Intermediate at 30 m) means a fresh plan of the cells that step wrote does not start the later run on the cell whole_plan started. The hop is still in the published guidance. I did not change the sequencer to chase those.
+
+## Output locations
+- `output/profiles/T08e/shop2-finish`, `area-b-finish`, `area-c-finish`, `cross-road-finish`
+- `output/profiles/T08e/area-c-andy-cap-0`, `-30`, `-60`, `-100`, `-150`, `-200`
+- `output/profiles/T08e/area-c-intermediate-cap-0`, `-30`, `-60`, `-100`, `-150`, `-200`
+- `output/profiles/T08e-fold/` is the same 30 m and 60 m plans with the strip label spelled out. Fingerprints match the sweep.
+
+## Commit
+Branch `profiles`. Hash recorded after this section is committed.
+
+## Processes
+No `testhost`, `ProfileReport`, or `dotnet` process was left running after the suite, the sweep, and the Finish baselines.

@@ -227,6 +227,11 @@ namespace ProfileReport
             Text.AppendLine("marked_hauls=" + MarkedHauls.ToString(CultureInfo.InvariantCulture));
             Text.AppendLine("notes=" + Notes.Count.ToString(CultureInfo.InvariantCulture));
             Text.AppendLine("published_gaps=" + Gaps.Count.ToString(CultureInfo.InvariantCulture));
+            Double CapM = (Result.Options != null) ? Result.Options.MaxBladeUpTransitM : 0.0;
+            Double OverLimitM = CapM * 1.05;
+            List<String> FoldLines = new List<String>();
+            Dictionary<String, (Int32 Count, Double Bcy)> FoldByStep =
+                new Dictionary<String, (Int32 Count, Double Bcy)>();
             foreach (Gap Gap in Gaps)
             {
                 Int32 Found = -1;
@@ -259,6 +264,11 @@ namespace ProfileReport
                         Gap.Metres,
                         Gap.StraightM,
                         Gap.Phases));
+                    if ((CapM > 0.0) && (Gap.Metres > OverLimitM))
+                    {
+                        NoteFold(FoldLines, FoldByStep, Gap.Route, "unmatched", "not-recorded", Gap.Metres, 0.0);
+                    }
+
                     continue;
                 }
 
@@ -294,12 +304,73 @@ namespace ProfileReport
                     Gap.Phases,
                     Gap.FromX,
                     Gap.FromY));
+                if ((CapM > 0.0) && (Gap.Metres > OverLimitM))
+                {
+                    String Showed = Matched.PlanRecorded
+                        ? (Matched.PlanShowedRun ? "yes" : "no")
+                        : "not-recorded";
+                    String Step = String.IsNullOrEmpty(Matched.AssemblyStep)
+                        ? "unspecified"
+                        : Matched.AssemblyStep;
+                    NoteFold(FoldLines, FoldByStep, Gap.Route, Step, Showed, Gap.Metres, Matched.LaterRunBcy);
+                }
             }
 
             Text.AppendLine("inter=" + Inter.ToString(CultureInfo.InvariantCulture));
             Text.AppendLine("intra=" + Intra.ToString(CultureInfo.InvariantCulture));
             Text.AppendLine("unmarked=" + UnmarkedKind.ToString(CultureInfo.InvariantCulture));
             Text.AppendLine("unmatched=" + Unmatched.ToString(CultureInfo.InvariantCulture));
+            Text.AppendLine("Missed folds");
+            Text.AppendLine("cap_m=" + CapM.ToString("0.###", CultureInfo.InvariantCulture));
+            Text.AppendLine("over=" + FoldLines.Count.ToString(CultureInfo.InvariantCulture));
+            foreach (String Line in FoldLines)
+            {
+                Text.AppendLine(Line);
+            }
+
+            foreach (KeyValuePair<String, (Int32 Count, Double Bcy)> Entry in FoldByStep)
+            {
+                Text.AppendLine(String.Format(
+                    CultureInfo.InvariantCulture,
+                    "  step {0} count {1} later_bcy {2:F3}",
+                    Entry.Key,
+                    Entry.Value.Count,
+                    Entry.Value.Bcy));
+            }
+        }
+
+        /// <summary>
+        /// Records one published hop that is still longer than the cap, and adds it to the step tally.
+        /// </summary>
+        /// <param name="Lines">One line per hop, in the order the gaps were matched.</param>
+        /// <param name="ByStep">Count and later-run bank cubic yards for each planner step.</param>
+        /// <param name="Route">Route number of the hop.</param>
+        /// <param name="Step">Planner step that wrote the cut cells.</param>
+        /// <param name="Showed">Whether the coverage plan of those cells had the later run.</param>
+        /// <param name="HopM">Driven length of the hop, in metres.</param>
+        /// <param name="LaterBcy">Bank cubic yards of the later run.</param>
+        private static void NoteFold
+            (
+            List<String> Lines,
+            Dictionary<String, (Int32 Count, Double Bcy)> ByStep,
+            Int32 Route,
+            String Step,
+            String Showed,
+            Double HopM,
+            Double LaterBcy
+            )
+        {
+            Lines.Add(String.Format(
+                CultureInfo.InvariantCulture,
+                "  route {0} step {1} showed {2} hop {3:F2} m later_bcy {4:F3}",
+                Route,
+                Step,
+                Showed,
+                HopM,
+                LaterBcy));
+            (Int32 Count, Double Bcy) Have = (0, 0.0);
+            ByStep.TryGetValue(Step, out Have);
+            ByStep[Step] = (Have.Count + 1, Have.Bcy + LaterBcy);
         }
 
         /// <summary>

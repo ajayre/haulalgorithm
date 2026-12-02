@@ -719,6 +719,7 @@ namespace HaulBuilder
             Trip.StackedLifts = true;
             // The cells are an area, not a ribbon. A ribbon mark would collapse them into one stroke.
             Trip.RibbonOrder = false;
+            BladeUpCap.NoteCutAssembly(Trip, Grid, "cluster");
             Trip.StripLoadTimeS = Haul.LoadSeconds;
             Trip.StripSpreadTimeS = Haul.SpreadSeconds;
             Trip.StripLoadDistanceM = Haul.LoadDistanceM;

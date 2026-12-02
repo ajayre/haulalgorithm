@@ -174,8 +174,6 @@ namespace HaulBuilder
         /// <param name="MinimumRadiusM">Tightest blade-down radius, in metres.</param>
         /// <param name="Grid">Field grid.</param>
         /// <param name="Obstacles">Exclusion obstacles.</param>
-        /// <param name="BladeUpM">Blade-up already accepted on this bowl, in metres. Increased when the lane is taken and the cap is on.</param>
-        /// <param name="CountDecline">True when a refusal is counted. A volume probe passes false.</param>
         /// <param name="LandBx">Column of the cell the turn lands on.</param>
         /// <param name="LandBy">Row of the cell the turn lands on.</param>
         /// <returns>True when the walk should continue on the next lane.</returns>
@@ -198,8 +196,6 @@ namespace HaulBuilder
             Double MinimumRadiusM,
             Grid Grid,
             ObstacleField Obstacles,
-            ref Double BladeUpM,
-            Boolean CountDecline,
             out Int32 LandBx,
             out Int32 LandBy
             )
@@ -281,31 +277,8 @@ namespace HaulBuilder
                 return false;
             }
 
-            // The cap is the path the tractor drives onto the next lane, lineups included.
-            // A straight cell hop is shorter than that path. Zero skips this and the turn is unchanged.
-            if (SmallLoadRules.MaxBladeUpTransitM > 0.0)
-            {
-                Double FromX = Grid.MinX + (X * Grid.GridSizeM);
-                Double FromY = Grid.MinY + (Y * Grid.GridSizeM);
-                (Double X, Double Y) Landing = Grid.CellCenterXy(LandBx, LandBy);
-                Double GapM = BladeUpCap.DrivenMetres(
-                    Grid,
-                    FromX,
-                    FromY,
-                    Hx,
-                    Hy,
-                    Landing.X,
-                    Landing.Y,
-                    -Hx,
-                    -Hy);
-                if (!BladeUpCap.Allows(BladeUpM, GapM, CountDecline))
-                {
-                    return false;
-                }
-
-                BladeUpM += GapM;
-            }
-
+            // A fold inside this piece is priced later, from the runs whole_plan will cut.
+            // Refusing the turn here would use a second estimate of a hop that may not be a run.
             // The new lane is driven back the way we came, so the return check
             // must start here or the reverse heading ends the ribbon at once.
             LaneChanges += 1;

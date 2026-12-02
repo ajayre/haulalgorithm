@@ -448,6 +448,9 @@ namespace ProfileReport
             Summary.BladeUpMaxM = Result.BladeUpMaxM;
             Summary.BladeUpHaulMaxM = Result.BladeUpHaulMaxM;
             Summary.PiecesDeclined = Result.PiecesDeclinedByCap;
+            Summary.UnrecordedCutBcy = Result.UnrecordedCutBcy;
+            Summary.UnrecordedFillBcy = Result.UnrecordedFillBcy;
+            Summary.GuidedCutBcy = Result.GuidedCutBcy;
             Summary.UnpublishedHauls = Result.UnpublishedHaulCount;
             Summary.UnpublishedBcy = Result.UnpublishedLoadBcy;
             Summary.SweepHauls = Result.ResidueSweepHaulCount;
@@ -674,6 +677,13 @@ namespace ProfileReport
                 ? Summary.CutBcy / Summary.DeterministicHours
                 : 0.0;
             Stats.AppendLine("cut_bcy_per_det_hour=" + PerHour.ToString("0.000", CultureInfo.InvariantCulture));
+            Stats.AppendLine("unrecorded_cut_bcy=" + Summary.UnrecordedCutBcy.ToString("0.000", CultureInfo.InvariantCulture));
+            Stats.AppendLine("unrecorded_fill_bcy=" + Summary.UnrecordedFillBcy.ToString("0.000", CultureInfo.InvariantCulture));
+            Stats.AppendLine("guided_cut_bcy=" + Summary.GuidedCutBcy.ToString("0.000", CultureInfo.InvariantCulture));
+            Double GuidedPerHour = Summary.DeterministicHours > 0.0
+                ? Summary.GuidedCutBcy / Summary.DeterministicHours
+                : 0.0;
+            Stats.AppendLine("guided_cut_bcy_per_det_hour=" + GuidedPerHour.ToString("0.000", CultureInfo.InvariantCulture));
             Stats.AppendLine("unpublished_hauls=" + Summary.UnpublishedHauls.ToString(CultureInfo.InvariantCulture));
             Stats.AppendLine("unpublished_bcy=" + Summary.UnpublishedBcy.ToString("0.000", CultureInfo.InvariantCulture));
             Stats.AppendLine("sweep_hauls=" + Summary.SweepHauls.ToString(CultureInfo.InvariantCulture));
@@ -1237,6 +1247,15 @@ namespace ProfileReport
 
         /// <summary>Gets or sets pieces the cap left for another haul.</summary>
         public Int32 PiecesDeclined { get; set; }
+
+        /// <summary>Gets or sets unrecorded cut summed over every whole_plan block, in bank cubic yards.</summary>
+        public Double UnrecordedCutBcy { get; set; }
+
+        /// <summary>Gets or sets unrecorded fill summed over every whole_plan block, in bank cubic yards.</summary>
+        public Double UnrecordedFillBcy { get; set; }
+
+        /// <summary>Gets or sets the cut guidance drove, summed over every whole_plan block, in bank cubic yards.</summary>
+        public Double GuidedCutBcy { get; set; }
 
         /// <summary>Gets or sets hauls the floor left unpublished.</summary>
         public Int32 UnpublishedHauls { get; set; }

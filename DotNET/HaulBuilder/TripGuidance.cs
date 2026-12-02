@@ -1543,6 +1543,7 @@ namespace HaulBuilder
                 ChosenFills,
                 BowlCapacityM3,
                 RadiusM,
+                Grid,
                 out MergedPasses,
                 out MergedOrigin,
                 out MergedNow,
@@ -6476,6 +6477,7 @@ namespace HaulBuilder
         /// <param name="Fills">Chosen spread lanes. The fragment the route must pass.</param>
         /// <param name="BowlCapacityM3">Scraper bowl, cubic metres.</param>
         /// <param name="RadiusM">Turning radius.</param>
+        /// <param name="Grid">Field the measurement plan is drawn on. The merge does not read it for a decision.</param>
         /// <param name="NextPasses">Trips after the merge and the drops.</param>
         /// <param name="NextOrigin">Original index of each remaining trip.</param>
         /// <param name="Merged">How many trips were merged.</param>
@@ -6490,6 +6492,7 @@ namespace HaulBuilder
             List<WorkLane>[] Fills,
             Double BowlCapacityM3,
             Double RadiusM,
+            Grid Grid,
             out List<Pass> NextPasses,
             out Int32[] NextOrigin,
             out Int32 Merged,
@@ -6552,7 +6555,7 @@ namespace HaulBuilder
                     Source, Working, Removed, Courses, Cuts, Fills, RadiusM, BowlBcy);
                 if (Target >= 0)
                 {
-                    Working[Target] = CombinePasses(Working[Target], Working[Source]);
+                    Working[Target] = CombinePasses(Working[Target], Working[Source], Grid);
                     Removed[Source] = true;
                     Merged += 1;
                 }
@@ -7510,7 +7513,6 @@ namespace HaulBuilder
                     List<((Int32 Bx, Int32 By) Cell, Double DepthM)> PreviousCells = CutPieces[Seed].Cells;
                     CutPieceCounts.Add(CutPieces[Seed].Cells.Count);
                     TakePiece(CutPieces, Seed, TripCuts, ref Load, ref LastX, ref LastY);
-                    Double UsedBladeUpM = 0.0;
                     while ((CutPieces.Count > 0) && (Load < (BowlM3 - 1e-6)))
                     {
                         Int32 Next = NearestPiece(CutPieces, LastX, LastY);
@@ -7520,19 +7522,14 @@ namespace HaulBuilder
                         }
 
                         // Off skips this, so the next piece is taken exactly as it is today.
-                        // The cap is the driven hop, not the straight line between centroids.
-                        if (SmallLoadRules.MaxBladeUpTransitM > 0.0)
-                        {
-                            Double GapM = BladeUpCap.DrivenBetweenCells(
+                        // Every run of the piece has to fit, not only the hop onto its first cell.
+                        if ((SmallLoadRules.MaxBladeUpTransitM > 0.0)
+                            && !BladeUpCap.CandidateRunsFit(
                                 Grid,
                                 PreviousCells,
-                                CutPieces[Next].Cells);
-                            if (!BladeUpCap.Allows(UsedBladeUpM, GapM))
-                            {
-                                break;
-                            }
-
-                            UsedBladeUpM += GapM;
+                                CutPieces[Next].Cells))
+                        {
+                            break;
                         }
 
                         PreviousCells = CutPieces[Next].Cells;
@@ -7581,6 +7578,41 @@ namespace HaulBuilder
                     break;
                 }
 
+                // The fill anchor is known, so this is the plan whole_plan will make.
+                // A later run over the cap goes back into the pool and starts another haul.
+                if ((SmallLoadRules.MaxBladeUpTransitM > 0.0) && (TripCuts.Count > 0))
+                {
+                    (Double X, Double Y)? OrientEnd = null;
+                    if (TripFills.Count > 0)
+                    {
+                        OrientEnd = Grid.CellCenterXy(TripFills[0].Cell.Bx, TripFills[0].Cell.By);
+                    }
+
+                    BladeUpCap.RunSplit Split = BladeUpCap.SplitFirstPiece(
+                        Grid, TripCuts, false, OrientEnd);
+                    if (Split.Declined.Count > 0)
+                    {
+                        CutPieces.Add(PieceFromCells(Split.Declined, Grid));
+                        TripCuts.Clear();
+                        TripCuts.AddRange(Split.Kept);
+                        Load = BankVolumeM3(Split.Kept, Grid);
+                        ReturnFillAbove(TripFills, FillPieces, Load, ref Placed, Grid);
+                        CutPieceCounts.Clear();
+                        if (TripCuts.Count > 0)
+                        {
+                            CutPieceCounts.Add(TripCuts.Count);
+                        }
+
+                        // The returned cells still have to be packed. The guard counted the old list.
+                        Guard += 1;
+                    }
+                }
+
+                if ((TripCuts.Count == 0) && (TripFills.Count == 0))
+                {
+                    break;
+                }
+
                 Double Moved = (TripCuts.Count > 0) ? Load : Placed;
                 (Double X, Double Y) CutStart = (0.0, 0.0);
                 (Double X, Double Y) CutEnd = (0.0, 0.0);
@@ -7614,6 +7646,7 @@ namespace HaulBuilder
                 Trip.StackedLifts = true;
                 // The lane builder retitles the cells, so a jump is not blade-down.
                 Trip.RibbonOrder = false;
+                BladeUpCap.NoteCutAssembly(Trip, Grid, "other (correcting sweep)");
                 Trips.Add(Trip);
                 CursorX = LastX;
                 CursorY = LastY;
@@ -7621,6 +7654,91 @@ namespace HaulBuilder
             }
 
             return Trips;
+        }
+
+        /// <summary>
+        /// One pool piece whose volume is the bank volume of the cells.
+        /// </summary>
+        /// <param name="Cells">Cells to put back. Copied.</param>
+        /// <param name="Grid">Field grid.</param>
+        /// <returns>The piece.</returns>
+        private static PoolPiece PieceFromCells
+            (
+            List<((Int32 Bx, Int32 By) Cell, Double DepthM)> Cells,
+            Grid Grid
+            )
+        {
+            Double SumX = 0.0;
+            Double SumY = 0.0;
+            List<((Int32 Bx, Int32 By) Cell, Double DepthM)> Copy =
+                new List<((Int32 Bx, Int32 By) Cell, Double DepthM)>(Cells);
+            foreach (((Int32 Bx, Int32 By) Cell, Double DepthM) Entry in Copy)
+            {
+                (Double X, Double Y) Center = Grid.CellCenterXy(Entry.Cell.Bx, Entry.Cell.By);
+                SumX += Center.X;
+                SumY += Center.Y;
+            }
+
+            Double Count = Copy.Count;
+            Double XCentroid = Count > 0.0 ? SumX / Count : 0.0;
+            Double YCentroid = Count > 0.0 ? SumY / Count : 0.0;
+            return new PoolPiece(Copy, XCentroid, YCentroid, BankVolumeM3(Copy, Grid));
+        }
+
+        /// <summary>
+        /// Bank volume of a cell list, in cubic metres.
+        /// </summary>
+        /// <param name="Cells">Cells and depths.</param>
+        /// <param name="Grid">Field grid. Area converts depth to volume.</param>
+        /// <returns>Cubic metres.</returns>
+        private static Double BankVolumeM3
+            (
+            List<((Int32 Bx, Int32 By) Cell, Double DepthM)> Cells,
+            Grid Grid
+            )
+        {
+            Double Volume = 0.0;
+            foreach (((Int32 Bx, Int32 By) Cell, Double DepthM) Entry in Cells)
+            {
+                Volume += Math.Abs(Entry.DepthM) * Grid.AreaM2;
+            }
+
+            return Volume;
+        }
+
+        /// <summary>
+        /// Gives fill back until the placed volume is no greater than the cut that was kept.
+        /// The cells stay in the pool for a later haul.
+        /// </summary>
+        /// <param name="TripFills">Fill cells on this haul. Trimmed from the end.</param>
+        /// <param name="FillPieces">Pool the trimmed cells return to.</param>
+        /// <param name="KeepM3">Cut volume that was kept, in cubic metres.</param>
+        /// <param name="PlacedM3">Fill volume currently on the haul. Updated.</param>
+        /// <param name="Grid">Field grid.</param>
+        private static void ReturnFillAbove
+            (
+            List<((Int32 Bx, Int32 By) Cell, Double DepthM)> TripFills,
+            List<PoolPiece> FillPieces,
+            Double KeepM3,
+            ref Double PlacedM3,
+            Grid Grid
+            )
+        {
+            List<((Int32 Bx, Int32 By) Cell, Double DepthM)> Returned =
+                new List<((Int32 Bx, Int32 By) Cell, Double DepthM)>();
+            while ((TripFills.Count > 0) && (PlacedM3 > (KeepM3 + 1e-6)))
+            {
+                Int32 Last = TripFills.Count - 1;
+                ((Int32 Bx, Int32 By) Cell, Double DepthM) Entry = TripFills[Last];
+                TripFills.RemoveAt(Last);
+                PlacedM3 -= Math.Abs(Entry.DepthM) * Grid.AreaM2;
+                Returned.Add(Entry);
+            }
+
+            if (Returned.Count > 0)
+            {
+                FillPieces.Add(PieceFromCells(Returned, Grid));
+            }
         }
 
         /// <summary>
@@ -8104,11 +8222,13 @@ namespace HaulBuilder
         /// </summary>
         /// <param name="Target">The trip that keeps its place in the list.</param>
         /// <param name="Source">The trip whose cells move.</param>
+        /// <param name="Grid">Field the measurement plan is drawn on. The cells are not changed.</param>
         /// <returns>The combined pass.</returns>
         private static Pass CombinePasses
             (
             Pass Target,
-            Pass Source
+            Pass Source,
+            Grid Grid
             )
         {
             List<((Int32 Bx, Int32 By) Cell, Double DepthM)> Cuts =
@@ -8130,6 +8250,7 @@ namespace HaulBuilder
             Combined.StackedLifts = true;
             // Ribbon order would draw the jump between the two lines with the blade down.
             Combined.RibbonOrder = false;
+            BladeUpCap.NoteCutAssembly(Combined, Grid, "other (correcting merge)");
             return Combined;
         }
 

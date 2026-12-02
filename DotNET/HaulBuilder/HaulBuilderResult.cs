@@ -148,6 +148,21 @@ namespace HaulBuilder
         public Int32 BladeUpGapsOverCap { get; set; }
 
         /// <summary>
+        /// Gets or sets unrecorded cut summed over every whole_plan block, in bank cubic yards.
+        /// </summary>
+        public Double UnrecordedCutBcy { get; set; }
+
+        /// <summary>
+        /// Gets or sets unrecorded fill summed over every whole_plan block, in bank cubic yards.
+        /// </summary>
+        public Double UnrecordedFillBcy { get; set; }
+
+        /// <summary>
+        /// Gets or sets the cut guidance drove, summed over every whole_plan block, in bank cubic yards.
+        /// </summary>
+        public Double GuidedCutBcy { get; set; }
+
+        /// <summary>
         /// Gets or sets resolved engine options used for this run.
         /// </summary>
         public HaulBuilderOptions? Options { get; set; }

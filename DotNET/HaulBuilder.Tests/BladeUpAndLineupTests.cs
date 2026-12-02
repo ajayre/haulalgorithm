@@ -179,6 +179,60 @@ namespace HaulBuilder.Tests
         }
 
         /// <summary>
+        /// The first run of a piece is kept. A later run whose lifecycle hop is over the cap
+        /// is returned to the grid. A cap of zero, and a cap the hop fits, keep both runs.
+        /// </summary>
+        [Fact]
+        public void SplitFirstPiece_KeepsTheFirstRun_AndLeavesTheFarRun
+            (
+            )
+        {
+            // Eighty metres between the strips. The lineups do not close that, so the hop is over 30 m.
+            Grid Field = MakeGrid(200);
+            List<((Int32 Bx, Int32 By) Cell, Double DepthM)> Cells =
+                new List<((Int32 Bx, Int32 By) Cell, Double DepthM)>();
+            for (Int32 X = 20; X <= 35; X += 1)
+            {
+                Cells.Add(((X, 40), 0.10));
+            }
+
+            for (Int32 X = 120; X <= 135; X += 1)
+            {
+                Cells.Add(((X, 40), 0.10));
+            }
+
+            HaulBuilderOptions Off = new HaulBuilderOptions();
+            using (SmallLoadRules.Push(Off))
+            {
+                BladeUpCap.RunSplit Open = BladeUpCap.SplitFirstPiece(Field, Cells, true, null);
+                Assert.Equal(Cells.Count, Open.Kept.Count);
+                Assert.Empty(Open.Declined);
+                Assert.Equal(0, SmallLoadRules.PiecesDeclined);
+            }
+
+            HaulBuilderOptions On = new HaulBuilderOptions();
+            On.MaxBladeUpTransitM = 30.0;
+            using (SmallLoadRules.Push(On))
+            {
+                BladeUpCap.RunSplit Capped = BladeUpCap.SplitFirstPiece(Field, Cells, true, null);
+                Assert.Contains(Capped.Kept, Entry => (Entry.Cell.Bx == 20) && (Entry.Cell.By == 40));
+                Assert.DoesNotContain(Capped.Kept, Entry => Entry.Cell.Bx == 120);
+                Assert.Contains(Capped.Declined, Entry => Entry.Cell.Bx == 120);
+                Assert.True(SmallLoadRules.PiecesDeclined > 0);
+            }
+
+            HaulBuilderOptions Wide = new HaulBuilderOptions();
+            Wide.MaxBladeUpTransitM = 500.0;
+            using (SmallLoadRules.Push(Wide))
+            {
+                BladeUpCap.RunSplit Both = BladeUpCap.SplitFirstPiece(Field, Cells, true, null);
+                Assert.Equal(Cells.Count, Both.Kept.Count);
+                Assert.Empty(Both.Declined);
+                Assert.Equal(0, SmallLoadRules.PiecesDeclined);
+            }
+        }
+
+        /// <summary>
         /// A short same-direction hop still drives the equipment-length lineups.
         /// Those lineups make the hop longer than a 30 m cap. Join1m does not.
         /// </summary>

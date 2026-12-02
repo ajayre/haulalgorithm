@@ -773,6 +773,29 @@ namespace HaulBuilder
                 // picks up soil beside its upstream end when that soil still
                 // drains through this same mouth.
                 Double CutBcy = Cut.Sum(Entry => Entry.DepthM * Ledger.CutBcyPerDepthM);
+                // The first run of this ribbon is the haul. A later run whose hop
+                // is over the cap goes back on the grid, so the fill matches what is kept.
+                RunSequencer.SequencedRun? JoinTo = null;
+                if (SmallLoadRules.MaxBladeUpTransitM > 0.0)
+                {
+                    BladeUpCap.RunSplit First = BladeUpCap.SplitFirstPiece(Grid, Cut, true, null);
+                    if (First.Declined.Count > 0)
+                    {
+                        Refund(First.Declined, CutLeft);
+                        Cut.Clear();
+                        Cut.AddRange(First.Kept);
+                        CutBcy = Cut.Sum(Entry => Entry.DepthM * Ledger.CutBcyPerDepthM);
+                    }
+
+                    JoinTo = First.First;
+                }
+
+                if (Cut.Count == 0)
+                {
+                    Blocked.Add(Seed.Value);
+                    continue;
+                }
+
                 List<Int32> CutPieceCounts = new List<Int32>();
                 if (BowlIsShort(CutBcy, MaximumLoadBcy))
                 {
@@ -792,7 +815,8 @@ namespace HaulBuilder
                         FieldEdge,
                         MinimumRadiusM,
                         FlowSlack,
-                        ref CutBladeUpM);
+                        ref CutBladeUpM,
+                        ref JoinTo);
                 }
                 if ((Phase == 0) && BowlIsShort(CutBcy, MaximumLoadBcy))
                 {
@@ -909,6 +933,8 @@ namespace HaulBuilder
                 }
 
                 Pass.MarkCutPieces(CutPieceCounts);
+                // The committed list, after the volume match. The price ran on the list before that match.
+                BladeUpCap.NoteCutAssembly(Pass, Grid, "flow ribbon");
                 Pass.StackedLifts = CellsRepeat(Cut) || CellsRepeat(Fill);
                 Pass.CutHeadingDeg = Flow.DirectionDeg(CutEnd.Bx, CutEnd.By);
                 Pass.FillHeadingDeg = Flow.DirectionDeg(Fill[0].Cell.Bx, Fill[0].Cell.By);
@@ -1284,6 +1310,10 @@ namespace HaulBuilder
         /// Fraction of the arrow a step may leave. Zero follows the arrow.
         /// </param>
         /// <param name="BladeUpM">Blade-up already accepted on this bowl. Increased when a strip is kept and the cap is on.</param>
+        /// <param name="JoinTo">
+        /// Prepared first run of the haul a new strip has to reach. Updated when a strip is prepended.
+        /// Null when the cap is off.
+        /// </param>
         /// <returns>The cut volume after the extra strips.</returns>
         private static Double TopUpCut
             (
@@ -1302,7 +1332,8 @@ namespace HaulBuilder
             Boolean[,] FieldEdge,
             Double MinimumRadiusM,
             Double FlowSlack,
-            ref Double BladeUpM
+            ref Double BladeUpM,
+            ref RunSequencer.SequencedRun? JoinTo
             )
         {
             if (Cut.Count == 0) return 0.0;
@@ -1378,19 +1409,45 @@ namespace HaulBuilder
                     continue;
                 }
 
-                // The strip's own lane changes were already declined inside Grow.
-                // This hop is the driven path from the end of the strip onto the ribbon.
+                // The strip is driven first. Every run of it, and the hop onto the ribbon,
+                // has to fit the cap. A run that does not is put back for another haul.
                 if (SmallLoadRules.MaxBladeUpTransitM > 0.0)
                 {
-                    Double GapM = BladeUpCap.DrivenBetweenCells(Grid, Extra, Cut);
-                    if (!BladeUpCap.Allows(BladeUpM, GapM))
+                    if (JoinTo == null)
                     {
-                        Refund(Extra, CutLeft);
-                        Taken.Add(Seed.Value);
-                        continue;
-                    }
+                        Double GapM = BladeUpCap.DrivenBetweenCells(Grid, Extra, Cut);
+                        if (!BladeUpCap.Allows(BladeUpM, GapM))
+                        {
+                            Refund(Extra, CutLeft);
+                            Taken.Add(Seed.Value);
+                            continue;
+                        }
 
-                    BladeUpM += GapM;
+                        BladeUpM += GapM;
+                    }
+                    else
+                    {
+                        BladeUpCap.RunSplit Prefix = BladeUpCap.PrefixThatJoins(Grid, Extra, JoinTo);
+                        if (Prefix.Kept.Count == 0)
+                        {
+                            Refund(Extra, CutLeft);
+                            Taken.Add(Seed.Value);
+                            continue;
+                        }
+
+                        if (Prefix.Declined.Count > 0)
+                        {
+                            Refund(Prefix.Declined, CutLeft);
+                        }
+
+                        Extra.Clear();
+                        Extra.AddRange(Prefix.Kept);
+                        if (Prefix.First != null)
+                        {
+                            // The next strip is prepended in front of this one, so it has to reach this run.
+                            JoinTo = Prefix.First;
+                        }
+                    }
                 }
 
                 Cut.InsertRange(0, Extra);
@@ -2036,8 +2093,6 @@ namespace HaulBuilder
             Double OriginX = Seed.Bx + 0.5;
             Double OriginY = Seed.By + 0.5;
             Int32 LaneChanges = 0;
-            // Lane hops already accepted on this probe. The probe does not count a decline.
-            Double BladeUpM = 0.0;
             for (Int32 Step = 0; Step < MAX_TRACE_STEPS; Step += 1)
             {
                 if (LeftBcy <= VOLUME_TOLERANCE_BCY) break;
@@ -2078,8 +2133,6 @@ namespace HaulBuilder
                         MinimumRadiusM,
                         Grid,
                         Obstacles,
-                        ref BladeUpM,
-                        CountDecline: false,
                         out Int32 LandBx,
                         out Int32 LandBy))
                     {
@@ -3793,8 +3846,6 @@ namespace HaulBuilder
                             MinimumRadiusM,
                             Grid,
                             Obstacles,
-                            ref BladeUpM,
-                            CountDecline: true,
                             out Int32 LandBx,
                             out Int32 LandBy))
                     {

@@ -110,6 +110,9 @@ namespace HaulBuilder
                     {
                         Passes[Index].MarkCutPieces(new List<Int32> { Passes[Index].CutCells.Count });
                     }
+
+                    // The builder stamps every area trip as a cluster. This batch is thin-cut.
+                    Passes[Index].CutAssemblyStep = "thin-cut";
                 }
                 TripsDone += Take;
                 // The same stuck-planner cap as cluster hauling. The batch is already done.

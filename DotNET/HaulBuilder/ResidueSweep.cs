@@ -115,6 +115,8 @@ namespace HaulBuilder
 
                     Pass.SoilSource = RouteSoilSource.Sweep;
                     Pass.Finishing = false;
+                    // The packer built the cells. This sweep is the step that kept them.
+                    BladeUpCap.NoteCutAssembly(Pass, Grid, "residue sweep");
                     Kept.Add(Pass);
                     Accounted.Add(Pass);
                     Added += 1;

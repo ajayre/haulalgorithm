@@ -172,6 +172,72 @@ namespace HaulBuilder
         }
 
         /// <summary>
+        /// Cut the haul list still holds that no whole_plan block drove, summed over every block.
+        /// Zero when no scope is set.
+        /// </summary>
+        internal static Double UnrecordedCutBcy =>
+            Ambient.Value?.UnrecordedCutBcy ?? 0.0;
+
+        /// <summary>
+        /// Fill the haul list still holds that no whole_plan block drove, summed over every block.
+        /// Zero when no scope is set.
+        /// </summary>
+        internal static Double UnrecordedFillBcy =>
+            Ambient.Value?.UnrecordedFillBcy ?? 0.0;
+
+        /// <summary>
+        /// Cut that guidance drove, summed over every whole_plan block, in bank cubic yards.
+        /// Zero when no scope is set.
+        /// </summary>
+        internal static Double GuidedCutBcy =>
+            Ambient.Value?.GuidedCutBcy ?? 0.0;
+
+        /// <summary>
+        /// Adds one whole_plan block's unrecorded cut, unrecorded fill, and driven cut.
+        /// A run with no scope ignores the call.
+        /// </summary>
+        /// <param name="UnrecordedCut">Unrecorded cut in this block, in bank cubic yards.</param>
+        /// <param name="UnrecordedFill">Unrecorded fill in this block, in bank cubic yards.</param>
+        /// <param name="GuidedCut">Cut the block's runs drive, in bank cubic yards.</param>
+        internal static void AddWholePlanVolumes
+            (
+            Double UnrecordedCut,
+            Double UnrecordedFill,
+            Double GuidedCut
+            )
+        {
+            Snapshot? Current = Ambient.Value;
+            if (Current == null)
+            {
+                return;
+            }
+
+            Current.UnrecordedCutBcy += UnrecordedCut;
+            Current.UnrecordedFillBcy += UnrecordedFill;
+            Current.GuidedCutBcy += GuidedCut;
+        }
+
+        /// <summary>
+        /// Replaces the summed driven cut with the cut the published plans actually drive.
+        /// Earlier whole_plan blocks are kept in the unrecorded totals and are not part of this figure.
+        /// A run with no scope ignores the call.
+        /// </summary>
+        /// <param name="GuidedCut">Driven cut of the plans guidance will publish, in bank cubic yards.</param>
+        internal static void SetGuidedCutBcy
+            (
+            Double GuidedCut
+            )
+        {
+            Snapshot? Current = Ambient.Value;
+            if (Current == null)
+            {
+                return;
+            }
+
+            Current.GuidedCutBcy = GuidedCut;
+        }
+
+        /// <summary>
         /// Road tolerance in metres. Zero when this run has no road cells marked.
         /// </summary>
         internal static Double RoadToleranceM =>
@@ -466,6 +532,15 @@ namespace HaulBuilder
 
             /// <summary>Pieces the cap left for another haul.</summary>
             public Int32 PiecesDeclined;
+
+            /// <summary>Unrecorded cut summed over every whole_plan block, in bank cubic yards.</summary>
+            public Double UnrecordedCutBcy;
+
+            /// <summary>Unrecorded fill summed over every whole_plan block, in bank cubic yards.</summary>
+            public Double UnrecordedFillBcy;
+
+            /// <summary>Cut the whole_plan blocks drove, in bank cubic yards.</summary>
+            public Double GuidedCutBcy;
 
             /// <summary>Hauls the guidance repack left unpublished.</summary>
             public Int32 UnpublishedHauls;
