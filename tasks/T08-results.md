@@ -490,7 +490,7 @@ None. The Join1m minimum is 51.219 m because that lineup does not draw the exit 
 - `output/profiles/T08f/shop2-finish`, `area-b-finish`, `area-c-finish`, `cross-road-finish`
 
 ## Commit
-Branch `profiles`. Hash recorded after this section is committed.
+Branch `profiles`. Work commit `56367f6`, message "Turn the Intermediate blade-up cap off, and print the shortest turnaround beside it."
 
 ## Processes
 No `testhost`, `ProfileReport`, or `dotnet` process was left running after the suite and the reference runs.
