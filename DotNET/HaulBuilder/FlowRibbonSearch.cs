@@ -264,6 +264,10 @@ namespace HaulBuilder
             // Cells already inside the grade band are done. A trace must miss them.
             GradeWork.ReleaseFinished(CutLeft);
             GradeWork.ReleaseFinished(FillLeft);
+            // The residual balance check judges this copy, not the ledger. The
+            // ledger still lists land-plane cells the band has already released.
+            Double OpenCutBcy = Sum(CutLeft, Grid) * Ledger.CutBcyPerDepthM;
+            Double OpenFillBcy = Sum(FillLeft, Grid) * Ledger.FillBcyPerDepthM;
             (Double[,] Fx, Double[,] Fy) = Smooth(Flow, Grid);
             ObstacleField Active = Obstacles ?? EMPTY_OBSTACLES;
             List<Pass> Passes = new List<Pass>();
@@ -520,17 +524,51 @@ namespace HaulBuilder
                 .Sum(Entry => Entry.VolumeBcy);
             if (!DeferEdgeWork && !AllowAnyDeferredRemainder)
             {
+                Double CheckedCutBcy = UnmatchedCutBcy;
+                Double CheckedFillBcy = UnmatchedFillBcy;
                 Double ExpectedCutBcy = Math.Max(0.0, Ledger.TotalCutBcy - Ledger.TotalFillBcy);
                 Double ExpectedFillBcy = Math.Max(0.0, Ledger.TotalFillBcy - Ledger.TotalCutBcy);
-                if ((Math.Abs(UnmatchedCutBcy - ExpectedCutBcy) > IMBALANCE_TOLERANCE_BCY)
-                    || (Math.Abs(UnmatchedFillBcy - ExpectedFillBcy) > IMBALANCE_TOLERANCE_BCY))
+                if (GradeWork.BandIsOn)
+                {
+                    // Land-plane cells stay in the ledger and in its deferred list.
+                    // They are not scraper work. The copy this search hauled is the
+                    // open volume after the band release, minus any further cells
+                    // the band released once a remainder fell inside it.
+                    Double LeftCutBcy = Sum(CutLeft, Grid) * Ledger.CutBcyPerDepthM;
+                    Double LeftFillBcy = Sum(FillLeft, Grid) * Ledger.FillBcyPerDepthM;
+                    Double HauledCutBcy = 0.0;
+                    Double HauledFillBcy = 0.0;
+                    for (Int32 PassIndex = 0; PassIndex < Passes.Count; PassIndex += 1)
+                    {
+                        Pass Hauled = Passes[PassIndex];
+                        for (Int32 CellIndex = 0; CellIndex < Hauled.CutCells.Count; CellIndex += 1)
+                        {
+                            HauledCutBcy += Hauled.CutCells[CellIndex].DepthM * Ledger.CutBcyPerDepthM;
+                        }
+
+                        for (Int32 CellIndex = 0; CellIndex < Hauled.FillCells.Count; CellIndex += 1)
+                        {
+                            HauledFillBcy += Hauled.FillCells[CellIndex].DepthM * Ledger.FillBcyPerDepthM;
+                        }
+                    }
+
+                    Double SeenCutBcy = OpenCutBcy - Math.Max(0.0, OpenCutBcy - HauledCutBcy - LeftCutBcy);
+                    Double SeenFillBcy = OpenFillBcy - Math.Max(0.0, OpenFillBcy - HauledFillBcy - LeftFillBcy);
+                    CheckedCutBcy = LeftCutBcy;
+                    CheckedFillBcy = LeftFillBcy;
+                    ExpectedCutBcy = Math.Max(0.0, SeenCutBcy - SeenFillBcy);
+                    ExpectedFillBcy = Math.Max(0.0, SeenFillBcy - SeenCutBcy);
+                }
+
+                if ((Math.Abs(CheckedCutBcy - ExpectedCutBcy) > IMBALANCE_TOLERANCE_BCY)
+                    || (Math.Abs(CheckedFillBcy - ExpectedFillBcy) > IMBALANCE_TOLERANCE_BCY))
                 {
                     throw new InvalidOperationException(
                         String.Format(
                             System.Globalization.CultureInfo.InvariantCulture,
                             "The flow ribbon left work deferred beyond the exact material imbalance. cut={0:F3} fill={1:F3} expectedCut={2:F3} expectedFill={3:F3} passes={4}",
-                            UnmatchedCutBcy,
-                            UnmatchedFillBcy,
+                            CheckedCutBcy,
+                            CheckedFillBcy,
                             ExpectedCutBcy,
                             ExpectedFillBcy,
                             Passes.Count));

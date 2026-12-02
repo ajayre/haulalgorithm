@@ -332,17 +332,12 @@ namespace HaulBuilder
                         if (!AppendTransit(
                             Segments, ref ManualAssistCount, Current.Value, CutEntry,
                             Phase.TransitToNextCut, MinimumRadiusM, SampleSpacingM, Field,
-                            out String FailureReason))
+                            out _))
                         {
-                            if (!RibbonDrive)
-                            {
-                                return Failure(Segments, ManualAssistCount,
-                                    String.Format(System.Globalization.CultureInfo.InvariantCulture,
-                                        "Pass {0} fill or grade exit cannot reach the next cut lineup: {1}",
-                                        PassIndex + 1,
-                                        FailureReason));
-                            }
-                            // The turn does not fit. Keep the strip and join it straight.
+                            // A missed turn, including a heading past the 30 degree
+                            // operator limit, joins straight. A ribbon pass already
+                            // did this. A pass with no ribbon drive points does the
+                            // same. The drivability check reports the corner.
                             AppendDirectJoin(Segments, Current.Value, CutEntry, Phase.TransitToNextCut);
                         }
                     }
@@ -376,16 +371,9 @@ namespace HaulBuilder
                         if (!AppendTransit(
                             Segments, ref ManualAssistCount, Current.Value, FillEntry,
                             Phase.Transit, MinimumRadiusM, SampleSpacingM, Field,
-                            out String FailureReason))
+                            out _))
                         {
-                            if (!RibbonDrive)
-                            {
-                                return Failure(Segments, ManualAssistCount,
-                                    String.Format(System.Globalization.CultureInfo.InvariantCulture,
-                                        "Pass {0} cut exit cannot reach the fill lineup: {1}",
-                                        PassIndex + 1,
-                                        FailureReason));
-                            }
+                            // Same straight join as the cut entry. The turn did not fit.
                             AppendDirectJoin(Segments, Current.Value, FillEntry, Phase.Transit);
                         }
                     }
@@ -410,16 +398,9 @@ namespace HaulBuilder
                         if (!AppendTransit(
                             Segments, ref ManualAssistCount, Current.Value, GradeEntry,
                             Phase.TurnToGrade, MinimumRadiusM, SampleSpacingM, Field,
-                            out String FailureReason))
+                            out _))
                         {
-                            if (!RibbonDrive)
-                            {
-                                return Failure(Segments, ManualAssistCount,
-                                    String.Format(System.Globalization.CultureInfo.InvariantCulture,
-                                        "Pass {0} fill exit cannot reach the grade lineup: {1}",
-                                        PassIndex + 1,
-                                        FailureReason));
-                            }
+                            // Same straight join as the cut entry. The turn did not fit.
                             AppendDirectJoin(Segments, Current.Value, GradeEntry, Phase.TurnToGrade);
                         }
                     }
@@ -3093,7 +3074,8 @@ namespace HaulBuilder
         }
 
         /// <summary>
-        /// Joins two ribbon poses with a straight blade-up segment when the turning circle does not fit.
+        /// Joins two poses with a straight blade-up segment when the turning circle does not fit.
+        /// A ribbon pass and a pass with no ribbon drive points both use this.
         /// </summary>
         /// <param name="Output">Lifecycle segments.</param>
         /// <param name="Start">Pose the machine already holds.</param>

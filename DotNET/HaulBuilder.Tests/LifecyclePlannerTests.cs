@@ -43,6 +43,51 @@ namespace HaulBuilder.Tests
         }
 
         /// <summary>
+        /// A pass with no ribbon drive points used to fail the lifecycle when
+        /// the in-field transit did not exist. It now keeps both cuts.
+        /// </summary>
+        [Fact]
+        public void Build_HeadingPastOperatorLimit_JoinsStraight
+            (
+            )
+        {
+            // Invalid ground sits between the two cuts, and the straight bearing
+            // is 90 degrees off both headings. No in-field transit exists.
+            Grid Grid = Corridor();
+            LifecyclePlanner.PassPlan First = CutOnly(
+                MakeRun(4.0, 10.0, 10.0, 90.0),
+                new ConnectorPlanner.Pose(4.0, 10.0, 90.0),
+                new ConnectorPlanner.Pose(10.0, 10.0, 90.0));
+            LifecyclePlanner.PassPlan Second = CutOnly(
+                MakeRun(10.0, 16.0, 16.0, 90.0),
+                new ConnectorPlanner.Pose(10.0, 16.0, 90.0),
+                new ConnectorPlanner.Pose(16.0, 16.0, 90.0));
+
+            LifecyclePlanner.Result Result;
+            using (LeaveField.Push(false))
+            {
+                Result = LifecyclePlanner.Build(
+                    new List<LifecyclePlanner.PassPlan> { First, Second },
+                    false,
+                    LINEUP_M,
+                    RADIUS_M,
+                    SAMPLE_M,
+                    Grid);
+            }
+
+            Assert.True(Result.Success, Result.FailureReason);
+            Assert.Equal(String.Empty, Result.FailureReason);
+            Assert.Contains(Result.Segments, Segment =>
+                (Segment.Phase == LifecyclePlanner.Phase.Cut)
+                && (Segment.Points[0] == (4.0, 10.0)));
+            Assert.Contains(Result.Segments, Segment =>
+                (Segment.Phase == LifecyclePlanner.Phase.Cut)
+                && (Segment.Points[Segment.Points.Count - 1] == (16.0, 16.0)));
+            Assert.Contains(Result.Segments, Segment =>
+                Segment.Phase == LifecyclePlanner.Phase.TransitToNextCut);
+        }
+
+        /// <summary>
         /// Verifies grade return traverses the completed fill in reverse before the next cut.
         /// </summary>
         [Fact]
@@ -1192,6 +1237,78 @@ namespace HaulBuilder.Tests
                 new List<CoveragePlanner.Run> { Fill },
                 null, null, LINEUP_M, RADIUS_M, SAMPLE_M, Grid);
             return new LifecyclePlanner.PassPlan(CutResult, FillResult);
+        }
+
+        /// <summary>
+        /// Two valid patches with invalid ground between them.
+        /// A transit cannot arc, route, or drive the straight line.
+        /// </summary>
+        /// <returns>The split field.</returns>
+        private static Grid Corridor
+            (
+            )
+        {
+            const Int32 WIDTH = 30;
+            const Int32 HEIGHT = 30;
+            Boolean[,] Valid = new Boolean[HEIGHT, WIDTH];
+            for (Int32 By = 9; By <= 11; By += 1)
+            {
+                for (Int32 Bx = 9; Bx <= 11; Bx += 1)
+                {
+                    Valid[By, Bx] = true;
+                }
+            }
+
+            for (Int32 By = 15; By <= 17; By += 1)
+            {
+                for (Int32 Bx = 9; Bx <= 11; Bx += 1)
+                {
+                    Valid[By, Bx] = true;
+                }
+            }
+
+            return new Grid(
+                1.0, WIDTH, HEIGHT, 0.0, 0.0, 12, true, 0.0, 0.0,
+                new Double[HEIGHT, WIDTH],
+                new Double[HEIGHT, WIDTH],
+                Valid,
+                1.3,
+                1.2,
+                61.0,
+                new List<List<(Double X, Double Y)>>());
+        }
+
+        /// <summary>
+        /// One cut pass and an empty fill, so the next join is the cut-to-cut transit.
+        /// </summary>
+        /// <param name="Run">The single cut run.</param>
+        /// <param name="Entry">Blade-up pose at the run start.</param>
+        /// <param name="Exit">Blade-up pose at the run end.</param>
+        /// <returns>The pass plan.</returns>
+        private static LifecyclePlanner.PassPlan CutOnly
+            (
+            CoveragePlanner.Run Run,
+            ConnectorPlanner.Pose Entry,
+            ConnectorPlanner.Pose Exit
+            )
+        {
+            RunSequencer.SequencedRun Sequenced = new RunSequencer.SequencedRun(
+                Run, Entry, Exit, 0.0, 0.0, 0.0, 0.0);
+            RunSequencer.Result Cut = new RunSequencer.Result(
+                true,
+                new List<RunSequencer.SequencedRun> { Sequenced },
+                new List<TransitPlanner.Result>(),
+                0.0,
+                0.0,
+                String.Empty);
+            RunSequencer.Result Fill = new RunSequencer.Result(
+                true,
+                new List<RunSequencer.SequencedRun>(),
+                new List<TransitPlanner.Result>(),
+                0.0,
+                0.0,
+                String.Empty);
+            return new LifecyclePlanner.PassPlan(Cut, Fill);
         }
 
         /// <summary>Creates one allocated eastbound run.</summary>
