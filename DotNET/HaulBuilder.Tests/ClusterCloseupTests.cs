@@ -52,7 +52,7 @@ namespace HaulBuilder.Tests
                 false,
                 Options.BladeWidthMm / Constants.MILLIMETERS_PER_METER,
                 Options.MinimumTurningDiameterFt,
-                Options.Optimization.ClusterModeAverageWindow,
+                HaulSettingConstants.ClusterModeAverageWindow,
                 Options.Optimization.ClusterModeLoadFraction,
                 ROUTE_COUNT);
             Assert.Equal(HaulSearchState.Clusters, Result.State);

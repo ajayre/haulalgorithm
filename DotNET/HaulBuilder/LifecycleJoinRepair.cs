@@ -309,7 +309,7 @@ namespace HaulBuilder
             Double EndHeading = DrivabilityCheck.ArrivalRadians(RightPoints);
             DubinsConnector.Pose StartPose = new DubinsConnector.Pose(Start.X, Start.Y, StartHeading);
             DubinsConnector.Pose EndPose = new DubinsConnector.Pose(End.X, End.Y, EndHeading);
-            Boolean AllowLeave = GuidanceOptions.LeaveFieldAllowed;
+            Boolean AllowLeave = LeaveField.Allowed;
             List<(Double X, Double Y)>? Path = BuildTangentPath(
                 StartPose,
                 EndPose,
@@ -903,7 +903,7 @@ namespace HaulBuilder
                         EndPose,
                         RadiusM,
                         Field,
-                        GuidanceOptions.LeaveFieldAllowed);
+                        LeaveField.Allowed);
                     if ((Rebuilt == null) || (Rebuilt.Count < 2))
                     {
                         Index += 1;

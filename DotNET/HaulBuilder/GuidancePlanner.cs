@@ -231,7 +231,7 @@ static public class GuidancePlanner
         GeometrySettings? PreviousGeometry = CurrentGeometry.Value;
         CancellationToken PreviousCancellation = CurrentCancellation.Value;
         // A guidance rebuild outside Engine.Run still has to see the same permission.
-        IDisposable LeaveScope = GuidanceOptions.PushAllowLeaveField(Options.Guidance.AllowLeaveField);
+        IDisposable LeaveScope = LeaveField.Push(Options.AllowLeaveField);
         List<LifecyclePlanner.PassPlan> Passes;
         CurrentGeometry.Value = new GeometrySettings(
             Options.MinimumTurningDiameterFt * Constants.HALF_SCALE * Constants.FEET_TO_METERS,
@@ -258,7 +258,7 @@ static public class GuidancePlanner
                     Passes,
                     Grid,
                     BladeM,
-                    Options.Guidance.AllowLeaveField,
+                    Options.AllowLeaveField,
                     Progress,
                     ReportDiagnostic,
                     CancellationToken);
@@ -279,7 +279,7 @@ static public class GuidancePlanner
                         Passes,
                         Grid,
                         BladeM,
-                        Options.Guidance.AllowLeaveField,
+                        Options.AllowLeaveField,
                         Progress,
                         ReportDiagnostic,
                         CancellationToken);
@@ -562,7 +562,7 @@ static public class GuidancePlanner
             {
                 Double ChangeDeg = HeadingChangeDeg(
                     PreviousPoint, PendingPoint, Point);
-                if (ChangeDeg >= Options.WaypointTurnThresholdDeg)
+                if (ChangeDeg >= HaulSettingConstants.WaypointTurnThresholdDeg)
                 {
                     TurnCount += 1;
                     TurnAngleRad += ChangeDeg * Math.PI / Constants.DEGREES_PER_HALF_TURN;

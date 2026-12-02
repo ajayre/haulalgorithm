@@ -22,9 +22,6 @@ namespace HaulBuilder
         /// <summary><see cref="HaulBuilderOptions.MaxBladeUpTransitM"/> was assigned.</summary>
         MaxBladeUpTransitM = 8,
 
-        /// <summary><see cref="HaulBuilderOptions.LineupMode"/> was assigned.</summary>
-        LineupMode = 16,
-
         /// <summary><see cref="HaulBuilderOptions.EntryLineupFt"/> was assigned.</summary>
         EntryLineupFt = 32,
 
@@ -70,7 +67,7 @@ namespace HaulBuilder
     /// <summary>
     /// Fills the profile options from <see cref="HaulBuilderOptions.PlanProfile"/>
     /// where the caller did not assign them. An assigned option wins, including an assigned zero.
-    /// Intermediate writes the lineup lengths. It does not write <see cref="LineupMode"/>.
+    /// Intermediate writes the lineup lengths.
     /// </summary>
     internal static class PlanProfilePresets
     {
@@ -126,29 +123,27 @@ namespace HaulBuilder
                 Sources.MaxBladeUpFromProfile = true;
             }
 
-            // The lengths replace the mode. Intermediate is 1 m in and no exit straight.
-            // An explicit length or an explicit mode already won, so the profile leaves those alone.
+            // Intermediate is 1 m in and no exit straight.
+            // An explicit length already won, so the profile leaves that length alone.
             if (Intermediate
-                && !Options.ProfileOptionWasSet(ProfileOptionMarks.LineupMode)
                 && !Options.ProfileOptionWasSet(ProfileOptionMarks.EntryLineupFt))
             {
                 Options.SetEntryLineupFromProfile(LineupLengths.JOIN_ENTRY_FT);
             }
 
             if (Intermediate
-                && !Options.ProfileOptionWasSet(ProfileOptionMarks.LineupMode)
                 && !Options.ProfileOptionWasSet(ProfileOptionMarks.ExitStraightFt))
             {
                 Options.SetExitStraightFromProfile(LineupLengths.MIN_EXIT_FT);
             }
 
-            if (!Options.Guidance.AllowLeaveFieldWasSet)
+            if (!Options.AllowLeaveFieldWasSet)
             {
                 // Finish keeps the caller's value, which is false when nobody set it.
                 // Intermediate turns leaving on unless the caller already chose.
                 if (Intermediate)
                 {
-                    Options.Guidance.AllowLeaveField = true;
+                    Options.AllowLeaveField = true;
                 }
 
                 Sources.AllowLeaveFromProfile = true;

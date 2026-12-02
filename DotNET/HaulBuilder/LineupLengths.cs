@@ -2,8 +2,8 @@ namespace HaulBuilder
 {
     /// <summary>
     /// The two straights a run draws: into the work, and out of it.
-    /// An unset length is the equipment length. <see cref="LineupMode.Join1m"/> is 1 m in and nothing out.
-    /// An explicit length wins over the mode. The profile writes its lengths without marking them explicit.
+    /// An unset length is the equipment length.
+    /// An explicit length wins. The profile writes its lengths without marking them explicit.
     /// </summary>
     internal static class LineupLengths
     {
@@ -16,7 +16,7 @@ namespace HaulBuilder
         /// <summary>Shortest exit, in feet. Zero draws no straight after the blade lifts.</summary>
         public const Double MIN_EXIT_FT = 0.0;
 
-        /// <summary>Entry straight used by <see cref="LineupMode.Join1m"/>, in metres.</summary>
+        /// <summary>One-metre entry the Intermediate profile stores, in metres.</summary>
         public const Double JOIN_ENTRY_M = 1.0;
 
         /// <summary>
@@ -60,7 +60,7 @@ namespace HaulBuilder
 
         /// <summary>
         /// Entry straight this run will draw, in feet.
-        /// An explicit length wins. Otherwise an explicit <see cref="LineupMode.Join1m"/> is one metre.
+        /// An explicit length wins.
         /// A profile value sits on the option without the explicit mark. Anything else is the equipment length.
         /// </summary>
         /// <param name="Options">Options after the preset, or the caller's object when the preset has not run.</param>
@@ -75,11 +75,6 @@ namespace HaulBuilder
                 return Explicit;
             }
 
-            if (JoinFromMode(Options))
-            {
-                return JOIN_ENTRY_FT;
-            }
-
             if (Options.EntryLineupFt.HasValue)
             {
                 // The profile stored the straight and left the caller's mark clear.
@@ -91,7 +86,7 @@ namespace HaulBuilder
 
         /// <summary>
         /// Exit straight this run will draw, in feet.
-        /// Same precedence as <see cref="EntryFeet"/>. <see cref="LineupMode.Join1m"/> is zero.
+        /// Same precedence as <see cref="EntryFeet"/>.
         /// </summary>
         /// <param name="Options">Options after the preset, or the caller's object when the preset has not run.</param>
         /// <returns>Feet of straight after the blade lifts.</returns>
@@ -103,11 +98,6 @@ namespace HaulBuilder
             if (ExplicitFeet(Options.ProfileOptionWasSet(ProfileOptionMarks.ExitStraightFt), Options.ExitStraightFt, out Double Explicit))
             {
                 return Explicit;
-            }
-
-            if (JoinFromMode(Options))
-            {
-                return MIN_EXIT_FT;
             }
 
             if (Options.ExitStraightFt.HasValue)
@@ -156,8 +146,7 @@ namespace HaulBuilder
         {
             return Source(
                 Options.ProfileOptionWasSet(ProfileOptionMarks.EntryLineupFt),
-                Options.EntryLineupFt,
-                JoinFromMode(Options));
+                Options.EntryLineupFt);
         }
 
         /// <summary>
@@ -172,23 +161,7 @@ namespace HaulBuilder
         {
             return Source(
                 Options.ProfileOptionWasSet(ProfileOptionMarks.ExitStraightFt),
-                Options.ExitStraightFt,
-                JoinFromMode(Options));
-        }
-
-        /// <summary>
-        /// True when the caller chose <see cref="LineupMode.Join1m"/> and did not type this length.
-        /// The caller check is the caller's. A profile does not set the mode.
-        /// </summary>
-        /// <param name="Options">Options being resolved.</param>
-        /// <returns>True when the mode supplies the short join.</returns>
-        private static Boolean JoinFromMode
-            (
-            HaulBuilderOptions Options
-            )
-        {
-            return Options.ProfileOptionWasSet(ProfileOptionMarks.LineupMode)
-                && (Options.LineupMode == LineupMode.Join1m);
+                Options.ExitStraightFt);
         }
 
         /// <summary>
@@ -220,21 +193,14 @@ namespace HaulBuilder
         /// </summary>
         /// <param name="WasSet">True when the caller assigned the property.</param>
         /// <param name="Feet">Stored feet. A profile value is stored with the mark clear.</param>
-        /// <param name="JoinMode">True when an explicit Join1m mode supplies this length.</param>
         /// <returns><c>explicit</c>, <c>profile</c>, or <c>equipment length</c>.</returns>
         private static String Source
             (
             Boolean WasSet,
-            Double? Feet,
-            Boolean JoinMode
+            Double? Feet
             )
         {
             if (WasSet && Feet.HasValue)
-            {
-                return "explicit";
-            }
-
-            if (JoinMode)
             {
                 return "explicit";
             }

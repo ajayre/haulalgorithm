@@ -678,12 +678,22 @@ namespace ProfileReport
 
             if (Spec.Kind == "HalfEquipment")
             {
+                // Null is the default and means half the equipment length. Zero turns the rule off.
+                if ((Stored == null) || (Stored is DBNull))
+                {
+                    Double Half = Probe.EquipmentLengthFt * 0.5;
+                    AddRelative(Values, Half, Spec,
+                        "Null means half the equipment length, " + Format(Half) + " ft. That length was perturbed. " + Spec.Note);
+                    Values.Add(("0", "0", "Zero turns the minimum length off. " + Spec.Note));
+                    return Values;
+                }
+
                 Double StoredFeet = Convert.ToDouble(Stored, CultureInfo.InvariantCulture);
                 if (StoredFeet <= 0.0)
                 {
                     Double Half = Probe.EquipmentLengthFt * 0.5;
                     AddRelative(Values, Half, Spec,
-                        "Stored 0 means half the equipment length, " + Format(Half) + " ft. That length was perturbed. " + Spec.Note);
+                        "Stored 0 turns the rule off. Half the equipment length, " + Format(Half) + " ft, was used as the on value. " + Spec.Note);
                     return Values;
                 }
 
@@ -853,50 +863,14 @@ namespace ProfileReport
             )
         {
             List<Case> Cases = new List<Case>();
-            AddInteraction(Cases, "interaction exchange rounds",
-                "Multi-route exchange is off, so its round count is not read. This turns the exchange on and sets the rounds.",
-                ("Optimization.EnableMultiRouteExchange", "true"),
-                ("Optimization.MultiRouteExchangeRounds", "1"));
-            AddInteraction(Cases, "interaction exchange rounds",
-                "Multi-route exchange is off, so its round count is not read. This turns the exchange on and sets the rounds.",
-                ("Optimization.EnableMultiRouteExchange", "true"),
-                ("Optimization.MultiRouteExchangeRounds", "3"));
-            AddInteraction(Cases, "interaction exchange improvement",
-                "Multi-route exchange is off, so its improvement gate is not read. This turns the exchange on and sets the gate.",
-                ("Optimization.EnableMultiRouteExchange", "true"),
-                ("Optimization.MultiRouteExchangeMinimumImprovementM", "0.5"));
-            AddInteraction(Cases, "interaction exchange improvement",
-                "Multi-route exchange is off, so its improvement gate is not read. This turns the exchange on and sets the gate.",
-                ("Optimization.EnableMultiRouteExchange", "true"),
-                ("Optimization.MultiRouteExchangeMinimumImprovementM", "1.5"));
-            AddInteraction(Cases, "interaction cycle candidates",
-                "Cycle-chain optimisation is off, so its candidate count is not read. This turns it on and sets the count.",
-                ("Optimization.EnableCycleChainOptimization", "true"),
-                ("Optimization.CycleChainCandidatesPerRoute", "2"));
-            AddInteraction(Cases, "interaction cycle improvement",
-                "Cycle-chain optimisation is off, so its improvement gate is not read. This turns it on and sets the gate.",
-                ("Optimization.EnableCycleChainOptimization", "true"),
-                ("Optimization.CycleChainMinimumImprovementSeconds", "0.125"));
-            AddInteraction(Cases, "interaction cycle improvement",
-                "Cycle-chain optimisation is off, so its improvement gate is not read. This turns it on and sets the gate.",
-                ("Optimization.EnableCycleChainOptimization", "true"),
-                ("Optimization.CycleChainMinimumImprovementSeconds", "0.375"));
             AddInteraction(Cases, "interaction floor and sweep",
                 "Publish floor 0.25 and residue sweep on, assigned together. On Intermediate this is the preset written explicitly.",
                 ("MinTripLoadPct", "0.25"),
                 ("ResidueSweep", "true"));
-            AddInteraction(Cases, "interaction fraction and window",
-                "Load fraction 0 keeps the flow ribbon, so the cluster window should not be read. The window is 10 beside that zero.",
-                ("Optimization.ClusterModeLoadFraction", "0"),
-                ("Optimization.ClusterModeAverageWindow", "10"));
-            AddInteraction(Cases, "interaction mode and entry",
-                "Join1m with an explicit 43 ft entry. The explicit entry wins. The exit still follows the mode.",
-                ("LineupMode", "Join1m"),
-                ("EntryLineupFt", "43"));
-            AddInteraction(Cases, "interaction work length off",
-                "Minimum work length 10 ft while the switch is off. The length is ignored in that state.",
-                ("EnableMinimumWorkLength", "false"),
-                ("MinimumWorkLengthFt", "10"));
+            AddInteraction(Cases, "interaction entry and exit",
+                "Entry 43 ft with exit 0. The two lengths are independent.",
+                ("EntryLineupFt", "43"),
+                ("ExitStraightFt", "0"));
             return Cases;
         }
 
@@ -972,17 +946,15 @@ namespace ProfileReport
                 Note: "0 is off. 25 mm and 50 mm were used on a zero baseline. A non-zero baseline uses ±50%.");
             Add("MinTripLoadPct", "plan goal", false, "ZeroFixed", Min: 0.0, Max: 1.0, AlsoZero: true,
                 Fixed: new[] { 0.15, 0.25 },
-                Note: "Publish floor. 0 is off. Not Optimization.MinTripLoadPct.");
+                Note: "Publish floor. 0 is off. Not Optimization.PackingMinLoadPct.");
             Add("ResidueSweep", "plan goal", false, "Bool", Note: "Packs leftover scraper-depth cells after the floor.");
             Add("MaxBladeUpTransitM", "plan goal", false, "ZeroFixed", Min: 0.0, Fixed: new[] { 30.0, 60.0 },
                 Note: "0 is off (unlimited). 30 m and 60 m were used.");
-            Add("LineupMode", "plan goal", false, "Enum", Names: new[] { "Current", "Join1m" },
-                Note: "Join1m is 1 m in and no exit, unless an explicit length wins.");
             Add("EntryLineupFt", "machine", true, "Entry", Min: LineupLengths.MIN_ENTRY_FT,
                 Note: "Lineup length. The shortest legal entry is 3.28 ft.");
             Add("ExitStraightFt", "machine", true, "Exit", Min: 0.0, Fixed: new[] { 10.0, 43.0 },
                 Note: "Lineup length. A zero baseline uses 10 ft and 43 ft.");
-            Add("Guidance.AllowLeaveField", "plan goal", false, "Bool", Note: "The Area C and Area B settings files set this true.");
+            Add("AllowLeaveField", "plan goal", false, "Bool", Note: "The Area C and Area B settings files set this true.");
 
             // Rig. The brief calls these machine inputs.
             Add("ScraperCapacityLcy", "machine", true, "Relative", Min: 0.01, Note: "Bowl, loose cubic yards.");
@@ -1005,63 +977,26 @@ namespace ProfileReport
                 Note: "Scheduled hours divide by this. Values above 1 are rejected, so +50% of 0.8 is clamped to 1.");
 
             // Guidance geometry and the work-length rule.
-            Add("MinimumWorkLengthFt", "guidance details", false, "HalfEquipment", Min: 0.0,
-                Note: "0 means half the equipment length while the switch is on.");
-            Add("EnableMinimumWorkLength", "guidance details", false, "Bool",
-                Note: "Off keeps every coverage run, however short.");
-            Add("WaypointTurnThresholdDeg", "guidance details", false, "Relative", Min: 0.0, Max: 180.0,
-                Note: "Heading change counted as a turn.");
-            Add("Guidance.ShortJointRadii", "guidance details", false, "Relative", Min: 0.0);
-            Add("Guidance.ConnectorTieFraction", "guidance details", false, "Relative", Min: 0.0);
-            Add("Guidance.ConnectorTieRadii", "guidance details", false, "Relative", Min: 0.0);
-            Add("Guidance.SteerHeadingDeg", "guidance details", false, "Relative", Min: 0.0, Max: 180.0);
-            Add("Guidance.MaxCorrectingLines", "guidance details", false, "Relative", Integer: true, Min: 1.0);
-            Add("Guidance.LeftoverRatio", "guidance details", false, "Relative", Min: 0.01);
-            Add("Guidance.MergeRouteRadii", "guidance details", false, "Relative", Min: 0.0);
-            Add("Guidance.EndFragmentSpanRadii", "guidance details", false, "Relative", Min: 0.0);
-            Add("Guidance.EndFragmentGapRadii", "guidance details", false, "Relative", Min: 0.0);
-            Add("Guidance.NearEmptyRadii", "guidance details", false, "Relative", Min: 0.0);
-            Add("Guidance.NearEmptyBowlFraction", "guidance details", false, "Relative", Min: 0.0, Max: 1.0);
-            Add("Guidance.ArcSpeedMph", "machine", true, "Relative", Min: 0.01, Note: "Dubins arc speed. Separate from TurnSpeedMph.");
-            Add("Guidance.GradeLaneSpeedMph", "machine", true, "Relative", Min: 0.01, Note: "Grade-lane speed. Separate from GradeSpeedMph.");
+            Add("MinimumWorkLengthFt", "advanced optimisation", false, "HalfEquipment", Min: 0.0,
+                Note: "Null means half the equipment length. 0 is off.");
 
-            // Optimiser. Several of these are unread while their switch is off.
-            Add("Optimization.EnableRouteConsolidation", "advanced optimisation", false, "Bool");
-            Add("Optimization.RouteConsolidationGroupSize", "advanced optimisation", false, "Relative", Integer: true, Min: 1.0);
-            Add("Optimization.RouteConsolidationMaximumCycles", "advanced optimisation", false, "Relative", Integer: true, Min: 1.0);
-            Add("Optimization.PairRefinementRounds", "advanced optimisation", false, "Relative", Integer: true, Min: 0.0, AlsoZero: true,
-                Note: "Zero skips refinement on a plan that is not already a ribbon.");
-            Add("Optimization.EnableMultiRouteExchange", "advanced optimisation", false, "Bool",
-                Note: "Off at the default, so the exchange counts below are not read until this is on.");
-            Add("Optimization.MultiRouteExchangeRounds", "advanced optimisation", false, "Relative", Integer: true, Min: 1.0);
-            Add("Optimization.MultiRouteExchangeGroupSize", "advanced optimisation", false, "Relative", Integer: true, Min: 1.0);
-            Add("Optimization.MultiRouteExchangeMaximumGroups", "advanced optimisation", false, "Relative", Integer: true, Min: 1.0);
-            Add("Optimization.MultiRouteExchangeMinimumImprovementM", "advanced optimisation", false, "Relative", Min: 0.0);
-            Add("Optimization.EnableCycleChainOptimization", "advanced optimisation", false, "Bool",
-                Note: "Off at the default, so the chain counts below are not read until this is on.");
-            Add("Optimization.CycleChainRounds", "advanced optimisation", false, "Relative", Integer: true, Min: 1.0);
-            Add("Optimization.CycleChainCandidatesPerRoute", "advanced optimisation", false, "Relative", Integer: true, Min: 1.0);
-            Add("Optimization.CycleChainMinimumImprovementSeconds", "advanced optimisation", false, "Relative", Min: 0.0);
+            // Optimiser settings that still change a plan.
             Add("Optimization.RouteReorderWindow", "advanced optimisation", false, "Relative", Integer: true, Min: 0.0, AlsoZero: true,
                 Note: "Zero disables relocation.");
             Add("Optimization.EnableEarlyFullStripBanding", "advanced optimisation", false, "Bool");
             Add("Optimization.OptimizeRouteOrderByDistance", "advanced optimisation", false, "Bool");
-            Add("Optimization.ClusterModeAverageWindow", "advanced optimisation", false, "Relative", Integer: true, Min: 1.0,
-                Note: "Validation rejects a window below 1, so the documented zero is not a legal value.");
             Add("Optimization.ClusterModeLoadFraction", "advanced optimisation", false, "Relative", Min: 0.0, Max: 1.0, AlsoZero: true,
                 Note: "Zero keeps hauling on the flow ribbon.");
-            Add("Optimization.MinTripLoadPct", "advanced optimisation", false, "Relative", Min: 0.0, Max: 1.0,
+            Add("Optimization.PackingMinLoadPct", "advanced optimisation", false, "Relative", Min: 0.0, Max: 1.0,
                 Note: "Top-up threshold. Not the publish floor.");
             Add("Optimization.MultiPassReachFt", "advanced optimisation", false, "TwiceDiameter", Min: 0.0,
                 Note: "0 means twice the turning diameter.");
             Add("Optimization.BulkMaxDepthPerPassFt", "advanced optimisation", false, "ZeroFixed", Min: 0.0, Fixed: new[] { 0.1, 0.3 },
                 Note: "0 keeps the grid depth cap. 0.1 ft and 0.3 ft were used.");
             Add("Optimization.MaxFragmentsPerTrip", "advanced optimisation", false, "Relative", Integer: true, Min: 1.0,
-                Note: "Validation rejects a count below 1, so the fallback in SmallLoadRules is not reached.");
+                Note: "Validation rejects a count below 1.");
             Add("Optimization.MaxCleanupSweeps", "advanced optimisation", false, "Relative", Integer: true, Min: 0.0, AlsoZero: true,
                 Note: "Zero sends every leftover cell to finishing.");
-            Add("Optimization.LandPlaneMaxMoveMm", "advanced optimisation", false, "Relative", Min: 0.0, AlsoZero: true,
-                Note: "Zero uses the 25 mm default, so it is an alias of the baseline.");
 
             // Roads and pads. These fields have no road and no pad, so a reader that needs one stays idle.
             Add("RoadNrcsMinRoadbedFt", "roads and pads", false, "Relative", Min: 0.01);
@@ -1084,16 +1019,8 @@ namespace ProfileReport
             Add("ReserveMaxDepthFt", "roads and pads", false, "Relative", Min: 0.0);
 
             // Reports, zones, and the two run switches. PNG renders are not swept.
-            Add("PixelsPerCell", "reports/output", false, "Relative", Integer: true, Min: 1.0);
-            Add("FlowArrowStrideCells", "reports/output", false, "Relative", Integer: true, Min: 0.0, AlsoZero: true,
-                Note: "Zero disables flow arrows.");
-            Add("ZoneCount", "reports/output", false, "Relative", Integer: true, Min: 0.0, AlsoZero: true,
-                Note: "Zero disables zones.");
-            Add("RandomSeed", "reports/output", false, "Relative", Integer: true, Note: "Seed for zones and random renders.");
             Add("IncludeCutFillPairCsv", "reports/output", false, "Bool");
             Add("IncludeGuidanceCsv", "reports/output", false, "Bool", Note: "The settings files set this false.");
-            Add("AnimationStride", "reports/output", false, "Relative", Integer: true, Min: 1.0);
-            Add("AnimationPixelsPerCell", "reports/output", false, "Relative", Integer: true, Min: 1.0);
             Add("AnimationMode", "reports/output", false, "String", Names: new[] { "cutfill", "topology" });
             Add("SkipHaulPlan", "debug", false, "Bool", Note: "Skips the haul plan.");
             Add("SkipGuidance", "debug", false, "Bool", Note: "Skips exact guidance. Hours then use the time-model estimate.");

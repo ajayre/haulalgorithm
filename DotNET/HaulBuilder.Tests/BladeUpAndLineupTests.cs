@@ -19,7 +19,6 @@ namespace HaulBuilder.Tests
         {
             HaulBuilderOptions Options = new HaulBuilderOptions();
             Assert.Equal(0.0, Options.MaxBladeUpTransitM);
-            Assert.Equal(LineupMode.Current, Options.LineupMode);
             Assert.Null(Options.EntryLineupFt);
             Assert.Null(Options.ExitStraightFt);
         }
@@ -38,7 +37,8 @@ namespace HaulBuilder.Tests
 
             HaulBuilderOptions On = new HaulBuilderOptions();
             On.MaxBladeUpTransitM = 30.0;
-            On.LineupMode = LineupMode.Join1m;
+            On.EntryLineupFt = LineupLengths.JOIN_ENTRY_FT;
+            On.ExitStraightFt = 0.0;
             using (SmallLoadRules.Push(On))
             {
                 Assert.Equal(30.0, SmallLoadRules.MaxBladeUpTransitM);
@@ -116,7 +116,8 @@ namespace HaulBuilder.Tests
             Assert.True(Current.ExitLineupM > 1.0);
 
             HaulBuilderOptions Options = new HaulBuilderOptions();
-            Options.LineupMode = LineupMode.Join1m;
+            Options.EntryLineupFt = LineupLengths.JOIN_ENTRY_FT;
+            Options.ExitStraightFt = 0.0;
             using (SmallLoadRules.Push(Options))
             {
                 RunSequencer.SequencedRun Short = RunSequencer.Prepare(Run, 15.0, 0.5, Grid);
@@ -256,7 +257,8 @@ namespace HaulBuilder.Tests
 
             HaulBuilderOptions Short = new HaulBuilderOptions();
             Short.MaxBladeUpTransitM = 30.0;
-            Short.LineupMode = LineupMode.Join1m;
+            Short.EntryLineupFt = LineupLengths.JOIN_ENTRY_FT;
+            Short.ExitStraightFt = 0.0;
             using (SmallLoadRules.Push(Short))
             {
                 Double HopM = BladeUpCap.DrivenMetres(Field, 500050.0, 4000050.0, 1.0, 0.0, 500060.0, 4000050.0, 1.0, 0.0);
@@ -363,7 +365,8 @@ namespace HaulBuilder.Tests
             HaulBuilderOptions Current = new HaulBuilderOptions();
             Double CurrentM = GuidancePlanner.MinimumTurnaroundM(Current);
             HaulBuilderOptions Join = new HaulBuilderOptions();
-            Join.LineupMode = LineupMode.Join1m;
+            Join.EntryLineupFt = LineupLengths.JOIN_ENTRY_FT;
+            Join.ExitStraightFt = 0.0;
             Double JoinM = GuidancePlanner.MinimumTurnaroundM(Join);
             Assert.True(CurrentM > 60.0);
             Assert.True(CurrentM < 120.0);

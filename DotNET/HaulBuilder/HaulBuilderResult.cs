@@ -203,7 +203,7 @@ namespace HaulBuilder
         /// Gets or sets the found-order route where hauling handed off to
         /// clusters. Zero when the trailing mean never falls below the
         /// cluster fraction of bowl capacity. That route is not built.
-        /// The mean covers <see cref="HaulOptimizationOptions.ClusterModeAverageWindow"/>
+        /// The mean covers <see cref="HaulSettingConstants.ClusterModeAverageWindow"/>
         /// loads ending on the haul before it.
         /// </summary>
         public Int32 ClusterModeStartsAtRoute { get; set; }

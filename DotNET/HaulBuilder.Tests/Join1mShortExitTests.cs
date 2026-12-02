@@ -33,7 +33,8 @@ namespace HaulBuilder.Tests
             Grid Field = MakeGrid(80);
             List<LifecyclePlanner.Segment> Segments = AssistCase();
             HaulBuilderOptions Options = new HaulBuilderOptions();
-            Options.LineupMode = LineupMode.Join1m;
+            Options.EntryLineupFt = LineupLengths.JOIN_ENTRY_FT;
+            Options.ExitStraightFt = 0.0;
             using (SmallLoadRules.Push(Options))
             {
                 LifecycleJoinRepair.Apply(Segments, 6.0, Field);
@@ -61,7 +62,8 @@ namespace HaulBuilder.Tests
             Grid Field = MakeGrid(80);
             List<LifecyclePlanner.Segment> Segments = GradeCase();
             HaulBuilderOptions Options = new HaulBuilderOptions();
-            Options.LineupMode = LineupMode.Join1m;
+            Options.EntryLineupFt = LineupLengths.JOIN_ENTRY_FT;
+            Options.ExitStraightFt = 0.0;
             using (SmallLoadRules.Push(Options))
             {
                 LifecycleJoinRepair.Apply(Segments, 6.0, Field);
@@ -86,7 +88,8 @@ namespace HaulBuilder.Tests
             Grid Field = MakeGrid(80);
             List<LifecyclePlanner.Segment> Segments = GradeOnTheFillEnd();
             HaulBuilderOptions Options = new HaulBuilderOptions();
-            Options.LineupMode = LineupMode.Join1m;
+            Options.EntryLineupFt = LineupLengths.JOIN_ENTRY_FT;
+            Options.ExitStraightFt = 0.0;
             using (SmallLoadRules.Push(Options))
             {
                 LifecycleJoinRepair.Apply(Segments, 6.0, Field);
@@ -120,9 +123,10 @@ namespace HaulBuilder.Tests
                 Segment(LifecyclePlanner.Phase.Grade, true, End, (703817.976, End.Y)),
             };
             HaulBuilderOptions Options = new HaulBuilderOptions();
-            Options.LineupMode = LineupMode.Join1m;
+            Options.EntryLineupFt = LineupLengths.JOIN_ENTRY_FT;
+            Options.ExitStraightFt = 0.0;
             using (SmallLoadRules.Push(Options))
-            using (GuidanceOptions.PushAllowLeaveField(false))
+            using (LeaveField.Push(false))
             {
                 LifecycleJoinRepair.Apply(Segments, DubinsConnector.DefaultRadiusM, Field);
             }

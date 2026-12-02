@@ -4375,7 +4375,7 @@ namespace HaulBuilder
                 BladeM,
                 RadiusM,
                 -1,
-                Options.Guidance);
+                Options.AllowLeaveField);
             Surface.RoadCourses = Job.Trips;
             Double Factor = ((Options.FieldEfficiency > 0.0) && (Options.FieldEfficiency <= 1.0))
                 ? Options.FieldEfficiency

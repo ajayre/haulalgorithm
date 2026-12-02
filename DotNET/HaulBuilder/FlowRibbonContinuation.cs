@@ -435,7 +435,7 @@ namespace HaulBuilder
             ObstacleField Obstacles
             )
         {
-            if (GuidanceOptions.LeaveFieldAllowed)
+            if (LeaveField.Allowed)
             {
                 return true;
             }

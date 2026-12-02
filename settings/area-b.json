@@ -19,7 +19,7 @@
     {
       "option": "MinTripLoadPct publish floor",
       "traceValue": "15%",
-      "reason": "The library now has HaulBuilderOptions.MinTripLoadPct, default 0. This file does not set it, so the publish floor stays off and the baseline fingerprint is unchanged. The 15% in the Designer trace is not applied. Optimization.MinTripLoadPct remains the 0.15 top-up threshold."
+      "reason": "The library now has HaulBuilderOptions.MinTripLoadPct, default 0. This file does not set it, so the publish floor stays off and the baseline fingerprint is unchanged. The 15% in the Designer trace is not applied. Optimization.PackingMinLoadPct remains the 0.15 top-up threshold."
     },
     {
       "option": "MaxBladeUpTransitM",

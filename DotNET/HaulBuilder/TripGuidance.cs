@@ -24,7 +24,7 @@ namespace HaulBuilder
     /// short-joint trims. Within two percent of the shortest, or half a radius
     /// when that is more, the path with the least length outside the field wins.
     /// When a path stays in the field it wins, unless
-    /// <see cref="GuidanceOptions.AllowLeaveField"/> is set. With that option,
+    /// <see cref="HaulBuilderOptions.AllowLeaveField"/> is set. With that option,
     /// a clearly shorter outside path is kept. Two connectors with no lane between them become
     /// one Dubins path. A short correcting trip may merge into a later
     /// correcting trip whose route passes within two radii. An end fragment
@@ -41,7 +41,7 @@ namespace HaulBuilder
     {
         /// <summary>
         /// Default speed on every arc, miles per hour. Straights keep the haul clock.
-        /// <see cref="GuidanceOptions.ArcSpeedMph"/> starts at this value.
+        /// <see cref="HaulSettingConstants.ArcSpeedMph"/> is this value.
         /// </summary>
         public const Double TURN_SPEED_MPH = 5.0;
 
@@ -127,39 +127,28 @@ namespace HaulBuilder
         /// Rules for the build running on this thread. A nested course keeps the
         /// outer rules when it does not pass its own.
         /// </summary>
-        private static readonly AsyncLocal<GuidanceOptions?> ActiveRules =
-            new AsyncLocal<GuidanceOptions?>();
+        /// <summary>Leave-field choice for the course being built on this thread.</summary>
+        private static readonly AsyncLocal<Boolean?> ActiveAllowLeave =
+            new AsyncLocal<Boolean?>();
 
         /// <summary>
-        /// Installs <paramref name="Requested"/> for this call.
+        /// Installs whether this call may leave the field.
         /// </summary>
-        /// <param name="Requested">Rules for this call. Null keeps the outer rules.</param>
-        /// <returns>The rules to restore when the call ends.</returns>
-        private static GuidanceOptions? InstallRules
+        /// <param name="Requested">True when this call may leave. Null keeps the outer choice.</param>
+        /// <returns>The choice to restore when the call ends.</returns>
+        private static Boolean? InstallAllowLeave
             (
-            GuidanceOptions? Requested
+            Boolean? Requested
             )
         {
-            GuidanceOptions? Previous = ActiveRules.Value;
-            // A course built inside a job keeps that job's rules.
-            ActiveRules.Value = Requested ?? Previous ?? new GuidanceOptions();
+            Boolean? Previous = ActiveAllowLeave.Value;
+            // A course built inside a job keeps that job's choice.
+            ActiveAllowLeave.Value = Requested ?? Previous ?? false;
             return Previous;
         }
 
-        /// <summary>Gets the rules for this thread, or the production defaults.</summary>
-        private static GuidanceOptions CurrentRules
-        {
-            get
-            {
-                GuidanceOptions? Current = ActiveRules.Value;
-                if (Current == null)
-                {
-                    return new GuidanceOptions();
-                }
-
-                return Current;
-            }
-        }
+        /// <summary>True when the course being built may leave the field.</summary>
+        private static Boolean AllowLeave => ActiveAllowLeave.Value == true;
 
         /// <summary>A connector that turns more than this is a reversal.</summary>
         private const Double REVERSAL_DEG = 150.0;
@@ -1453,7 +1442,7 @@ namespace HaulBuilder
             Double BladeWidthM,
             Double RadiusM,
             Int32 SnapshotTripIndex,
-            GuidanceOptions? Rules = null
+            Boolean? AllowLeaveField = null
             )
         {
             return Build(
@@ -1465,7 +1454,7 @@ namespace HaulBuilder
                 RadiusM,
                 SnapshotTripIndex,
                 null,
-                Rules);
+                AllowLeaveField);
         }
 
         /// <summary>
@@ -1479,7 +1468,7 @@ namespace HaulBuilder
         /// <param name="RadiusM">Turning radius, metres.</param>
         /// <param name="SnapshotTripIndex">0-based trip whose start ground is kept on <see cref="JobGuidance.Snapshot"/>. Negative keeps none.</param>
         /// <param name="SnapshotIndexes">Other 0-based trips whose start ground is kept. Null keeps only the single snapshot.</param>
-        /// <param name="Rules">Dubins rules. Null uses the production defaults, or the rules of the build that called this.</param>
+        /// <param name="AllowLeaveField">True when a connector may leave the field. Null keeps the caller's choice.</param>
         /// <returns>The job.</returns>
         static public JobGuidance Build
             (
@@ -1491,10 +1480,10 @@ namespace HaulBuilder
             Double RadiusM,
             Int32 SnapshotTripIndex,
             IReadOnlyCollection<Int32>? SnapshotIndexes,
-            GuidanceOptions? Rules = null
+            Boolean? AllowLeaveField = null
             )
         {
-            GuidanceOptions? PreviousRules = InstallRules(Rules);
+            Boolean? PreviousAllow = InstallAllowLeave(AllowLeaveField);
             try
             {
             if (Grid == null)
@@ -1821,7 +1810,7 @@ namespace HaulBuilder
             }
             finally
             {
-                ActiveRules.Value = PreviousRules;
+                ActiveAllowLeave.Value = PreviousAllow;
             }
         }
 
@@ -1857,7 +1846,7 @@ namespace HaulBuilder
             /// <param name="CellAreaM2">Cell area. Zero skips the light-lane volume test.</param>
             /// <param name="BowlCapacityM3">Bowl capacity. Zero skips the light-lane volume test.</param>
             /// <param name="DeferEnds">True defers a short isolated end fragment. Sweep-up trips pass false.</param>
-            /// <param name="Rules">Dubins rules. Null uses the production defaults, or the rules of the build that called this.</param>
+            /// <param name="AllowLeaveField">True when a connector may leave the field. Null keeps the caller's choice.</param>
             /// <returns>The chosen lanes and the course they drive.</returns>
             static public DirectionChoice ChooseDirections
             (
@@ -1875,10 +1864,10 @@ namespace HaulBuilder
             Double CellAreaM2 = 0.0,
             Double BowlCapacityM3 = 0.0,
             Boolean DeferEnds = true,
-            GuidanceOptions? Rules = null
+            Boolean? AllowLeaveField = null
             )
         {
-            GuidanceOptions? PreviousRules = InstallRules(Rules);
+            Boolean? PreviousAllow = InstallAllowLeave(AllowLeaveField);
             try
             {
             if (CutLanes == null)
@@ -2042,7 +2031,7 @@ namespace HaulBuilder
             }
             finally
             {
-                ActiveRules.Value = PreviousRules;
+                ActiveAllowLeave.Value = PreviousAllow;
             }
         }
 
@@ -3515,7 +3504,7 @@ namespace HaulBuilder
         /// <param name="FitJoints">True trims a short joint. False draws the lanes as they already are.</param>
         /// <param name="CellAreaM2">Cell area. Zero skips the light-lane volume test.</param>
         /// <param name="BowlCapacityM3">Bowl capacity. Zero skips the light-lane volume test.</param>
-        /// <param name="Rules">Dubins rules. Null uses the production defaults, or the rules of the build that called this.</param>
+        /// <param name="AllowLeaveField">True when a connector may leave the field. Null keeps the caller's choice.</param>
         /// <returns>The trip path and clock.</returns>
         static public TripCourse BuildCourse
             (
@@ -3534,10 +3523,10 @@ namespace HaulBuilder
             Boolean FitJoints = true,
             Double CellAreaM2 = 0.0,
             Double BowlCapacityM3 = 0.0,
-            GuidanceOptions? Rules = null
+            Boolean? AllowLeaveField = null
             )
         {
-            GuidanceOptions? PreviousRules = InstallRules(Rules);
+            Boolean? PreviousAllow = InstallAllowLeave(AllowLeaveField);
             try
             {
             List<WorkLane> CutWork = new List<WorkLane>(CutLanes);
@@ -3662,7 +3651,7 @@ namespace HaulBuilder
             }
             finally
             {
-                ActiveRules.Value = PreviousRules;
+                ActiveAllowLeave.Value = PreviousAllow;
             }
         }
 
@@ -4274,7 +4263,7 @@ namespace HaulBuilder
 
         /// <summary>
         /// Adds a lane and its points. Lane time is length over the lane speed.
-        /// The grade pass uses <see cref="GuidanceOptions.GradeLaneSpeedMph"/>.
+        /// The grade pass uses <see cref="HaulSettingConstants.GradeLaneSpeedMph"/>.
         /// </summary>
         private static void AddLane
             (
@@ -4308,7 +4297,7 @@ namespace HaulBuilder
             }
             else if (Action == GuidanceAction.Grade)
             {
-                SpeedMph = CurrentRules.GradeLaneSpeedMph;
+                SpeedMph = HaulSettingConstants.GradeLaneSpeedMph;
             }
 
             Double Seconds = 0.0;
@@ -4316,7 +4305,7 @@ namespace HaulBuilder
             {
                 // The straight runs at cut or fill speed. The quarter circle is
                 // the same speed, and never faster than the arc speed.
-                Double ArcMph = Math.Min(SpeedMph, CurrentRules.ArcSpeedMph);
+                Double ArcMph = Math.Min(SpeedMph, HaulSettingConstants.ArcSpeedMph);
                 Seconds = Lane.StraightLengthM / (SpeedMph * Constants.MPH_TO_MPS);
                 if (ArcMph > 0.0)
                 {
@@ -4420,7 +4409,7 @@ namespace HaulBuilder
         /// Picks the connector for one pair of poses. The six Dubins words are
         /// the candidates. Within the tie of the shortest, the least length
         /// outside the field wins, then the shortest. With
-        /// <see cref="GuidanceOptions.AllowLeaveField"/> off, a path that stays
+        /// <see cref="HaulBuilderOptions.AllowLeaveField"/> off, a path that stays
         /// in the field wins over any path that leaves. With it on, a clearly
         /// shorter path stays chosen, including one that leaves the field.
         /// </summary>
@@ -4469,7 +4458,7 @@ namespace HaulBuilder
             Func<Double, Double, Boolean>? Inside
             )
         {
-            if (!CurrentRules.AllowLeaveField)
+            if (!AllowLeave)
             {
                 Int32 InsideBest = -1;
                 for (Int32 Index = 0; Index < Candidates.Count; Index += 1)
@@ -4506,7 +4495,7 @@ namespace HaulBuilder
 
             // The tie band is a fraction of the shortest length, or a number of
             // radii when that is wider. Past the band, the shorter path wins.
-            Double Allowance = Math.Max(CurrentRules.ConnectorTieFraction * Shortest, CurrentRules.ConnectorTieRadii * RadiusM);
+            Double Allowance = Math.Max(HaulSettingConstants.ConnectorTieFraction * Shortest, HaulSettingConstants.ConnectorTieRadii * RadiusM);
             Double Limit = Shortest + Allowance;
             Int32 Best = 0;
             Double BestOutside = Double.PositiveInfinity;
@@ -4839,7 +4828,7 @@ namespace HaulBuilder
                 }
                 else
                 {
-                    Seconds += Piece.LengthM / (CurrentRules.ArcSpeedMph * Constants.MPH_TO_MPS);
+                    Seconds += Piece.LengthM / (HaulSettingConstants.ArcSpeedMph * Constants.MPH_TO_MPS);
                 }
             }
 
@@ -6506,7 +6495,7 @@ namespace HaulBuilder
             Int32 Count = Passes.Count;
             Double[] Productive = new Double[Count];
             List<Int32> Pending = new List<Int32>();
-            Double Limit = CurrentRules.ShortJointRadii * RadiusM;
+            Double Limit = HaulSettingConstants.ShortJointRadii * RadiusM;
             for (Int32 Index = 0; Index < Count; Index += 1)
             {
                 if (Passes[Index].Stage != HaulStage.Correcting)
@@ -6518,7 +6507,7 @@ namespace HaulBuilder
                 Double Connectors = ConnectorLengthM(Courses[Index]);
                 Boolean Short = Productive[Index] < Limit;
                 Boolean Heavy = (Productive[Index] > 1e-6)
-                    ? ((Connectors / Productive[Index]) > CurrentRules.LeftoverRatio)
+                    ? ((Connectors / Productive[Index]) > HaulSettingConstants.LeftoverRatio)
                     : (Connectors > 1e-6);
                 if (Short || Heavy)
                 {
@@ -6762,7 +6751,7 @@ namespace HaulBuilder
             Double BowlCapacityM3
             )
         {
-            if ((RadiusM > 0.0) && (Lane.LengthM < (CurrentRules.NearEmptyRadii * RadiusM)))
+            if ((RadiusM > 0.0) && (Lane.LengthM < (HaulSettingConstants.NearEmptyRadii * RadiusM)))
             {
                 return true;
             }
@@ -6778,7 +6767,7 @@ namespace HaulBuilder
                 return false;
             }
 
-            return Volume < (CurrentRules.NearEmptyBowlFraction * BowlCapacityM3);
+            return Volume < (HaulSettingConstants.NearEmptyBowlFraction * BowlCapacityM3);
         }
 
         /// <summary>
@@ -6927,7 +6916,7 @@ namespace HaulBuilder
         {
             List<Int32> Drop = new List<Int32>();
             Dictionary<Int32, List<Int32>> Groups = IndexesByLine(LineIds);
-            Double SpanLimit = CurrentRules.EndFragmentSpanRadii * RadiusM;
+            Double SpanLimit = HaulSettingConstants.EndFragmentSpanRadii * RadiusM;
             foreach (List<Int32> Group in Groups.Values)
             {
                 // A multi-lane line already peeled its own ends.
@@ -7012,7 +7001,7 @@ namespace HaulBuilder
             Double RadiusM
             )
         {
-            if ((Line.Count == 0) || (Fragment.LengthM >= (CurrentRules.EndFragmentSpanRadii * RadiusM)))
+            if ((Line.Count == 0) || (Fragment.LengthM >= (HaulSettingConstants.EndFragmentSpanRadii * RadiusM)))
             {
                 return false;
             }
@@ -7052,7 +7041,7 @@ namespace HaulBuilder
 
             // AxisHeading is only carried so the axis call stays complete.
             _ = AxisHeading;
-            return Gap > (CurrentRules.EndFragmentGapRadii * RadiusM);
+            return Gap > (HaulSettingConstants.EndFragmentGapRadii * RadiusM);
         }
 
         /// <summary>
@@ -7184,7 +7173,7 @@ namespace HaulBuilder
             Double RadiusM
             )
         {
-            if (End.LengthM >= (CurrentRules.EndFragmentSpanRadii * RadiusM))
+            if (End.LengthM >= (HaulSettingConstants.EndFragmentSpanRadii * RadiusM))
             {
                 return false;
             }
@@ -7193,7 +7182,7 @@ namespace HaulBuilder
             Double Gap = EndIsHigh
                 ? PoseGap(Neighbor.End, End.Start)
                 : PoseGap(End.End, Neighbor.Start);
-            return Gap > (CurrentRules.EndFragmentGapRadii * RadiusM);
+            return Gap > (HaulSettingConstants.EndFragmentGapRadii * RadiusM);
         }
 
         /// <summary>
@@ -7278,8 +7267,8 @@ namespace HaulBuilder
                 return Lane;
             }
 
-            Double GapLimit = CurrentRules.EndFragmentGapRadii * RadiusM;
-            Double SpanLimit = CurrentRules.EndFragmentSpanRadii * RadiusM;
+            Double GapLimit = HaulSettingConstants.EndFragmentGapRadii * RadiusM;
+            Double SpanLimit = HaulSettingConstants.EndFragmentSpanRadii * RadiusM;
             List<(Double Station, Int32 Index)> Placed = new List<(Double Station, Int32 Index)>();
             List<Int32> Unplaced = new List<Int32>();
             for (Int32 Index = 0; Index < Lane.Cells.Count; Index += 1)
@@ -8021,7 +8010,7 @@ namespace HaulBuilder
             Double BowlBcy
             )
         {
-            Double Reach = CurrentRules.MergeRouteRadii * RadiusM;
+            Double Reach = HaulSettingConstants.MergeRouteRadii * RadiusM;
             Int32 Best = -1;
             Double BestDist = 0.0;
             for (Int32 Index = Source + 1; Index < Passes.Count; Index += 1)
@@ -8459,9 +8448,9 @@ namespace HaulBuilder
                 return Seen.IndexOf(Left).CompareTo(Seen.IndexOf(Right));
             });
             Int32 Keep = Ranked.Count;
-            if (Keep > CurrentRules.MaxCorrectingLines)
+            if (Keep > HaulSettingConstants.MaxCorrectingLines)
             {
-                Keep = CurrentRules.MaxCorrectingLines;
+                Keep = HaulSettingConstants.MaxCorrectingLines;
             }
 
             for (Int32 Index = Keep; Index < Ranked.Count; Index += 1)
@@ -8557,7 +8546,7 @@ namespace HaulBuilder
                 }
 
                 Double Gap = PoseGap(Left.End, Right.Start);
-                if (Gap >= (CurrentRules.ShortJointRadii * RadiusM))
+                if (Gap >= (HaulSettingConstants.ShortJointRadii * RadiusM))
                 {
                     continue;
                 }
@@ -8694,13 +8683,13 @@ namespace HaulBuilder
             }
 
             Double Gap = PoseGap(From, To);
-            if (Gap >= (CurrentRules.ShortJointRadii * RadiusM))
+            if (Gap >= (HaulSettingConstants.ShortJointRadii * RadiusM))
             {
                 return false;
             }
 
             Double Turn = Math.Abs(DubinsConnector.WrapPi(To.HeadingRad - From.HeadingRad));
-            if (Turn >= (CurrentRules.SteerHeadingDeg * Math.PI / Constants.DEGREES_PER_HALF_TURN))
+            if (Turn >= (HaulSettingConstants.SteerHeadingDeg * Math.PI / Constants.DEGREES_PER_HALF_TURN))
             {
                 return false;
             }

@@ -142,15 +142,17 @@ namespace ProfileReport
                 Options.MaxBladeUpTransitM = Double.Parse(BladeUpText, CultureInfo.InvariantCulture);
             }
 
-            if (!String.IsNullOrWhiteSpace(LineupText))
+            if (String.Equals(LineupText, "Join1m", StringComparison.OrdinalIgnoreCase))
             {
-                if (!Enum.TryParse(LineupText, ignoreCase: true, out LineupMode Mode))
-                {
-                    Console.Error.WriteLine("Lineup mode must be Current or Join1m.");
-                    return 1;
-                }
-
-                Options.LineupMode = Mode;
+                // Old scripts named the short join. Explicit lengths below still win.
+                Options.EntryLineupFt = LineupLengths.JOIN_ENTRY_FT;
+                Options.ExitStraightFt = 0.0;
+            }
+            else if (!String.IsNullOrWhiteSpace(LineupText)
+                && !String.Equals(LineupText, "Current", StringComparison.OrdinalIgnoreCase))
+            {
+                Console.Error.WriteLine("Lineup mode must be Current or Join1m.");
+                return 1;
             }
 
             if (!String.IsNullOrWhiteSpace(EntryLineupText))
@@ -462,7 +464,7 @@ namespace ProfileReport
             Summary.MinTripLoadPct = Result.Options?.MinTripLoadPct ?? 0.0;
             Summary.ResidueSweep = Result.Options?.ResidueSweep ?? false;
             Summary.MaxBladeUpTransitM = Result.Options?.MaxBladeUpTransitM ?? 0.0;
-            Summary.LineupMode = (Result.Options?.LineupMode ?? LineupMode.Current).ToString();
+            Summary.LineupMode = DescribeLineup(Result.Options);
             if (Result.Options != null)
             {
                 Summary.EntryLineupFt = LineupLengths.EntryFeet(Result.Options);
@@ -1182,6 +1184,30 @@ namespace ProfileReport
             }
 
             return false;
+        }
+
+        /// <summary>
+        /// Describes the entry and exit lengths for the stats line.
+        /// </summary>
+        /// <param name="Options">Options of the run, or null.</param>
+        /// <returns>The two lengths, or Current when both are unset.</returns>
+        private static String DescribeLineup
+            (
+            HaulBuilderOptions? Options
+            )
+        {
+            if (Options == null)
+            {
+                return "Current";
+            }
+
+            Double Entry = LineupLengths.EntryFeet(Options);
+            Double Exit = LineupLengths.ExitFeet(Options);
+            return String.Format(
+                CultureInfo.InvariantCulture,
+                "entry {0:0.###} ft, exit {1:0.###} ft",
+                Entry,
+                Exit);
         }
     }
 

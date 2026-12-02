@@ -55,14 +55,16 @@ namespace HaulBuilder.Tests
             )
         {
             HaulBuilderOptions Join = new HaulBuilderOptions();
-            Join.LineupMode = LineupMode.Join1m;
+            Join.EntryLineupFt = LineupLengths.JOIN_ENTRY_FT;
+            Join.ExitStraightFt = 0.0;
             Assert.Equal(1.0, LineupLengths.EntryMetres(Join), 9);
             Assert.Equal(0.0, LineupLengths.ExitMetres(Join));
             Assert.Equal("explicit", LineupLengths.EntrySource(Join));
             Assert.Equal("explicit", LineupLengths.ExitSource(Join));
 
             HaulBuilderOptions Current = new HaulBuilderOptions();
-            Current.LineupMode = LineupMode.Current;
+            Current.EntryLineupFt = null;
+            Current.ExitStraightFt = null;
             Assert.Equal(Current.EquipmentLengthFt, LineupLengths.EntryFeet(Current));
             Assert.Equal(Current.EquipmentLengthFt, LineupLengths.ExitFeet(Current));
             Assert.Equal("equipment length", LineupLengths.EntrySource(Current));
@@ -77,7 +79,8 @@ namespace HaulBuilder.Tests
             )
         {
             HaulBuilderOptions Options = new HaulBuilderOptions();
-            Options.LineupMode = LineupMode.Join1m;
+            Options.EntryLineupFt = LineupLengths.JOIN_ENTRY_FT;
+            Options.ExitStraightFt = 0.0;
             Options.EntryLineupFt = 10.0;
             Assert.Equal(10.0, LineupLengths.EntryFeet(Options));
             Assert.Equal(0.0, LineupLengths.ExitFeet(Options));
@@ -100,15 +103,17 @@ namespace HaulBuilder.Tests
             HaulBuilderOptions Intermediate = new HaulBuilderOptions();
             Intermediate.PlanProfile = PlanProfile.Intermediate;
             PlanProfilePresets.Apply(Intermediate);
-            Assert.Equal(LineupMode.Current, Intermediate.LineupMode);
             Assert.Equal("profile", LineupLengths.EntrySource(Intermediate));
             Assert.Equal(1.0, LineupLengths.EntryMetres(Intermediate), 9);
             Assert.Equal(0.0, LineupLengths.ExitMetres(Intermediate));
 
             HaulBuilderOptions Kept = new HaulBuilderOptions();
             Kept.PlanProfile = PlanProfile.Intermediate;
-            Kept.LineupMode = LineupMode.Current;
+            Kept.EntryLineupFt = null;
+            Kept.ExitStraightFt = null;
             PlanProfilePresets.Apply(Kept);
+            // Assigning null is explicit, so Intermediate leaves the equipment length in place.
+            Assert.Null(Kept.EntryLineupFt);
             Assert.Equal(Kept.EquipmentLengthFt, LineupLengths.EntryFeet(Kept));
             Assert.Equal("equipment length", LineupLengths.EntrySource(Kept));
 
@@ -133,8 +138,6 @@ namespace HaulBuilder.Tests
         {
             HaulBuilderOptions Options = new HaulBuilderOptions();
             Options.EquipmentLengthFt = 40.0;
-            Options.EnableMinimumWorkLength = true;
-            Options.MinimumWorkLengthFt = 0.0;
             Options.EntryLineupFt = 10.0;
             Options.ExitStraightFt = 0.0;
             Assert.Equal(20.0, Options.ResolveMinimumWorkLengthFt());

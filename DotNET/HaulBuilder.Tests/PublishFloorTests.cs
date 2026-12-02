@@ -53,7 +53,7 @@ namespace HaulBuilder.Tests
         {
             HaulBuilderOptions Options = new HaulBuilderOptions();
             Options.MinTripLoadPct = 0.25;
-            Assert.Equal(SmallLoadRules.DEFAULT_MIN_TRIP_LOAD_PCT, Options.Optimization.MinTripLoadPct);
+            Assert.Equal(SmallLoadRules.DEFAULT_MIN_TRIP_LOAD_PCT, Options.Optimization.PackingMinLoadPct);
             Assert.False(Options.ResidueSweep);
         }
 

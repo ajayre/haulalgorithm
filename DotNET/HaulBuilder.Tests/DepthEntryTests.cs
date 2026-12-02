@@ -54,15 +54,12 @@ namespace HaulBuilder.Tests
                     SkipHaulPlan = true,
                     IncludeGuidanceCsv = false,
                 };
-                Passed.Optimization.LandPlaneMaxMoveMm = 24.99995;
                 HaulBuilderResult Result = new HaulBuilderEngine().Run(Passed);
                 Assert.Equal(60.999878, Passed.MaxDepthMm);
                 Assert.Equal(9.99998, Passed.ToleranceMm);
-                Assert.Equal(24.99995, Passed.Optimization.LandPlaneMaxMoveMm);
                 Assert.NotNull(Result.Options);
                 Assert.Equal(61.0, Result.Options.MaxDepthMm);
                 Assert.Equal(10.0, Result.Options.ToleranceMm);
-                Assert.Equal(25.0, Result.Options.Optimization.LandPlaneMaxMoveMm);
                 Assert.NotNull(Result.Grid);
                 Assert.Equal(61.0, Result.Grid.MaxDepthMm);
             }

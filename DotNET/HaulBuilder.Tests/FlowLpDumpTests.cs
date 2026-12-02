@@ -31,8 +31,6 @@ namespace HaulBuilder.Tests
                 SkipGuidance = true,
                 IncludeGuidanceCsv = false,
             };
-            Options.Optimization.EnableCycleChainOptimization = false;
-            Options.Optimization.PairRefinementRounds = 0;
             HaulBuilderResult Result = new HaulBuilderEngine().Run(Options);
             Assert.NotNull(Result.PassResult);
             Assert.NotNull(Result.Grid);
@@ -123,7 +121,7 @@ namespace HaulBuilder.Tests
                     "cluster_hours " + (ClusterS / 3600.0).ToString("R", System.Globalization.CultureInfo.InvariantCulture),
                     "thin_hours " + (ThinS / 3600.0).ToString("R", System.Globalization.CultureInfo.InvariantCulture),
                     "correcting_pass_hours " + (CorrectS / 3600.0).ToString("R", System.Globalization.CultureInfo.InvariantCulture),
-                    "window " + Options.Optimization.ClusterModeAverageWindow.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    "window " + HaulSettingConstants.ClusterModeAverageWindow.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 });
             Console.WriteLine("stage clock: {0}", ClockPath);
         }

@@ -162,11 +162,8 @@ public sealed class FlowRibbonSearchTests
 			AgdPath = agdPath,
 			GridSizeFt = 8.5,
 			SkipGuidance = false,
-			EnableMinimumWorkLength = false
+			MinimumWorkLengthFt = 0.0,
 		};
-		haulBuilderOptions.Optimization.EnableRouteConsolidation = false;
-		haulBuilderOptions.Optimization.EnableCycleChainOptimization = false;
-		haulBuilderOptions.Optimization.PairRefinementRounds = 0;
 		HaulBuilderResult haulBuilderResult = new HaulBuilderEngine().Run(haulBuilderOptions);
 		Assert.NotNull(haulBuilderResult.LifecycleGuidance);
 		Assert.True(haulBuilderResult.LifecycleGuidance.Success, haulBuilderResult.LifecycleGuidance.FailureReason);
@@ -198,8 +195,6 @@ public sealed class FlowRibbonSearchTests
 			SkipGuidance = true,
 			IncludeGuidanceCsv = false
 		};
-		haulBuilderOptions.Optimization.EnableCycleChainOptimization = false;
-		haulBuilderOptions.Optimization.PairRefinementRounds = 0;
 		HaulBuilderResult haulBuilderResult = new HaulBuilderEngine().Run(haulBuilderOptions);
 		Assert.NotNull(haulBuilderResult.Route);
 		Assert.NotNull(haulBuilderResult.Grid);
@@ -242,8 +237,6 @@ public sealed class FlowRibbonSearchTests
 			SkipGuidance = true,
 			IncludeGuidanceCsv = false
 		};
-		haulBuilderOptions.Optimization.EnableCycleChainOptimization = false;
-		haulBuilderOptions.Optimization.PairRefinementRounds = 0;
 		HaulBuilderResult haulBuilderResult = new HaulBuilderEngine().Run(haulBuilderOptions);
 		Assert.NotNull(haulBuilderResult.PassResult);
 		Assert.NotNull(haulBuilderResult.Grid);
@@ -298,8 +291,6 @@ public sealed class FlowRibbonSearchTests
 			SkipGuidance = true,
 			IncludeGuidanceCsv = false
 		};
-		haulBuilderOptions.Optimization.EnableCycleChainOptimization = false;
-		haulBuilderOptions.Optimization.PairRefinementRounds = 0;
 		HaulBuilderResult haulBuilderResult = new HaulBuilderEngine().Run(haulBuilderOptions);
 		Assert.NotNull(haulBuilderResult.PassResult);
 		Assert.NotNull(haulBuilderResult.Grid);
@@ -347,8 +338,6 @@ public sealed class FlowRibbonSearchTests
 			SkipGuidance = true,
 			IncludeGuidanceCsv = false
 		};
-		haulBuilderOptions.Optimization.EnableCycleChainOptimization = false;
-		haulBuilderOptions.Optimization.PairRefinementRounds = 0;
 		HaulBuilderResult haulBuilderResult = new HaulBuilderEngine().Run(haulBuilderOptions);
 		Assert.NotNull(haulBuilderResult.PassResult);
 		Assert.NotNull(haulBuilderResult.Grid);
@@ -397,8 +386,6 @@ public sealed class FlowRibbonSearchTests
 			SkipGuidance = true,
 			IncludeGuidanceCsv = false
 		};
-		haulBuilderOptions.Optimization.EnableCycleChainOptimization = false;
-		haulBuilderOptions.Optimization.PairRefinementRounds = 0;
 		HaulBuilderResult haulBuilderResult = new HaulBuilderEngine().Run(haulBuilderOptions);
 		Assert.NotNull(haulBuilderResult.PassResult);
 		Assert.NotNull(haulBuilderResult.Grid);
@@ -463,8 +450,6 @@ public sealed class FlowRibbonSearchTests
 			SkipGuidance = true,
 			IncludeGuidanceCsv = false
 		};
-		haulBuilderOptions.Optimization.EnableCycleChainOptimization = false;
-		haulBuilderOptions.Optimization.PairRefinementRounds = 0;
 		HaulBuilderResult haulBuilderResult = new HaulBuilderEngine().Run(haulBuilderOptions);
 		Assert.NotNull(haulBuilderResult.PassResult);
 		Assert.NotNull(haulBuilderResult.Grid);
@@ -529,8 +514,6 @@ public sealed class FlowRibbonSearchTests
 			SkipGuidance = true,
 			IncludeGuidanceCsv = false
 		};
-		haulBuilderOptions.Optimization.EnableCycleChainOptimization = false;
-		haulBuilderOptions.Optimization.PairRefinementRounds = 0;
 		HaulBuilderResult haulBuilderResult = new HaulBuilderEngine().Run(haulBuilderOptions);
 		Assert.NotNull(haulBuilderResult.PassResult);
 		Assert.NotNull(haulBuilderResult.Grid);
@@ -595,8 +578,6 @@ public sealed class FlowRibbonSearchTests
 			SkipGuidance = true,
 			IncludeGuidanceCsv = false
 		};
-		haulBuilderOptions.Optimization.EnableCycleChainOptimization = false;
-		haulBuilderOptions.Optimization.PairRefinementRounds = 0;
 		HaulBuilderResult haulBuilderResult = new HaulBuilderEngine().Run(haulBuilderOptions);
 		Assert.NotNull(haulBuilderResult.PassResult);
 		Assert.NotNull(haulBuilderResult.Grid);
@@ -661,8 +642,6 @@ public sealed class FlowRibbonSearchTests
 			SkipGuidance = true,
 			IncludeGuidanceCsv = false
 		};
-		haulBuilderOptions.Optimization.EnableCycleChainOptimization = false;
-		haulBuilderOptions.Optimization.PairRefinementRounds = 0;
 		HaulBuilderResult haulBuilderResult = new HaulBuilderEngine().Run(haulBuilderOptions);
 		Assert.NotNull(haulBuilderResult.PassResult);
 		Assert.NotNull(haulBuilderResult.Grid);
@@ -763,8 +742,6 @@ public sealed class FlowRibbonSearchTests
 			SkipGuidance = true,
 			IncludeGuidanceCsv = false
 		};
-		haulBuilderOptions.Optimization.EnableCycleChainOptimization = false;
-		haulBuilderOptions.Optimization.PairRefinementRounds = 0;
 		HaulBuilderResult haulBuilderResult = new HaulBuilderEngine().Run(haulBuilderOptions);
 		Assert.NotNull(haulBuilderResult.PassResult);
 		Assert.NotNull(haulBuilderResult.Grid);
@@ -827,8 +804,6 @@ public sealed class FlowRibbonSearchTests
 			SkipGuidance = true,
 			IncludeGuidanceCsv = false
 		};
-		haulBuilderOptions.Optimization.EnableCycleChainOptimization = false;
-		haulBuilderOptions.Optimization.PairRefinementRounds = 0;
 		HaulBuilderResult haulBuilderResult = new HaulBuilderEngine().Run(haulBuilderOptions);
 		Assert.NotNull(haulBuilderResult.Route);
 		Assert.NotNull(haulBuilderResult.Grid);
@@ -858,8 +833,6 @@ public sealed class FlowRibbonSearchTests
 			SkipGuidance = true,
 			IncludeGuidanceCsv = false
 		};
-		haulBuilderOptions.Optimization.EnableCycleChainOptimization = false;
-		haulBuilderOptions.Optimization.PairRefinementRounds = 0;
 		HaulBuilderResult haulBuilderResult = new HaulBuilderEngine().Run(haulBuilderOptions);
 		Assert.NotNull(haulBuilderResult.Route);
 		Assert.NotNull(haulBuilderResult.Grid);

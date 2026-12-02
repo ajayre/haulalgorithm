@@ -172,7 +172,7 @@ namespace HaulBuilder
                 BitConverter.DoubleToInt64Bits(MaxManualAssistM),
                 BitConverter.DoubleToInt64Bits(EdgeAllowanceM),
                 AllowForwardDetour,
-                GuidanceOptions.LeaveFieldAllowed);
+                LeaveField.Allowed);
             lock (ConnectCacheLock)
             {
                 if (RetainedConnectCache.TryGetValue(
@@ -376,7 +376,7 @@ namespace HaulBuilder
             ConnectorPlanner.Result Automatic = ConnectorPlanner.Connect(
                 Start, End, MinimumRadiusM, SampleSpacingM, Field);
             // A permitted leave keeps the short curve. The in-field snake is the fallback.
-            Boolean Leave = GuidanceOptions.LeaveFieldAllowed;
+            Boolean Leave = LeaveField.Allowed;
             Boolean ArcAllowed = (Arc.Count > 0)
                 && (Leave || DensePolylineAllowed(Arc, Field, null));
             Boolean GentleAllowed = (Gentle.Count > 0)
@@ -1185,7 +1185,7 @@ namespace HaulBuilder
                         (B0 * P0.X) + (B1 * P1.X) + (B2 * P2.X) + (B3 * P3.X),
                         (B0 * P0.Y) + (B1 * P1.Y) + (B2 * P2.Y) + (B3 * P3.Y));
                     // Leaving is a valid bend only for a run that opted in.
-                    if ((!GuidanceOptions.LeaveFieldAllowed && !Field.ContainsWorldXy(Point.X, Point.Y))
+                    if ((!LeaveField.Allowed && !Field.ContainsWorldXy(Point.X, Point.Y))
                         || !CurvatureValid(
                             T, P0, P1, P2, P3, MinimumRadiusM))
                     {

@@ -459,9 +459,7 @@ namespace HaulBuilder
                 FillSpeedMps = MetresPerSecond(
                     Options.FillSpeedMph,
                     Constants.DEFAULT_FILL_SPEED_MPH),
-                MaxFragmentsPerTrip = Options.Optimization.MaxFragmentsPerTrip < 1
-                    ? DEFAULT_MAX_FRAGMENTS_PER_TRIP
-                    : Options.Optimization.MaxFragmentsPerTrip,
+                MaxFragmentsPerTrip = Options.Optimization.MaxFragmentsPerTrip,
                 MaxCleanupSweeps = Options.Optimization.MaxCleanupSweeps < 0
                     ? DEFAULT_MAX_CLEANUP_SWEEPS
                     : Options.Optimization.MaxCleanupSweeps,
@@ -475,9 +473,7 @@ namespace HaulBuilder
                     : 0.0,
                 EntryLineupM = LineupLengths.EntryMetres(Options),
                 ExitStraightM = LineupLengths.ExitMetres(Options),
-                LandPlaneMaxMoveM = Options.Optimization.LandPlaneMaxMoveMm > 0.0
-                    ? Options.Optimization.LandPlaneMaxMoveMm / 1000.0
-                    : (DEFAULT_LAND_PLANE_MAX_MOVE_MM / 1000.0),
+                LandPlaneMaxMoveM = HaulSettingConstants.LandPlaneMaxMoveMm / 1000.0,
                 EquipmentLengthM = Options.EquipmentLengthFt > 0.0
                     ? Options.EquipmentLengthFt * Constants.FEET_TO_METERS
                     : DefaultEquipmentLengthM,

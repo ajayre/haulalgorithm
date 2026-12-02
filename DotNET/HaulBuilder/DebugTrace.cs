@@ -56,7 +56,7 @@ namespace HaulBuilder
             StringBuilder Text = new StringBuilder();
             WriteHeader(Text, FullPath, Failure, Elapsed, Options, Result);
             WriteLine(Text, 0, "Options");
-            WriteObject(Text, Options, 2);
+            WriteCatalogue(Text, Options);
             WriteDecisions(Text, Result);
             WriteStats(Text, Options, Result);
             WriteHauls(Text, Options, Result);
@@ -188,7 +188,7 @@ namespace HaulBuilder
             }
             WriteLine(Text, 0, "Entry lineup: " + FormatNumber(LineupLengths.EntryFeet(Options)) + " ft (" + LineupLengths.EntrySource(Options) + ")");
             WriteLine(Text, 0, "Exit straight: " + FormatNumber(LineupLengths.ExitFeet(Options)) + " ft (" + LineupLengths.ExitSource(Options) + ")");
-            WriteLine(Text, 0, "Allow leave field: " + YesNo(Options.Guidance.AllowLeaveField) + " (" + ProfileSources.Word(Sources.AllowLeaveFromProfile) + ")");
+            WriteLine(Text, 0, "Allow leave field: " + YesNo(Options.AllowLeaveField) + " (" + ProfileSources.Word(Sources.AllowLeaveFromProfile) + ")");
         }
 
         /// <summary>Full path of the AGD, or the original text when it cannot be resolved.</summary>
@@ -546,6 +546,79 @@ namespace HaulBuilder
         /// <param name="Text">Trace being built.</param>
         /// <param name="Value">Options object, road, or pad.</param>
         /// <param name="Indent">Spaces before each line.</param>
+        /// <summary>
+        /// Writes the options in catalogue order, with a heading for each group.
+        /// </summary>
+        /// <param name="Text">Trace being built.</param>
+        /// <param name="Options">Options of the run.</param>
+        private static void WriteCatalogue
+            (
+            StringBuilder Text,
+            HaulBuilderOptions Options
+            )
+        {
+            SettingGroup? Last = null;
+            foreach (SettingCatalogueEntry Entry in SettingCatalogue.Entries)
+            {
+                if (Last != Entry.Group)
+                {
+                    WriteLine(Text, 2, GroupHeading(Entry.Group));
+                    Last = Entry.Group;
+                }
+
+                Object? Owner = Options;
+                String Name = Entry.Name;
+                Int32 Dot = Name.IndexOf('.');
+                if (Dot > 0)
+                {
+                    // Nested groups are properties of the options, not of the catalogue name.
+                    String ContainerName = Name.Substring(0, Dot);
+                    PropertyInfo? Container = typeof(HaulBuilderOptions).GetProperty(ContainerName);
+                    Owner = Container?.GetValue(Options);
+                    Name = Name.Substring(Dot + 1);
+                }
+
+                if (Owner == null)
+                {
+                    WriteLine(Text, 4, SplitWords(Name) + ": not set");
+                    continue;
+                }
+
+                PropertyInfo? Property = Owner.GetType().GetProperty(Name);
+                if (Property == null)
+                {
+                    WriteLine(Text, 4, SplitWords(Name) + ": not set");
+                    continue;
+                }
+
+                WriteProperty(Text, Owner, Property, 4);
+            }
+        }
+
+        /// <summary>Heading printed before a catalogue group.</summary>
+        /// <param name="Group">Group whose settings follow.</param>
+        /// <returns>The heading text.</returns>
+        private static String GroupHeading
+            (
+            SettingGroup Group
+            )
+        {
+            return Group switch
+            {
+                SettingGroup.Plan => "Plan",
+                SettingGroup.Field => "Field",
+                SettingGroup.Machine => "Machine",
+                SettingGroup.Diesel => "Diesel",
+                SettingGroup.AdvancedOptimisation => "Advanced optimisation",
+                SettingGroup.RoadsAndPads => "Roads and pads",
+                SettingGroup.OutputAndImages => "Output and images",
+                SettingGroup.Debug => "Debug",
+                SettingGroup.Pivot => "Pivot",
+                SettingGroup.Ponding => "Ponding",
+                _ => Group.ToString() ?? String.Empty,
+            };
+        }
+
         private static void WriteObject
             (
             StringBuilder Text,
@@ -772,6 +845,7 @@ namespace HaulBuilder
 
             // These two store a fraction of the bowl. 0.15 is 15 percent, not 0.15 percent.
             if (String.Equals(Name, "MinTripLoadPct", StringComparison.Ordinal)
+                || String.Equals(Name, "PackingMinLoadPct", StringComparison.Ordinal)
                 || String.Equals(Name, "RoadMinTripLoadPct", StringComparison.Ordinal))
             {
                 return (SplitWords(Name.Substring(0, Name.Length - 3)), "%", 100.0);

@@ -60,7 +60,7 @@ namespace HaulBuilder
                 // Ambient minimum length aligns compact preflight with guidance.
                 using (CoveragePlanner.PushMinimumWorkLength(
                     Opt.ResolveMinimumWorkLengthM()))
-                using (GuidanceOptions.PushAllowLeaveField(Opt.Guidance.AllowLeaveField))
+                using (LeaveField.Push(Opt.AllowLeaveField))
                 using (SmallLoadRules.Push(Opt))
                 {
                     // The same permission covers route retreat and the Dubins connectors.
@@ -202,7 +202,7 @@ namespace HaulBuilder
             FlowField Flow = FlowFieldSolver.Compute(Grid, "poisson");
             Result.Flow = Flow;
             Result.PngBytesByName["main"] = Render.RenderPng(
-                Grid, Flow, Opt.PixelsPerCell, Opt.FlowArrowStrideCells);
+                Grid, Flow, HaulSettingConstants.PixelsPerCell, HaulSettingConstants.FlowArrowStrideCells);
 
             if (Opt.SkipHaulPlan)
             {
@@ -264,7 +264,7 @@ namespace HaulBuilder
                         false,
                         Opt.BladeWidthMm / Constants.MILLIMETERS_PER_METER,
                         Opt.MinimumTurningDiameterFt,
-                        Opt.Optimization.ClusterModeAverageWindow,
+                        HaulSettingConstants.ClusterModeAverageWindow,
                         Opt.Optimization.ClusterModeLoadFraction,
                         Clock: new TimeParams(
                             Opt.CutSpeedMph,
@@ -282,12 +282,12 @@ namespace HaulBuilder
                 // A ribbon already hauls along the flow. Swapping its fill for a
                 // nearer centroid would send the soil off that streamline.
                 Boolean FlowRibbons = OptimizedPasses.Exists(Pass => Pass.RibbonOrder);
-                if (!FlowRibbons && (Opt.Optimization.PairRefinementRounds > 0))
+                if (!FlowRibbons && (HaulSettingConstants.PairRefinementRounds > 0))
                 {
                     PairRefinement = HaulPairDistanceRefiner.Refine(
                         OptimizedPasses,
                         Grid,
-                        Opt.Optimization.PairRefinementRounds,
+                        HaulSettingConstants.PairRefinementRounds,
                         HaulPairDistanceRefiner.PairMetric.Centroid,
                         Seed: 0,
                         Obstacles: Obstacles);
@@ -305,7 +305,7 @@ namespace HaulBuilder
                         Ledger,
                         HaulLaneBuilder.LaneAxis.UserHeading,
                         ScraperBcy,
-                        Opt.Optimization.PairRefinementRounds,
+                        HaulSettingConstants.PairRefinementRounds,
                         HaulPairDistanceRefiner.PairMetric.Centroid,
                         Opt.BladeWidthMm / Constants.MILLIMETERS_PER_METER,
                         GradeReturn: true,
@@ -334,7 +334,7 @@ namespace HaulBuilder
                 // throws away the ribbon and the guidance falls back to lanes.
                 Boolean FlowRibbonsForConsolidation =
                     OptimizedPasses.Exists(Pass => Pass.RibbonOrder);
-                if (Opt.Optimization.EnableRouteConsolidation
+                if (HaulSettingConstants.EnableRouteConsolidation
                     && !FlowRibbonsForConsolidation)
                 {
                     RouteConsolidation =
@@ -345,29 +345,14 @@ namespace HaulBuilder
                             Grid.MaxDepthMm / Constants.MILLIMETERS_PER_METER,
                             Opt.BladeWidthMm / Constants.MILLIMETERS_PER_METER,
                             GradeReturn: true,
-                            Opt.Optimization.RouteConsolidationGroupSize,
-                            Opt.Optimization.RouteConsolidationMaximumCycles,
+                            HaulSettingConstants.RouteConsolidationGroupSize,
+                            HaulSettingConstants.RouteConsolidationMaximumCycles,
                             Obstacles);
                     OptimizedPasses = RouteConsolidation.Passes;
                     Result.HaulRouteConsolidation = RouteConsolidation;
                 }
-                if (Opt.Optimization.EnableMultiRouteExchange)
-                {
-                    MultiRouteExchange = HaulMultiRouteExchangeOptimizer.Optimize(
-                        OptimizedPasses,
-                        Grid,
-                        Grid.MaxDepthMm / Constants.MILLIMETERS_PER_METER,
-                        Opt.Optimization.MultiRouteExchangeRounds,
-                        Opt.Optimization.MultiRouteExchangeGroupSize,
-                        Opt.Optimization.MultiRouteExchangeMaximumGroups,
-                        MinimumImprovementM:
-                            Opt.Optimization.MultiRouteExchangeMinimumImprovementM,
-                        BladeWidthM: Opt.BladeWidthMm / Constants.MILLIMETERS_PER_METER,
-                        GradeReturn: true,
-                        Obstacles: Obstacles);
-                    OptimizedPasses = MultiRouteExchange.Passes;
-                    Result.HaulMultiRouteExchange = MultiRouteExchange;
-                }
+                // Multi-route exchange stays off. Turning it on duplicated cells.
+                // The optimizer class remains and is not called.
                 // Bulk stages are done. A cell sitting on a run's line joins that
                 // run before the short trips are packed into their own loads.
                 Double LaneM = Opt.BladeWidthMm / Constants.MILLIMETERS_PER_METER;
@@ -389,7 +374,7 @@ namespace HaulBuilder
                     Grid,
                     ScraperBcy,
                     ReachM,
-                    Opt.Optimization.MinTripLoadPct);
+                    Opt.Optimization.PackingMinLoadPct);
                 Boolean DidPack = !Object.ReferenceEquals(PackedPasses, OptimizedPasses);
                 OptimizedPasses = PackedPasses;
                 if (DidPack)
@@ -581,136 +566,7 @@ namespace HaulBuilder
             Result.Route = Route;
 
             GuidancePlanner.BuildResult? PrecomputedGuidancePlan = null;
-            // Exact chain promotion requires full guidance; skip when callers want a fast preview.
-            if (Opt.Optimization.EnableCycleChainOptimization
-                && !Opt.SkipGuidance)
-            {
-                Route BaselineRoute = Route;
-                PassResult BaselinePassResult = PassResult;
-                TimeParams ChainTimeParameters = new TimeParams(
-                    Opt.CutSpeedMph,
-                    Opt.LoadedTravelSpeedMph,
-                    Opt.FillSpeedMph,
-                    Opt.UnloadedTravelSpeedMph,
-                    Opt.AccelerationTimeS,
-                    Opt.DecelerationTimeS,
-                    Opt.FieldEfficiency);
-                HaulCycleChainOptimizer.Result Chain =
-                    HaulCycleChainOptimizer.Optimize(
-                        Route.OrderedPasses,
-                        Grid,
-                        Opt.BladeWidthMm / Constants.MILLIMETERS_PER_METER,
-                        GradeReturn: true,
-                        DirectionAware: true,
-                        Opt.UnloadedTravelSpeedMph,
-                        Opt.TurnSpeedMph,
-                        Opt.MinimumTurningDiameterFt,
-                        ChainTimeParameters,
-                        Opt.Optimization.CycleChainRounds,
-                        Opt.Optimization.CycleChainCandidatesPerRoute,
-                        Opt.Optimization.CycleChainMinimumImprovementSeconds,
-                        Obstacles);
-                PassResult CandidatePassResult = new PassResult(
-                    Chain.Passes,
-                    PassResult.Rounds,
-                    PassResult.UnmatchedCutBcy,
-                    PassResult.UnmatchedFillBcy);
-                Route CandidateRoute;
-                HaulRouteBanding.Result? BandedCandidate = null;
-                if (Opt.Optimization.EnableEarlyFullStripBanding)
-                {
-                    // Fill exchanges can change which load is one strip. Band again
-                    // so the window still cannot pull an edge load forward.
-                    BandedCandidate = BandProductionRoute(
-                        Chain.Passes,
-                        EdgeCutCells,
-                        EdgeFillCells,
-                        Opt,
-                        Obstacles);
-                    CandidateRoute = BandedCandidate.Route;
-                }
-                else
-                {
-                    CandidateRoute = new Route(
-                        Enumerable.Range(0, Chain.Passes.Count).ToList(),
-                        Chain.Passes,
-                        Routing.CalculateDeadhead(
-                            Chain.Passes,
-                            GradeReturn: true,
-                            Obstacles));
-                    if (ActiveReorderWindow > 0)
-                    {
-                        Routing.RefineRouteOrder(
-                            CandidateRoute,
-                            ActiveReorderWindow,
-                            GradeReturn: true,
-                            DirectionAware: true,
-                            Opt.UnloadedTravelSpeedMph,
-                            Opt.TurnSpeedMph,
-                            Opt.MinimumTurningDiameterFt,
-                            12,
-                            Obstacles,
-                            OrderByDistance: Opt.Optimization.OptimizeRouteOrderByDistance);
-                    }
-                }
-                Result.HaulCycleChainOptimization = Chain;
-                if (Chain.AcceptedSwaps > 0)
-                {
-                    GuidanceCostOracle.Result BaselineExact =
-                        GuidanceCostOracle.EvaluatePlan(
-                            BaselineRoute, Grid, Field, HeadingDeg, Opt,
-                            CancellationToken: CancellationToken);
-                    GuidanceCostOracle.Result CandidateExact =
-                        GuidanceCostOracle.EvaluatePlan(
-                            CandidateRoute, Grid, Field, HeadingDeg, Opt,
-                            CancellationToken: CancellationToken);
-                    Boolean Promote = CandidateExact.Success
-                        && (!BaselineExact.Success
-                            || (CandidateExact.DeterministicSeconds
-                                < BaselineExact.DeterministicSeconds - Constants.GEOMETRY_COMPARISON_TOLERANCE));
-                    if (Promote)
-                    {
-                        Route = CandidateRoute;
-                        PassResult = CandidatePassResult;
-                        Result.PassResult = PassResult;
-                        Result.Route = Route;
-                        PrecomputedGuidancePlan = CandidateExact.Plan;
-                        Result.HaulCycleChainPromoted = true;
-                        ReplaceOptimizationPassResult(Result, PassResult);
-                        Result.Messages.Add(String.Format(
-                            CultureInfo.InvariantCulture,
-                            "Optional field-wide chain refinement promoted {0} whole-fill exchanges after exact guidance improved from {1:F1} s to {2:F1} s.",
-                            Chain.AcceptedSwaps,
-                            BaselineExact.DeterministicSeconds,
-                            CandidateExact.DeterministicSeconds));
-                        if (BandedCandidate != null)
-                        {
-                            Result.Messages.Add(String.Format(
-                                CultureInfo.InvariantCulture,
-                                "Early full-strip banding reapplied after chain refinement: {0} one-strip interior route(s), then {1} other interior route(s), then {2} field-edge route(s), then {3} scrap route(s).",
-                                BandedCandidate.FullStripCount,
-                                BandedCandidate.OtherInteriorCount,
-                                BandedCandidate.EdgeCount,
-                                BandedCandidate.ScrapCount));
-                        }
-                    }
-                    else
-                    {
-                        Route = BaselineRoute;
-                        PassResult = BaselinePassResult;
-                        Result.PassResult = PassResult;
-                        Result.Route = Route;
-                        PrecomputedGuidancePlan = BaselineExact.Plan;
-                        Result.Messages.Add(String.Format(
-                            CultureInfo.InvariantCulture,
-                            "Optional field-wide chain refinement rejected {0} provisional exchanges because exact guidance did not improve ({1:F1} s baseline, {2:F1} s candidate, candidate success={3}).",
-                            Chain.AcceptedSwaps,
-                            BaselineExact.DeterministicSeconds,
-                            CandidateExact.DeterministicSeconds,
-                            CandidateExact.Success));
-                    }
-                }
-            }
+            // Cycle-chain exchange stays off. The optimizer class remains and is not called.
 
             if (Opt.Ponding.Audit || Opt.Ponding.Optimize)
             {
@@ -1073,13 +929,8 @@ namespace HaulBuilder
             )
         {
             // Zone sequencing condenses hundreds of passes into a coarse operational work order.
-            if (Options.ZoneCount <= 0)
-            {
-                return;
-            }
-
             List<ZoneStep> Steps = Sequence.SequenceCutZones(
-                Grid, Field, Route, Options.ZoneCount, Options.RandomSeed);
+                Grid, Field, Route, HaulSettingConstants.ZoneCount, HaulSettingConstants.RandomSeed);
             Result.ZoneSteps.AddRange(Steps);
             if (Steps.Count > 0)
             {
@@ -1087,7 +938,7 @@ namespace HaulBuilder
                 Result.CsvTextByName["zone_sequence"] = Csv;
                 Byte[] Overlay = Render.OverlayZoneWaypoints(
                     Result.PngBytesByName["main"], Grid, Steps,
-                    Options.PixelsPerCell);
+                    HaulSettingConstants.PixelsPerCell);
                 Result.PngBytesByName["main_with_zones"] = Overlay;
             }
         }
@@ -1151,7 +1002,7 @@ namespace HaulBuilder
                 Result.PngBytesByName["cut_fill_pairs"] = Render.RenderPassPairsPng(
                     Grid,
                     Route.OrderedPasses,
-                    Options.PixelsPerCell);
+                    HaulSettingConstants.PixelsPerCell);
             }
         }
 
@@ -1301,7 +1152,7 @@ namespace HaulBuilder
                 Result.PngBytesByName["guidance"] = Render.RenderGuidancePng(
                     Grid,
                     Guidance.Points,
-                    Options.PixelsPerCell,
+                    HaulSettingConstants.PixelsPerCell,
                     Options.BladeWidthMm / Constants.MILLIMETERS_PER_METER,
                     Result.Route?.OrderedPasses);
             }
@@ -2725,7 +2576,7 @@ namespace HaulBuilder
 
             Int32 MaximumStart = PassCount - ROUTES_PER_TRIPLET + 1;
             Int32 Take = Math.Min(Options.RandomRouteTripletCount, MaximumStart);
-            Random Rng = new Random(Options.RandomSeed);
+            Random Rng = new Random(HaulSettingConstants.RandomSeed);
             HashSet<Int32> Starts = new HashSet<Int32>();
             while (Starts.Count < Take)
             {
@@ -2859,7 +2710,7 @@ namespace HaulBuilder
             }
 
             Int32 Take = Math.Min(Options.RandomRouteImageCount, Usable.Count);
-            Random Rng = new Random(Options.RandomSeed);
+            Random Rng = new Random(HaulSettingConstants.RandomSeed);
             List<Int32> Pool = new List<Int32>(Usable);
             for (Int32 Iter = 0; Iter < Pool.Count; Iter += 1)
             {
@@ -3233,8 +3084,8 @@ namespace HaulBuilder
                 || Options.IncludeAnimationFrames;
             if (!NeedAnimation) return;
             Animate.AnimationPayload Payload = Animate.AnimateLeveling(
-                Grid, Route.OrderedPasses, Options.AnimationStride,
-                Options.AnimationPixelsPerCell, 80, Options.AnimationMode);
+                Grid, Route.OrderedPasses, HaulSettingConstants.AnimationStride,
+                HaulSettingConstants.AnimationPixelsPerCell, 80, Options.AnimationMode);
             if (Options.IncludeAnimationGif && (Payload.GifBytes is not null))
                 Result.AnimationGifBytes = Payload.GifBytes;
             if (!Options.IncludeAnimationFrames) return;
@@ -3783,7 +3634,7 @@ namespace HaulBuilder
                     Result.PngBytesByName["guidance"] = Render.RenderGuidancePng(
                         Grid,
                         Result.GuidancePoints,
-                        Opt.PixelsPerCell,
+                        HaulSettingConstants.PixelsPerCell,
                         Opt.BladeWidthMm / Constants.MILLIMETERS_PER_METER,
                         Result.Route?.OrderedPasses);
                 }
@@ -4318,8 +4169,8 @@ namespace HaulBuilder
             Result.PngBytesByName["main"] = Render.RenderPng(
                 Grid,
                 Flow,
-                Opt.PixelsPerCell,
-                Opt.FlowArrowStrideCells);
+                HaulSettingConstants.PixelsPerCell,
+                HaulSettingConstants.FlowArrowStrideCells);
             Result.CsvTextByName["roads"] = Surface.FormatReport();
             Result.Messages.Add(String.Format(
                 CultureInfo.InvariantCulture,
@@ -4450,7 +4301,6 @@ namespace HaulBuilder
             Opt.MaxDepthMm = CanonicalMillimetres(Opt.MaxDepthMm);
             Opt.ToleranceMm = CanonicalMillimetres(Opt.ToleranceMm);
             Opt.GradeToleranceMm = CanonicalMillimetres(Opt.GradeToleranceMm);
-            Opt.Optimization.LandPlaneMaxMoveMm = CanonicalMillimetres(Opt.Optimization.LandPlaneMaxMoveMm);
             // A value that only looked positive because of leftover fractions is not a depth.
             if (!Double.IsFinite(Opt.MaxDepthMm) || (Opt.MaxDepthMm <= 0.0))
             {
@@ -4500,7 +4350,7 @@ namespace HaulBuilder
                 MinTripLoadPct = Options.MinTripLoadPct,
                 ResidueSweep = Options.ResidueSweep,
                 MaxBladeUpTransitM = Options.MaxBladeUpTransitM,
-                LineupMode = Options.LineupMode,
+                AllowLeaveField = Options.AllowLeaveField,
                 EntryLineupFt = Options.EntryLineupFt,
                 ExitStraightFt = Options.ExitStraightFt,
                 ScraperCapacityLcy = Options.ScraperCapacityLcy,
@@ -4515,9 +4365,6 @@ namespace HaulBuilder
                 UnloadedTravelSpeedMph = Options.UnloadedTravelSpeedMph,
                 AccelerationTimeS = Options.AccelerationTimeS,
                 DecelerationTimeS = Options.DecelerationTimeS,
-                PixelsPerCell = Options.PixelsPerCell,
-                FlowArrowStrideCells = Options.FlowArrowStrideCells,
-                ZoneCount = Options.ZoneCount,
                 IncludeCutFillPairCsv = Options.IncludeCutFillPairCsv,
                 IncludeCutFillPairPng = Options.IncludeCutFillPairPng,
                 IncludeGuidancePng = Options.IncludeGuidancePng,
@@ -4527,12 +4374,8 @@ namespace HaulBuilder
                 MinimumTurningDiameterFt = Options.MinimumTurningDiameterFt,
                 EquipmentLengthFt = Options.EquipmentLengthFt,
                 MinimumWorkLengthFt = Options.MinimumWorkLengthFt,
-                EnableMinimumWorkLength = Options.EnableMinimumWorkLength,
-                WaypointTurnThresholdDeg = Options.WaypointTurnThresholdDeg,
                 IncludeAnimationGif = Options.IncludeAnimationGif,
                 IncludeAnimationFrames = Options.IncludeAnimationFrames,
-                AnimationStride = Options.AnimationStride,
-                AnimationPixelsPerCell = Options.AnimationPixelsPerCell,
                 AnimationMode = Options.AnimationMode,
                 EnablePivot = Options.EnablePivot,
                 PivotCenter = Options.PivotCenter,
@@ -4550,7 +4393,6 @@ namespace HaulBuilder
                 RandomRouteImageCount = Options.RandomRouteImageCount,
                 RouteGuidanceImageCount = Options.RouteGuidanceImageCount,
                 RandomRouteTripletCount = Options.RandomRouteTripletCount,
-                RandomSeed = Options.RandomSeed,
                 EnableDebugTrace = Options.EnableDebugTrace,
                 DebugTracePath = Options.DebugTracePath,
                 PredictedSurfaceAgdPath = Options.PredictedSurfaceAgdPath,
@@ -4573,7 +4415,7 @@ namespace HaulBuilder
                 ReserveMaxDepthFt = Options.ReserveMaxDepthFt,
             };
             CopyOptimization(Options.Optimization, Copy.Optimization);
-            CopyGuidance(Options.Guidance, Copy.Guidance);
+            Copy.CopyAllowLeaveSelectionFrom(Options);
             CopyPonding(Options.Ponding, Copy.Ponding);
             CopyDiesel(Options.Diesel, Copy.Diesel);
             Copy.ExcludePolygonSpecs.AddRange(Options.ExcludePolygonSpecs);
@@ -4700,59 +4542,15 @@ namespace HaulBuilder
             HaulOptimizationOptions Source,
             HaulOptimizationOptions Destination)
         {
-            Destination.EnableRouteConsolidation = Source.EnableRouteConsolidation;
-            Destination.RouteConsolidationGroupSize = Source.RouteConsolidationGroupSize;
-            Destination.RouteConsolidationMaximumCycles = Source.RouteConsolidationMaximumCycles;
-            Destination.PairRefinementRounds = Source.PairRefinementRounds;
-            Destination.EnableMultiRouteExchange = Source.EnableMultiRouteExchange;
-            Destination.MultiRouteExchangeRounds = Source.MultiRouteExchangeRounds;
-            Destination.MultiRouteExchangeGroupSize = Source.MultiRouteExchangeGroupSize;
-            Destination.MultiRouteExchangeMaximumGroups = Source.MultiRouteExchangeMaximumGroups;
-            Destination.MultiRouteExchangeMinimumImprovementM = Source.MultiRouteExchangeMinimumImprovementM;
-            Destination.EnableCycleChainOptimization = Source.EnableCycleChainOptimization;
-            Destination.CycleChainRounds = Source.CycleChainRounds;
-            Destination.CycleChainCandidatesPerRoute = Source.CycleChainCandidatesPerRoute;
-            Destination.CycleChainMinimumImprovementSeconds = Source.CycleChainMinimumImprovementSeconds;
             Destination.RouteReorderWindow = Source.RouteReorderWindow;
             Destination.EnableEarlyFullStripBanding = Source.EnableEarlyFullStripBanding;
             Destination.OptimizeRouteOrderByDistance = Source.OptimizeRouteOrderByDistance;
-            Destination.ClusterModeAverageWindow = Source.ClusterModeAverageWindow;
             Destination.ClusterModeLoadFraction = Source.ClusterModeLoadFraction;
-            Destination.MinTripLoadPct = Source.MinTripLoadPct;
+            Destination.PackingMinLoadPct = Source.PackingMinLoadPct;
             Destination.MultiPassReachFt = Source.MultiPassReachFt;
             Destination.BulkMaxDepthPerPassFt = Source.BulkMaxDepthPerPassFt;
             Destination.MaxFragmentsPerTrip = Source.MaxFragmentsPerTrip;
             Destination.MaxCleanupSweeps = Source.MaxCleanupSweeps;
-            Destination.LandPlaneMaxMoveMm = Source.LandPlaneMaxMoveMm;
-        }
-
-        /// <summary>
-        /// Copies Dubins guidance rules onto the clone's own group.
-        /// </summary>
-        /// <param name="Source">Rules to read.</param>
-        /// <param name="Destination">Rules on the cloned options.</param>
-        private static void CopyGuidance
-            (
-            GuidanceOptions Source,
-            GuidanceOptions Destination
-            )
-        {
-            Destination.ShortJointRadii = Source.ShortJointRadii;
-            Destination.ConnectorTieFraction = Source.ConnectorTieFraction;
-            Destination.ConnectorTieRadii = Source.ConnectorTieRadii;
-            Destination.SteerHeadingDeg = Source.SteerHeadingDeg;
-            Destination.MaxCorrectingLines = Source.MaxCorrectingLines;
-            Destination.LeftoverRatio = Source.LeftoverRatio;
-            Destination.MergeRouteRadii = Source.MergeRouteRadii;
-            Destination.EndFragmentSpanRadii = Source.EndFragmentSpanRadii;
-            Destination.EndFragmentGapRadii = Source.EndFragmentGapRadii;
-            Destination.NearEmptyRadii = Source.NearEmptyRadii;
-            Destination.NearEmptyBowlFraction = Source.NearEmptyBowlFraction;
-            Destination.ArcSpeedMph = Source.ArcSpeedMph;
-            Destination.GradeLaneSpeedMph = Source.GradeLaneSpeedMph;
-            Destination.AllowLeaveField = Source.AllowLeaveField;
-            // The assignment above marks the clone as explicit. Restore the caller's mark.
-            Destination.CopyAllowLeaveSelectionFrom(Source);
         }
 
         /// <summary>
@@ -4794,9 +4592,6 @@ namespace HaulBuilder
                 || (Options.MaxBladeUpTransitM < 0.0))
                 throw new ArgumentOutOfRangeException(
                     nameof(Options.MaxBladeUpTransitM));
-            if (!Enum.IsDefined(Options.LineupMode))
-                throw new ArgumentOutOfRangeException(
-                    nameof(Options.LineupMode));
             LineupLengths.Validate(Options);
             if (!Enum.IsDefined(Options.PlanProfile))
                 throw new ArgumentOutOfRangeException(
@@ -4828,28 +4623,15 @@ namespace HaulBuilder
                 nameof(Options.MinimumTurningDiameterFt));
             Positive(Options.EquipmentLengthFt,
                 nameof(Options.EquipmentLengthFt));
-            if (!Double.IsFinite(Options.MinimumWorkLengthFt)
-                || (Options.MinimumWorkLengthFt < 0.0))
+            if (Options.MinimumWorkLengthFt.HasValue
+                && (!Double.IsFinite(Options.MinimumWorkLengthFt.Value)
+                    || (Options.MinimumWorkLengthFt.Value < 0.0)))
             {
                 throw new ArgumentOutOfRangeException(
                     nameof(Options.MinimumWorkLengthFt));
             }
             Positive(Options.EquipmentWidthFt,
                 nameof(Options.EquipmentWidthFt));
-            if (!Double.IsFinite(Options.WaypointTurnThresholdDeg)
-                || (Options.WaypointTurnThresholdDeg < 0.0)
-                || (Options.WaypointTurnThresholdDeg > Constants.DEGREES_PER_HALF_TURN))
-                throw new ArgumentOutOfRangeException(
-                    nameof(Options.WaypointTurnThresholdDeg));
-            if (Options.PixelsPerCell <= 0)
-                throw new ArgumentOutOfRangeException(
-                    nameof(Options.PixelsPerCell));
-            if (Options.FlowArrowStrideCells < 0)
-                throw new ArgumentOutOfRangeException(
-                    nameof(Options.FlowArrowStrideCells));
-            if (Options.ZoneCount < 0)
-                throw new ArgumentOutOfRangeException(
-                    nameof(Options.ZoneCount));
             if (Options.RandomRouteImageCount < 0)
                 throw new ArgumentOutOfRangeException(
                     nameof(Options.RandomRouteImageCount));
@@ -4859,12 +4641,6 @@ namespace HaulBuilder
             if (Options.RandomRouteTripletCount < 0)
                 throw new ArgumentOutOfRangeException(
                     nameof(Options.RandomRouteTripletCount));
-            if (Options.AnimationStride <= 0)
-                throw new ArgumentOutOfRangeException(
-                    nameof(Options.AnimationStride));
-            if (Options.AnimationPixelsPerCell <= 0)
-                throw new ArgumentOutOfRangeException(
-                    nameof(Options.AnimationPixelsPerCell));
             if (!String.Equals(Options.AnimationMode, "cutfill",
                     StringComparison.OrdinalIgnoreCase)
                 && !String.Equals(Options.AnimationMode, "topology",
@@ -4900,74 +4676,9 @@ namespace HaulBuilder
             }
 
             ValidateOptimizationOptions(Options);
-            ValidateGuidanceOptions(Options.Guidance);
             ValidatePondingOptions(Options.Ponding);
             DieselCost.Validate(Options.Diesel);
             RoadPadBuild.Validate(Options);
-        }
-
-        /// <summary>
-        /// Rejects a Dubins rule that is not a finite limit.
-        /// </summary>
-        /// <param name="Rules">Guidance rules to check.</param>
-        private static void ValidateGuidanceOptions
-            (
-            GuidanceOptions Rules
-            )
-        {
-            if (Rules == null)
-            {
-                throw new ArgumentNullException(nameof(Rules));
-            }
-
-            // A zero radius or fraction turns that limit off. A negative does not.
-            static void NonNegative(Double Value, String Name)
-            {
-                if (!Double.IsFinite(Value) || (Value < 0.0))
-                {
-                    throw new ArgumentOutOfRangeException(
-                        Name, "Value must be finite and zero or greater.");
-                }
-            }
-
-            static void Positive(Double Value, String Name)
-            {
-                if (!Double.IsFinite(Value) || (Value <= 0.0))
-                {
-                    throw new ArgumentOutOfRangeException(
-                        Name, "Value must be finite and greater than zero.");
-                }
-            }
-
-            NonNegative(Rules.ShortJointRadii, nameof(Rules.ShortJointRadii));
-            NonNegative(Rules.ConnectorTieFraction, nameof(Rules.ConnectorTieFraction));
-            NonNegative(Rules.ConnectorTieRadii, nameof(Rules.ConnectorTieRadii));
-            if (!Double.IsFinite(Rules.SteerHeadingDeg)
-                || (Rules.SteerHeadingDeg < 0.0)
-                || (Rules.SteerHeadingDeg > Constants.DEGREES_PER_HALF_TURN))
-            {
-                throw new ArgumentOutOfRangeException(nameof(Rules.SteerHeadingDeg));
-            }
-
-            if (Rules.MaxCorrectingLines < 1)
-            {
-                throw new ArgumentOutOfRangeException(nameof(Rules.MaxCorrectingLines));
-            }
-
-            Positive(Rules.LeftoverRatio, nameof(Rules.LeftoverRatio));
-            NonNegative(Rules.MergeRouteRadii, nameof(Rules.MergeRouteRadii));
-            NonNegative(Rules.EndFragmentSpanRadii, nameof(Rules.EndFragmentSpanRadii));
-            NonNegative(Rules.EndFragmentGapRadii, nameof(Rules.EndFragmentGapRadii));
-            NonNegative(Rules.NearEmptyRadii, nameof(Rules.NearEmptyRadii));
-            if (!Double.IsFinite(Rules.NearEmptyBowlFraction)
-                || (Rules.NearEmptyBowlFraction < 0.0)
-                || (Rules.NearEmptyBowlFraction > 1.0))
-            {
-                throw new ArgumentOutOfRangeException(nameof(Rules.NearEmptyBowlFraction));
-            }
-
-            Positive(Rules.ArcSpeedMph, nameof(Rules.ArcSpeedMph));
-            Positive(Rules.GradeLaneSpeedMph, nameof(Rules.GradeLaneSpeedMph));
         }
 
         /// <summary>Rejects a ponding setting that is not a finite limit.</summary>
@@ -5011,66 +4722,20 @@ namespace HaulBuilder
             )
         {
             HaulOptimizationOptions Optimization = Options.Optimization;
-            if (Optimization.PairRefinementRounds < 0)
-                throw new ArgumentOutOfRangeException(
-                    nameof(Optimization.PairRefinementRounds));
             if (Optimization.RouteReorderWindow < 0)
                 throw new ArgumentOutOfRangeException(
                     nameof(Optimization.RouteReorderWindow));
-            if (Optimization.ClusterModeAverageWindow < 1)
-                throw new ArgumentOutOfRangeException(
-                    nameof(Optimization.ClusterModeAverageWindow));
-            // Zero keeps the mean from ever leaving hauling. Above one bowl
-            // is not a share of capacity.
+            // Zero keeps hauling on the ribbon. Above one bowl is not a share of capacity.
             if (!Double.IsFinite(Optimization.ClusterModeLoadFraction)
                 || (Optimization.ClusterModeLoadFraction < 0.0)
                 || (Optimization.ClusterModeLoadFraction > 1.0))
                 throw new ArgumentOutOfRangeException(
                     nameof(Optimization.ClusterModeLoadFraction));
-            if (Optimization.EnableRouteConsolidation
-                && (Optimization.RouteConsolidationGroupSize < 3))
+            if (!Double.IsFinite(Optimization.PackingMinLoadPct)
+                || (Optimization.PackingMinLoadPct < 0.0)
+                || (Optimization.PackingMinLoadPct > 1.0))
                 throw new ArgumentOutOfRangeException(
-                    nameof(Optimization.RouteConsolidationGroupSize));
-            if (Optimization.EnableRouteConsolidation
-                && (Optimization.RouteConsolidationMaximumCycles <= 0))
-                throw new ArgumentOutOfRangeException(
-                    nameof(Optimization.RouteConsolidationMaximumCycles));
-            if (Optimization.EnableMultiRouteExchange)
-            {
-                if (Optimization.MultiRouteExchangeRounds <= 0)
-                    throw new ArgumentOutOfRangeException(
-                        nameof(Optimization.MultiRouteExchangeRounds));
-                if (Optimization.MultiRouteExchangeGroupSize < 3)
-                    throw new ArgumentOutOfRangeException(
-                        nameof(Optimization.MultiRouteExchangeGroupSize));
-                if (Optimization.MultiRouteExchangeMaximumGroups <= 0)
-                    throw new ArgumentOutOfRangeException(
-                        nameof(Optimization.MultiRouteExchangeMaximumGroups));
-                if (!Double.IsFinite(
-                        Optimization.MultiRouteExchangeMinimumImprovementM)
-                    || (Optimization.MultiRouteExchangeMinimumImprovementM < 0.0))
-                    throw new ArgumentOutOfRangeException(
-                        nameof(Optimization.MultiRouteExchangeMinimumImprovementM));
-            }
-            if (Optimization.EnableCycleChainOptimization)
-            {
-                if (Optimization.CycleChainRounds <= 0)
-                    throw new ArgumentOutOfRangeException(
-                        nameof(Optimization.CycleChainRounds));
-                if (Optimization.CycleChainCandidatesPerRoute <= 0)
-                    throw new ArgumentOutOfRangeException(
-                        nameof(Optimization.CycleChainCandidatesPerRoute));
-                if (!Double.IsFinite(
-                        Optimization.CycleChainMinimumImprovementSeconds)
-                    || (Optimization.CycleChainMinimumImprovementSeconds < 0.0))
-                    throw new ArgumentOutOfRangeException(
-                        nameof(Optimization.CycleChainMinimumImprovementSeconds));
-            }
-            if (!Double.IsFinite(Optimization.MinTripLoadPct)
-                || (Optimization.MinTripLoadPct < 0.0)
-                || (Optimization.MinTripLoadPct > 1.0))
-                throw new ArgumentOutOfRangeException(
-                    nameof(Optimization.MinTripLoadPct));
+                    nameof(Optimization.PackingMinLoadPct));
             if (!Double.IsFinite(Optimization.MultiPassReachFt)
                 || (Optimization.MultiPassReachFt < 0.0))
                 throw new ArgumentOutOfRangeException(
@@ -5085,10 +4750,6 @@ namespace HaulBuilder
             if (Optimization.MaxCleanupSweeps < 0)
                 throw new ArgumentOutOfRangeException(
                     nameof(Optimization.MaxCleanupSweeps));
-            if (!Double.IsFinite(Optimization.LandPlaneMaxMoveMm)
-                || (Optimization.LandPlaneMaxMoveMm < 0.0))
-                throw new ArgumentOutOfRangeException(
-                    nameof(Optimization.LandPlaneMaxMoveMm));
         }
 
         /// <summary>Retains stable reasons for work deferred before compact preflight.</summary>

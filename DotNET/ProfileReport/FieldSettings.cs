@@ -66,9 +66,9 @@ namespace ProfileReport
         public Double? MaxBladeUpTransitM { get; set; }
 
         /// <summary>
-        /// Gets or sets the lineup mode name, <c>Current</c> or <c>Join1m</c>.
-        /// Null or empty leaves the profile, which is <see cref="LineupMode.Current"/> for Finish.
-        /// An explicit entry or exit length wins over this mode.
+        /// Gets or sets the old lineup name, <c>Current</c> or <c>Join1m</c>.
+        /// Null or empty leaves the lengths to the profile.
+        /// <c>Join1m</c> stores a 1 m entry and a zero exit. An explicit length then replaces that.
         /// </summary>
         [JsonPropertyName("lineupMode")]
         public String? LineupModeName { get; set; }
@@ -128,7 +128,7 @@ namespace ProfileReport
         {
             if (AllowLeaveField.HasValue)
             {
-                Options.Guidance.AllowLeaveField = AllowLeaveField.Value;
+                Options.AllowLeaveField = AllowLeaveField.Value;
             }
 
             if (IncludeGuidanceCsv.HasValue)
@@ -166,15 +166,17 @@ namespace ProfileReport
                 Options.MaxBladeUpTransitM = MaxBladeUpTransitM.Value;
             }
 
-            if (!String.IsNullOrWhiteSpace(LineupModeName))
+            if (String.Equals(LineupModeName, "Join1m", StringComparison.OrdinalIgnoreCase))
             {
-                if (!Enum.TryParse(LineupModeName, ignoreCase: true, out LineupMode Mode))
-                {
-                    throw new InvalidOperationException(
-                        "Lineup mode must be Current or Join1m. Got " + LineupModeName);
-                }
-
-                Options.LineupMode = Mode;
+                // Old settings files named the short join. The two lengths are the setting now.
+                Options.EntryLineupFt = LineupLengths.JOIN_ENTRY_FT;
+                Options.ExitStraightFt = 0.0;
+            }
+            else if (!String.IsNullOrWhiteSpace(LineupModeName)
+                && !String.Equals(LineupModeName, "Current", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException(
+                    "Lineup mode must be Current or Join1m. Got " + LineupModeName);
             }
 
             if (EntryLineupFt.HasValue)

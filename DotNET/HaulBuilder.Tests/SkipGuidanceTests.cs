@@ -27,9 +27,6 @@ namespace HaulBuilder.Tests
                     IncludeCutFillPairPng = true,
                     IncludeGuidancePng = true,
                 };
-                Options.Optimization.EnableCycleChainOptimization = false;
-                Options.Optimization.EnableRouteConsolidation = false;
-                Options.Optimization.PairRefinementRounds = 0;
                 Options.Optimization.RouteReorderWindow = 0;
 
                 HaulBuilderResult Result = new HaulBuilderEngine().Run(Options);
@@ -77,9 +74,6 @@ namespace HaulBuilder.Tests
                     AgdPath = AgdPath,
                     SkipGuidance = true,
                 };
-                Options.Optimization.EnableCycleChainOptimization = false;
-                Options.Optimization.EnableRouteConsolidation = false;
-                Options.Optimization.PairRefinementRounds = 0;
                 Options.Optimization.RouteReorderWindow = 0;
                 Options.Ponding.Audit = true;
                 Options.Ponding.IncludeMap = true;
