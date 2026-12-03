@@ -163,7 +163,8 @@ namespace HaulBuilder
                 Tolerance,
                 Bowl,
                 Result.RoadPads,
-                GradeBand);
+                GradeBand,
+                Result.WallSafe?.WithheldCells);
         }
 
         /// <summary>
@@ -195,6 +196,7 @@ namespace HaulBuilder
         /// <param name="BowlBcy">Bowl capacity in bank cubic yards.</param>
         /// <param name="Roads">Road surface whose blade moves belong on the end surface. Null when the run built no road.</param>
         /// <param name="GradeBandMm">Grade band in millimetres. Zero keeps the finish tolerance as the land-plane line.</param>
+        /// <param name="Withhold">Haul cells left on the survey because the published lane no longer covers them. Null withholds nothing.</param>
         /// <returns>The deviation report.</returns>
         internal static EndSurfaceReport Measure
             (
@@ -203,7 +205,8 @@ namespace HaulBuilder
             Double ToleranceMm,
             Double BowlBcy,
             RoadPadSurface? Roads,
-            Double GradeBandMm = 0.0
+            Double GradeBandMm = 0.0,
+            HashSet<(Int32 Bx, Int32 By)>? Withhold = null
             )
         {
             if (Grid == null)
@@ -211,7 +214,7 @@ namespace HaulBuilder
                 throw new ArgumentNullException(nameof(Grid));
             }
 
-            Double[,] End = Replay(Grid, Passes, Roads);
+            Double[,] End = Replay(Grid, Passes, Roads, Withhold);
             EndSurfaceReport Report = new EndSurfaceReport();
             AccumulateHauls(Report, Grid, Passes, BowlBcy);
             AccumulateSurface(Report, Grid, End, ToleranceMm, GradeBandMm, Roads);
@@ -253,7 +256,7 @@ namespace HaulBuilder
             }
 
             Grid Grid = Result.Grid;
-            Double[,] End = Replay(Grid, Result.Route?.OrderedPasses, Result.RoadPads);
+            Double[,] End = Replay(Grid, Result.Route?.OrderedPasses, Result.RoadPads, Result.WallSafe?.WithheldCells);
             Double Tolerance = Result.Options?.ToleranceMm ?? 0.0;
             Double GradeBand = Result.Options?.GradeToleranceMm ?? 0.0;
             String[] Source = File.ReadAllLines(SourcePath);
@@ -329,12 +332,14 @@ namespace HaulBuilder
         /// <param name="Grid">Survey elevations.</param>
         /// <param name="Passes">Published hauls. Null applies nothing.</param>
         /// <param name="Roads">Blade moves applied after the hauls. Null applies none.</param>
+        /// <param name="Withhold">Haul cells skipped so they stay as residue. Null skips none. Road cells are not withheld.</param>
         /// <returns>Planned end elevation, same shape as the survey.</returns>
         private static Double[,] Replay
             (
             Grid Grid,
             IReadOnlyList<Pass>? Passes,
-            RoadPadSurface? Roads
+            RoadPadSurface? Roads,
+            HashSet<(Int32 Bx, Int32 By)>? Withhold = null
             )
         {
             Double[,] End = (Double[,])Grid.Existing.Clone();
@@ -348,8 +353,10 @@ namespace HaulBuilder
                         continue;
                     }
 
-                    Apply(End, Grid, Trip.CutCells, -1.0);
-                    Apply(End, Grid, Trip.FillCells, 1.0);
+                    // A cell the curved or shifted lane no longer covers stays on the haul
+                    // and is left on the end surface as residue.
+                    Apply(End, Grid, Trip.CutCells, -1.0, Withhold);
+                    Apply(End, Grid, Trip.FillCells, 1.0, Withhold);
                 }
             }
 
@@ -369,12 +376,14 @@ namespace HaulBuilder
         /// <param name="Grid">Grid size used to reject a cell outside the array.</param>
         /// <param name="Cells">Cells and depths. Null is ignored.</param>
         /// <param name="Sign">-1 for cut, +1 for fill.</param>
+        /// <param name="Withhold">Cells left unchanged. Null changes every listed cell.</param>
         private static void Apply
             (
             Double[,] End,
             Grid Grid,
             List<((Int32 Bx, Int32 By) Cell, Double DepthM)>? Cells,
-            Double Sign
+            Double Sign,
+            HashSet<(Int32 Bx, Int32 By)>? Withhold = null
             )
         {
             if (Cells == null)
@@ -385,6 +394,10 @@ namespace HaulBuilder
             for (Int32 Index = 0; Index < Cells.Count; Index += 1)
             {
                 ((Int32 Bx, Int32 By) Cell, Double DepthM) Entry = Cells[Index];
+                if ((Withhold != null) && Withhold.Contains(Entry.Cell))
+                {
+                    continue;
+                }
                 if ((Entry.Cell.Bx < 0)
                     || (Entry.Cell.By < 0)
                     || (Entry.Cell.Bx >= Grid.Width)

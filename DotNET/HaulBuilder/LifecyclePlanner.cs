@@ -256,8 +256,12 @@ namespace HaulBuilder
             /// <summary>Gets the number of explicit operator assists.</summary>
             public Int32 ManualAssistCount { get; }
 
-            /// <summary>Gets total nominal centerline distance.</summary>
-            public Double DistanceM { get; }
+            /// <summary>
+            /// Gets or sets total nominal centerline distance.
+            /// A timing pass that temporarily restores an older centreline sets this to that length
+            /// and puts the published length back afterwards.
+            /// </summary>
+            public Double DistanceM { get; internal set; }
 
             /// <summary>Gets an explicit failure reason.</summary>
             public String FailureReason { get; }
@@ -269,6 +273,12 @@ namespace HaulBuilder
             /// The published <see cref="Segments"/> are not this list.
             /// </summary>
             internal List<Segment>? LeavingForbiddenSegments { get; set; }
+
+            /// <summary>
+            /// Gets or sets the forward in-field replacement used when leaving is forbidden.
+            /// Null when leaving is allowed. The haul list is not this report.
+            /// </summary>
+            internal WallSafeGuidance.Report? WallSafe { get; set; }
         }
 
         /// <summary>
@@ -284,7 +294,8 @@ namespace HaulBuilder
             Grid Field,
             Action<Int32, Int32>? Progress = null,
             Boolean FillSequencesPrepared = false,
-            CancellationToken CancellationToken = default
+            CancellationToken CancellationToken = default,
+            Double EquipmentWidthFt = 14.0
             )
         {
             if (Passes == null) throw new ArgumentNullException(nameof(Passes));
@@ -502,9 +513,18 @@ namespace HaulBuilder
                 }
             }
 
+            // Leaving is already forbidden or allowed for the whole run. This only rewrites
+            // the published centreline, after the haul list is fixed.
+            WallSafeGuidance.Report? Wall = WallSafeGuidance.Apply(
+                Segments,
+                MinimumRadiusM,
+                SampleSpacingM,
+                Field,
+                EquipmentWidthFt);
             Result Built = new Result(true, Segments, AssistAfterRepair,
                 TotalDistance(Segments), String.Empty);
             Built.LeavingForbiddenSegments = Forbidden;
+            Built.WallSafe = Wall;
             return Built;
         }
 
