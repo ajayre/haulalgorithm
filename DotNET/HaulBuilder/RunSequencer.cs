@@ -1739,17 +1739,28 @@ namespace HaulBuilder
             Grid Field
             )
         {
+            // The configured length is the most this run will draw. A caller that asks for less
+            // keeps the shorter request: the fill repack asks for the lineup already achieved.
+            // An unscoped call still uses the single length passed in, which is what the tests measure.
+            Double EntryPreferredM = PreferredLineupM;
+            Double ExitPreferredM = PreferredLineupM;
+            if (SmallLoadRules.IsActive)
+            {
+                EntryPreferredM = Math.Min(PreferredLineupM, SmallLoadRules.EntryLineupM);
+                ExitPreferredM = Math.Min(PreferredLineupM, SmallLoadRules.ExitStraightM);
+            }
+
             CoveragePlanner.Run DriveRun = MinimumRadiusM > 0.0
                 ? RetreatForTurnClearance(
-                    Run, PreferredLineupM, MinimumRadiusM, SampleSpacingM, Field)
+                    Run, EntryPreferredM, ExitPreferredM, MinimumRadiusM, SampleSpacingM, Field)
                 : Run;
             Double HeadingRad = DriveRun.HeadingDeg * Math.PI / Constants.DEGREES_PER_HALF_TURN;
             Double UnitX = Math.Sin(HeadingRad);
             Double UnitY = Math.Cos(HeadingRad);
             Double EntryM = AvailableStraight(
-                DriveRun.StartXy, -UnitX, -UnitY, PreferredLineupM, SampleSpacingM, Field);
+                DriveRun.StartXy, -UnitX, -UnitY, EntryPreferredM, SampleSpacingM, Field);
             Double ExitM = AvailableStraight(
-                DriveRun.EndXy, UnitX, UnitY, PreferredLineupM, SampleSpacingM, Field);
+                DriveRun.EndXy, UnitX, UnitY, ExitPreferredM, SampleSpacingM, Field);
             return new SequencedRun(
                 DriveRun,
                 new ConnectorPlanner.Pose(
@@ -1767,12 +1778,67 @@ namespace HaulBuilder
         }
 
         /// <summary>
+        /// Measures the entry and exit straights on a run that was already sequenced.
+        /// The work centreline is not moved. Grade runs call this when the two lengths differ,
+        /// because reversing a fill would swap them.
+        /// </summary>
+        /// <param name="Source">Run whose poses are replaced.</param>
+        /// <param name="EntryPreferredM">Straight wanted before the blade drops.</param>
+        /// <param name="ExitPreferredM">Straight wanted after the blade lifts. Zero draws none.</param>
+        /// <param name="SampleSpacingM">Sample step used to measure the room.</param>
+        /// <param name="Field">Field the straights must stay inside.</param>
+        /// <returns>The same work with those straights.</returns>
+        internal static SequencedRun ApplyLineup
+            (
+            SequencedRun Source,
+            Double EntryPreferredM,
+            Double ExitPreferredM,
+            Double SampleSpacingM,
+            Grid Field
+            )
+        {
+            Double HeadingRad = Source.Run.HeadingDeg * Math.PI / Constants.DEGREES_PER_HALF_TURN;
+            Double UnitX = Math.Sin(HeadingRad);
+            Double UnitY = Math.Cos(HeadingRad);
+            Double EntryM = AvailableStraight(
+                Source.Run.StartXy,
+                -UnitX,
+                -UnitY,
+                EntryPreferredM,
+                SampleSpacingM,
+                Field);
+            Double ExitM = AvailableStraight(
+                Source.Run.EndXy,
+                UnitX,
+                UnitY,
+                ExitPreferredM,
+                SampleSpacingM,
+                Field);
+            return new SequencedRun(
+                Source.Run,
+                new ConnectorPlanner.Pose(
+                    Source.Run.StartXy.X - (UnitX * EntryM),
+                    Source.Run.StartXy.Y - (UnitY * EntryM),
+                    Source.Run.HeadingDeg),
+                new ConnectorPlanner.Pose(
+                    Source.Run.EndXy.X + (UnitX * ExitM),
+                    Source.Run.EndXy.Y + (UnitY * ExitM),
+                    Source.Run.HeadingDeg),
+                EntryM,
+                ExitM,
+                Source.StartCoverageShortfallM,
+                Source.EndCoverageShortfallM);
+        }
+
+        /// <summary>
         /// Moves work endpoints inward only as far as required to begin an in-field quarter turn.
+        /// The entry and the exit are measured separately. Passing the same length for both is today's retreat.
         /// </summary>
         private static CoveragePlanner.Run RetreatForTurnClearance
             (
             CoveragePlanner.Run Run,
-            Double PreferredLineupM,
+            Double EntryLineupM,
+            Double ExitLineupM,
             Double MinimumRadiusM,
             Double SampleSpacingM,
             Grid Field
@@ -1797,7 +1863,7 @@ namespace HaulBuilder
                 true,
                 Run.HeadingDeg,
                 MaximumTotalRetreatM,
-                PreferredLineupM,
+                EntryLineupM,
                 MinimumRadiusM,
                 SampleSpacingM,
                 Field);
@@ -1808,7 +1874,7 @@ namespace HaulBuilder
                 false,
                 Run.HeadingDeg,
                 Math.Max(0.0, MaximumTotalRetreatM - StartRetreatM),
-                PreferredLineupM,
+                ExitLineupM,
                 MinimumRadiusM,
                 SampleSpacingM,
                 Field);
@@ -1893,7 +1959,7 @@ namespace HaulBuilder
             )
         {
             // A turn that leaves the field is legal, so the run is not pulled inward.
-            if (GuidanceOptions.LeaveFieldAllowed) return true;
+            if (LeaveField.Allowed) return true;
             Double HeadingRad = Pose.HeadingDeg * Math.PI / Constants.DEGREES_PER_HALF_TURN;
             Double UnitX = Math.Sin(HeadingRad);
             Double UnitY = Math.Cos(HeadingRad);
@@ -2108,7 +2174,7 @@ namespace HaulBuilder
         {
             if (PreferredM <= 0.0) return 0.0;
             // The lineup may cross the boundary when this run is allowed to leave.
-            if (GuidanceOptions.LeaveFieldAllowed) return PreferredM;
+            if (LeaveField.Allowed) return PreferredM;
             if (!Field.ContainsWorldXy(Origin.X, Origin.Y)) return 0.0;
             Double StepM = Math.Min(SampleSpacingM, Field.GridSizeM * Constants.HALF_SCALE);
             Double GoodM = 0.0;

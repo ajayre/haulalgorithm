@@ -15,24 +15,23 @@ namespace HaulBuilder
     /// </summary>
     static public class ResidualPairing
     {
-        /// <summary>Loading speed in metres per second. The machine cut speed is 4 mph.</summary>
-        public const Double V_LOAD_MS = Constants.DEFAULT_CUT_SPEED_MPH * Constants.MPH_TO_MPS;
+        /// <summary>Loading speed in metres per second. The user's cut speed, or 4 mph when no scope is set.</summary>
+        public static Double V_LOAD_MS => ScopeSpeed(SmallLoadRules.CutSpeedMps, "residual-cut", "Residual pairing cut");
 
-        /// <summary>Hauling speed when full, in metres per second. The machine loaded speed is 10 mph.</summary>
-        public const Double V_LOADED_MS = Constants.DEFAULT_LOADED_TRAVEL_SPEED_MPH * Constants.MPH_TO_MPS;
+        /// <summary>Hauling speed when full, in metres per second. The user's loaded speed, or 10 mph when no scope is set.</summary>
+        public static Double V_LOADED_MS => ScopeSpeed(SmallLoadRules.LoadedSpeedMps, "residual-loaded", "Residual pairing loaded");
 
-        /// <summary>Return speed when empty, in metres per second. The machine unloaded speed is 13 mph.</summary>
-        public const Double V_EMPTY_MS = Constants.DEFAULT_UNLOADED_TRAVEL_SPEED_MPH * Constants.MPH_TO_MPS;
+        /// <summary>Return speed when empty, in metres per second. The user's empty speed, or 13 mph when no scope is set.</summary>
+        public static Double V_EMPTY_MS => ScopeSpeed(SmallLoadRules.ReturnSpeedMps, "residual-empty", "Residual pairing empty");
 
-        /// <summary>Spreading speed in metres per second. The machine fill speed is 5 mph.</summary>
-        public const Double V_SPREAD_MS = Constants.DEFAULT_FILL_SPEED_MPH * Constants.MPH_TO_MPS;
+        /// <summary>Spreading speed in metres per second. The user's fill speed, or 5 mph when no scope is set.</summary>
+        public static Double V_SPREAD_MS => ScopeSpeed(SmallLoadRules.FillSpeedMps, "residual-spread", "Residual pairing spread");
 
         /// <summary>
-        /// Seconds for one 180 degree turn on the edge turning circle at the turn speed.
-        /// The circle diameter is <see cref="Constants.DEFAULT_TURNING_CIRCLE_FT"/> feet
-        /// and the turn speed is <see cref="Constants.DEFAULT_TURN_SPEED_MPH"/> mph.
+        /// Seconds for one 180 degree turn on the user's turning circle at the user's turn speed.
+        /// With no scope the circle is 45 ft and the turn speed is 4 mph.
         /// </summary>
-        public static readonly Double T_TURN_S = TurnSeconds();
+        public static Double T_TURN_S => TurnSeconds();
 
         /// <summary>Deepest fill placed in one spreading pass, in metres.</summary>
         public const Double SPREAD_LIFT_M = 0.10;
@@ -1588,17 +1587,60 @@ namespace HaulBuilder
         }
 
         /// <summary>
-        /// Seconds for a half turn around the edge turning circle.
+        /// Records one speed the first time this run reads it.
+        /// </summary>
+        /// <param name="MetresPerSecond">Speed from the scope, or the built-in fallback.</param>
+        /// <param name="Key">Trace key.</param>
+        /// <param name="Label">Trace label.</param>
+        /// <returns>The same speed.</returns>
+        private static Double ScopeSpeed
+            (
+            Double MetresPerSecond,
+            String Key,
+            String Label
+            )
+        {
+            Double Mph = MetresPerSecond / Constants.MPH_TO_MPS;
+            DebugTrace.NoteOnce(
+                Key,
+                Label + ": " + Mph.ToString("0.###", CultureInfo.InvariantCulture)
+                    + " mph " + ScopeWord());
+            return MetresPerSecond;
+        }
+
+        /// <summary>
+        /// Seconds for a half turn at the scope's diameter and turn speed.
         /// </summary>
         /// <returns>The turn time in seconds.</returns>
         private static Double TurnSeconds
             (
             )
         {
-            Double RadiusM = (Constants.DEFAULT_TURNING_CIRCLE_FT * 0.5) * Constants.FEET_TO_METERS;
+            // Same half-circle as before. The diameter and the speed now come from the run.
+            Double RadiusM = SmallLoadRules.TurningRadiusM;
             Double ArcM = Math.PI * RadiusM;
-            Double Speed = Constants.DEFAULT_TURN_SPEED_MPH * Constants.MPH_TO_MPS;
-            return ArcM / Speed;
+            Double Speed = SmallLoadRules.TurnSpeedMps;
+            Double Seconds = (Speed > 0.0) ? (ArcM / Speed) : 0.0;
+            DebugTrace.NoteOnce(
+                "residual-turn",
+                "Residual pairing turn: "
+                    + Seconds.ToString("0.###", CultureInfo.InvariantCulture)
+                    + " s, diameter "
+                    + SmallLoadRules.TurningDiameterFt.ToString("0.###", CultureInfo.InvariantCulture)
+                    + " ft, turn "
+                    + (Speed / Constants.MPH_TO_MPS).ToString("0.###", CultureInfo.InvariantCulture)
+                    + " mph "
+                    + ScopeWord());
+            return Seconds;
+        }
+
+        /// <summary>Scope or fallback, for the trace.</summary>
+        /// <returns>The word in parentheses.</returns>
+        private static String ScopeWord
+            (
+            )
+        {
+            return SmallLoadRules.IsActive ? "(scope)" : "(fallback)";
         }
 
         /// <summary>

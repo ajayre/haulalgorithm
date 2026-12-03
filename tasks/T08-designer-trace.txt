@@ -1,0 +1,586 @@
+Haul Builder debug trace
+Build commit: c6c5371210d13e5ab3c0b984c55c35cce8e96bd1
+AGD file: C:\Users\andy\AppData\Local\Temp\aggrade-haul-e279fd3708ef4fc88241f4e6ca44a6b2.agd
+AGD SHA-256: 2565615bcb1c63be6878ce3a7eb6d12300496cf2d5e3d6f75c78d7a9ebe18701
+Status: completed
+Written: 2026-12-01 21:51:23 UTC
+Wall clock: 3.7 s
+Trace file: C:\Users\andy\AppData\Local\Temp\haulbuilder\haulbuilder-cbd164c50dc740268528ed2f72caecf5.txt
+Plan fingerprint: b2f273e07e309d61e340b8f1ebd82aaa65d35fb75d93607664c22c9840c1e7ca
+Plan profile: Finish
+Grade tolerance: 25.4 mm (explicit)
+Min trip load: 25% (explicit)
+Residue sweep: yes (explicit)
+Max blade-up transit: 29.8704 m (explicit)
+Lineup: Current (profile)
+Allow leave field: yes (explicit)
+
+Options
+  AGD file: C:\Users\andy\AppData\Local\Temp\aggrade-haul-e279fd3708ef4fc88241f4e6ca44a6b2.agd
+  Grid size: 8.5 ft
+  Tolerance: 10 mm
+  Plan profile: Finish
+  Grade tolerance: 25.4 mm
+  Min trip load: 25%
+  Residue sweep: yes
+  Max blade up transit: 29.8704 m
+  Lineup mode: Current
+  Scraper capacity: 20 LCY
+  Swell factor: 1.3
+  Cut/fill ratio: 1.2
+  Max depth: 61 mm
+  Blade width: 2590.8 mm
+  Field efficiency: 0.8
+  Cut speed: 4 mph
+  Loaded travel speed: 10 mph
+  Fill speed: 5 mph
+  Unloaded travel speed: 13 mph
+  Acceleration time: 12 s
+  Deceleration time: 12 s
+  Pixels per cell: 50
+  Flow arrow stride cells: 2
+  Zone count: 8
+  Include cut fill pair csv: no
+  Include cut fill pair png: no
+  Include guidance png: no
+  Include guidance csv: no
+  Turn speed: 4 mph
+  Grade speed: 8 mph
+  Minimum turning diameter: 45 ft
+  Equipment length: 43 ft
+  Minimum work length: 0 ft
+  Enable minimum work length: yes
+  Waypoint turn threshold: 60 deg
+  Include animation gif: no
+  Include animation frames: no
+  Animation stride: 10
+  Animation pixels per cell: 8
+  Animation mode: cutfill
+  Enable pivot: no
+  Pivot center: not set
+  Pivot wheelbase: 14 ft
+  Pivot clearance: 25 ft
+  Pivot move cost: 25
+  Pivot mode: cutfill
+  Pivot pixels per cell: 6
+  Include pivot animation gif: no
+  Include pivot animation frames: no
+  Pivot animation stride: 15
+  Equipment width: 14 ft
+  Optimization
+    Enable route consolidation: yes
+    Route consolidation group size: 8
+    Route consolidation maximum cycles: 50
+    Pair refinement rounds: 8
+    Enable multi route exchange: no
+    Multi route exchange rounds: 2
+    Multi route exchange group size: 8
+    Multi route exchange maximum groups: 100
+    Multi route exchange minimum improvement: 1 m
+    Enable cycle chain optimization: no
+    Cycle chain rounds: 1
+    Cycle chain candidates per route: 1
+    Cycle chain minimum improvement: 0.25 s
+    Route reorder window: 200
+    Enable early full strip banding: yes
+    Optimize route order by distance: yes
+    Cluster mode average window: 3
+    Cluster mode load fraction: 0.5
+    Min trip load: 15%
+    Multi pass reach: 0 ft
+    Bulk max depth per pass ft: 0
+    Max fragments per trip: 8
+    Max cleanup sweeps: 2
+    Land plane max move: 25 mm
+  Guidance
+    Short joint radii: 4
+    Connector tie fraction: 0.02
+    Connector tie radii: 0.5
+    Steer heading: 30 deg
+    Max correcting lines: 3
+    Leftover ratio: 10
+    Merge route radii: 2
+    End fragment span radii: 1
+    End fragment gap radii: 4
+    Near empty radii: 0.5
+    Near empty bowl fraction: 0.01
+    Arc speed: 5 mph
+    Grade lane speed: 5 mph
+    Allow leave field: yes
+  Ponding
+    Optimize: no
+    Objective mode: Peak volume
+    Audit: no
+    No implicit audit: no
+    Target spill outlets: yes
+    Spill tolerance: 0.1 ft
+    Weight: 3600
+    Checkpoint interval: not set
+    White box tools path: not set
+    White box tools work directory: not set
+    Warn depth: 0.5 ft
+    Warn volume: 0 BCY
+    Design rainfall: 1 in
+    Fail on warn: no
+    Include map: yes
+    Map pixels per cell: 8
+    Outlet specs
+      none
+    Outlet polygon specs
+      none
+  Diesel
+    Max fuel: 12.5 gal/h
+    Max drawbar: 176.35 hp
+    Price: 4.82 $/gal
+    Empty rig weight: not set (lb)
+    Load factor load: not set
+    Load factor haul: not set
+    Load factor dump: not set
+    Load factor grade: not set
+    Load factor return: not set
+    Soil condition: not set
+    Rolling resistance: not set
+    Soil density: not set (lb/BCY)
+    Reduced throttle load: no
+    Reduced throttle haul: no
+    Reduced throttle dump: no
+    Reduced throttle grade: no
+    Reduced throttle return: no
+    Idle: 0 h
+  Exclude polygon specs
+    none
+  Road nrcs min roadbed: 14 ft
+  Road min lanes: 2
+  Road height: 1 ft
+  Road side slope: 3
+  Road cross slope: 2%
+  Road max grade: 8%
+  Pad design turn radius: 42 ft
+  Pad clearance: 3 ft
+  Pad exclusion radius: 10 ft
+  Pad slope away: 1.5%
+  Pad side slope: 3
+  Blade shaping hours per ft: 0
+  Blade shaping hours per pad: 0
+  Road min trip load: 15%
+  Road blade move max: 100 ft
+  Reserve max depth: 0.2 ft
+  Roads
+    none
+  Well pads
+    none
+  Skip haul plan: no
+  Skip guidance: no
+  Random route image count: 0
+  Route guidance image count: 0
+  Random route triplet count: 0
+  Random seed: 1234
+  Enable debug trace: yes
+  Debug trace file: C:\Users\andy\AppData\Local\Temp\haulbuilder\haulbuilder-cbd164c50dc740268528ed2f72caecf5.txt
+  Predicted surface agd path: not set
+
+Decisions
+  1. Leftover packing built 102 loads from short flow, thin-cut, and cluster trips (was 140).
+  2. Global haul optimization generated 102 cycles with 24.561 BCY cut and 0.713 BCY fill explicitly deferred.
+  3. Automatic haul omits 0.713 BCY of balanced work for manual cleanup (0.0722% of required fill); the remaining 15.082 BCY deferred cut is material surplus.
+  4. Early full-strip banding ordered 0 one-strip interior route(s), then 46 other interior route(s), then 0 field-edge route(s), then 56 scrap route(s).
+  5. Route order scored by distance (empty hop plus turn arc).
+  6. Minimum load 25 % left 34 hauls unpublished before guidance (62.235 BCY). Their cells stay on the grid.
+  7. Residue sweep published 6 hauls before guidance (40.988 BCY). A haul under the floor was left as residue.
+  8. whole_plan building_passes=74
+  9. whole_plan pass=47 cut_runs=3 fill_runs=2 cut_omitted=30 fill_omitted=2
+  10. whole_plan grade_aware_fill_direction pass=47 candidates=1 baseline_m=249.99 selected_m=249.99 improvement_m=0.00 entry=(704191.4,4035961.6,185.0) post_grade=(704191.4,4035961.6,5.0)
+  11. whole_plan finalized_pass=47 cut_runs=3 fill_runs=2 cut_success=True fill_success=True
+  12. pass_link pass=47 success=True mode=AUTO_CURVE start=(704188.9,4035969.7,170.0) end=(704191.4,4035961.6,185.0) reason=
+  13. whole_plan pass=49 cut_runs=3 fill_runs=2 cut_omitted=0 fill_omitted=2
+  14. whole_plan grade_aware_fill_direction pass=49 candidates=1 baseline_m=279.08 selected_m=279.08 improvement_m=0.00 entry=(704200.2,4035961.5,170.0) post_grade=(704200.2,4035961.5,350.0)
+  15. whole_plan finalized_pass=49 cut_runs=3 fill_runs=2 cut_success=True fill_success=True
+  16. pass_link pass=49 success=True mode=AUTO_CURVE start=(704196.5,4035972.3,170.0) end=(704200.2,4035961.5,170.0) reason=
+  17. whole_plan pass=50 cut_runs=2 fill_runs=3 cut_omitted=7 fill_omitted=5
+  18. whole_plan grade_aware_fill_direction pass=50 candidates=1 baseline_m=353.34 selected_m=353.34 improvement_m=0.00 entry=(704104.1,4035942.3,150.0) post_grade=(704104.1,4035942.3,330.0)
+  19. whole_plan finalized_pass=50 cut_runs=2 fill_runs=3 cut_success=True fill_success=True
+  20. pass_link pass=50 success=True mode=AUTO_CURVE start=(704062.6,4035937.1,90.0) end=(704104.1,4035942.3,150.0) reason=
+  21. whole_plan pass=52 cut_runs=1 fill_runs=1 cut_omitted=10 fill_omitted=5
+  22. whole_plan grade_aware_fill_direction pass=52 candidates=2 baseline_m=173.77 selected_m=173.77 improvement_m=0.00 entry=(704134.1,4036009.0,145.0) post_grade=(704134.1,4036009.0,325.0)
+  23. whole_plan finalized_pass=52 cut_runs=1 fill_runs=1 cut_success=True fill_success=True
+  24. pass_link pass=52 success=True mode=AUTO_CURVE start=(704130.7,4036015.7,225.0) end=(704134.1,4036009.0,145.0) reason=
+  25. whole_plan pass=54 cut_runs=0 fill_runs=0 cut_omitted=24 fill_omitted=13
+  26. whole_plan finalized_pass=54 cut_runs=0 fill_runs=0 cut_success=True fill_success=True
+  27. whole_plan pass=55 cut_runs=2 fill_runs=3 cut_omitted=2 fill_omitted=2
+  28. whole_plan grade_aware_fill_direction pass=55 candidates=1 baseline_m=388.87 selected_m=388.87 improvement_m=0.00 entry=(704166.2,4035970.7,150.0) post_grade=(704166.2,4035970.7,330.0)
+  29. whole_plan finalized_pass=55 cut_runs=2 fill_runs=3 cut_success=True fill_success=True
+  30. pass_link pass=55 success=True mode=AUTO_CURVE start=(704170.0,4035995.3,180.0) end=(704166.2,4035970.7,150.0) reason=
+  31. whole_plan pass=57 cut_runs=3 fill_runs=6 cut_omitted=2 fill_omitted=1
+  32. whole_plan grade_aware_fill_direction pass=57 candidates=1 baseline_m=332.83 selected_m=332.83 improvement_m=0.00 entry=(704127.3,4035951.5,180.0) post_grade=(704127.3,4035951.5,0.0)
+  33. whole_plan finalized_pass=57 cut_runs=3 fill_runs=4 cut_success=True fill_success=True
+  34. pass_link pass=57 success=True mode=AUTO_CURVE start=(704070.4,4035948.8,90.0) end=(704127.3,4035951.5,180.0) reason=
+  35. whole_plan pass=59 cut_runs=2 fill_runs=1 cut_omitted=9 fill_omitted=13
+  36. whole_plan grade_aware_fill_direction pass=59 candidates=2 baseline_m=262.61 selected_m=251.70 improvement_m=10.92 entry=(704118.5,4035898.9,30.0) post_grade=(704118.5,4035898.9,210.0)
+  37. whole_plan finalized_pass=59 cut_runs=2 fill_runs=1 cut_success=True fill_success=True
+  38. pass_link pass=59 success=True mode=AUTO_CURVE start=(704086.6,4035988.4,60.0) end=(704118.5,4035898.9,30.0) reason=
+  39. whole_plan pass=64 cut_runs=2 fill_runs=2 cut_omitted=4 fill_omitted=3
+  40. whole_plan grade_aware_fill_direction pass=64 candidates=1 baseline_m=237.76 selected_m=237.76 improvement_m=0.00 entry=(704109.0,4035986.3,95.0) post_grade=(704109.0,4035986.3,275.0)
+  41. whole_plan finalized_pass=64 cut_runs=2 fill_runs=2 cut_success=True fill_success=True
+  42. pass_link pass=64 success=True mode=AUTO_CURVE start=(704092.7,4035992.3,245.0) end=(704109.0,4035986.3,95.0) reason=
+  43. whole_plan pass=65 cut_runs=1 fill_runs=1 cut_omitted=16 fill_omitted=16
+  44. whole_plan grade_aware_fill_direction pass=65 candidates=2 baseline_m=239.83 selected_m=239.83 improvement_m=0.00 entry=(704132.0,4035945.3,135.0) post_grade=(704132.0,4035945.3,315.0)
+  45. whole_plan finalized_pass=65 cut_runs=1 fill_runs=1 cut_success=True fill_success=True
+  46. pass_link pass=65 success=True mode=AUTO_CURVE start=(704049.8,4035965.0,255.0) end=(704132.0,4035945.3,135.0) reason=
+  47. whole_plan pass=66 cut_runs=2 fill_runs=2 cut_omitted=4 fill_omitted=6
+  48. whole_plan grade_aware_fill_direction pass=66 candidates=1 baseline_m=323.35 selected_m=323.35 improvement_m=0.00 entry=(704124.7,4035927.9,0.0) post_grade=(704124.7,4035927.9,180.0)
+  49. whole_plan finalized_pass=66 cut_runs=2 fill_runs=2 cut_success=True fill_success=True
+  50. pass_link pass=66 success=True mode=AUTO_CURVE start=(704073.3,4035929.7,150.0) end=(704124.7,4035927.9,0.0) reason=
+  51. whole_plan pass=67 cut_runs=1 fill_runs=1 cut_omitted=12 fill_omitted=15
+  52. whole_plan grade_aware_fill_direction pass=67 candidates=2 baseline_m=192.53 selected_m=192.53 improvement_m=0.00 entry=(704033.6,4035883.1,135.0) post_grade=(704033.6,4035883.1,315.0)
+  53. whole_plan finalized_pass=67 cut_runs=1 fill_runs=1 cut_success=True fill_success=True
+  54. pass_link pass=67 success=True mode=AUTO_CURVE start=(704012.8,4035929.8,315.0) end=(704033.6,4035883.1,135.0) reason=
+  55. whole_plan pass=68 cut_runs=1 fill_runs=0 cut_omitted=10 fill_omitted=9
+  56. whole_plan failed_cut_run pass=68 run=0 cells=3 length_m=7.03 heading=120.0 start=(704040.03,4035938.86) end=(704046.12,4035935.34)
+  57. whole_plan failed_cut_cell pass=68 run=0 cell=(17,30) edge=False edge_heading=none
+  58. whole_plan failed_cut_cell pass=68 run=0 cell=(18,30) edge=False edge_heading=none
+  59. whole_plan failed_cut_cell pass=68 run=0 cell=(19,30) edge=False edge_heading=none
+  60. whole_plan sequence_failure pass=68 cut_runs=1 fill_runs=0 cut_reason= fill_reason=No flexible-endpoint ordering satisfies the radius and field constraints. cut_to_fill=False previous_to_cut=True previous_to_fill=True
+  61. whole_plan deferred_unsequenceable_pass pass=68 cut_cells=13 fill_cells=6
+  62. whole_plan pass_timing pass=68 elapsed_s=0.001 cut_runs=1 fill_runs=0 success=False
+  63. whole_plan finalized_pass=68 cut_runs=0 fill_runs=0 cut_success=True fill_success=True
+  64. whole_plan pass=69 cut_runs=2 fill_runs=4 cut_omitted=25 fill_omitted=8
+  65. whole_plan grade_aware_fill_direction pass=69 candidates=1 baseline_m=336.87 selected_m=336.87 improvement_m=0.00 entry=(704136.3,4035982.2,116.3) post_grade=(704136.3,4035982.2,296.3)
+  66. whole_plan finalized_pass=69 cut_runs=2 fill_runs=3 cut_success=True fill_success=True
+  67. pass_link pass=69 success=True mode=AUTO_CURVE start=(704152.6,4036027.5,220.0) end=(704136.3,4035982.2,116.3) reason=
+  68. whole_plan pass=70 cut_runs=1 fill_runs=3 cut_omitted=16 fill_omitted=13
+  69. whole_plan grade_aware_fill_direction pass=70 candidates=1 baseline_m=362.54 selected_m=362.54 improvement_m=0.00 entry=(704111.6,4035953.9,90.0) post_grade=(704111.6,4035953.9,270.0)
+  70. whole_plan finalized_pass=70 cut_runs=1 fill_runs=3 cut_success=True fill_success=True
+  71. pass_link pass=70 success=True mode=AUTO_CURVE start=(704119.4,4036014.3,240.0) end=(704111.6,4035953.9,90.0) reason=
+  72. whole_plan pass=71 cut_runs=1 fill_runs=2 cut_omitted=10 fill_omitted=8
+  73. whole_plan grade_aware_fill_direction pass=71 candidates=1 baseline_m=346.17 selected_m=346.17 improvement_m=0.00 entry=(704077.3,4035917.8,210.0) post_grade=(704077.3,4035917.8,30.0)
+  74. whole_plan finalized_pass=71 cut_runs=1 fill_runs=2 cut_success=True fill_success=True
+  75. pass_link pass=71 success=True mode=AUTO_CURVE start=(704043.4,4035950.7,210.0) end=(704077.3,4035917.8,210.0) reason=
+  76. whole_plan pass=72 cut_runs=3 fill_runs=2 cut_omitted=9 fill_omitted=8
+  77. whole_plan grade_aware_fill_direction pass=72 candidates=1 baseline_m=230.41 selected_m=230.41 improvement_m=0.00 entry=(704205.0,4035980.0,180.0) post_grade=(704205.0,4035980.0,0.0)
+  78. whole_plan finalized_pass=72 cut_runs=3 fill_runs=2 cut_success=True fill_success=True
+  79. pass_link pass=72 success=True mode=AUTO_CURVE start=(704189.0,4035996.6,155.0) end=(704205.0,4035980.0,180.0) reason=
+  80. whole_plan pass=73 cut_runs=1 fill_runs=1 cut_omitted=3 fill_omitted=9
+  81. whole_plan grade_aware_fill_direction pass=73 candidates=2 baseline_m=292.45 selected_m=272.75 improvement_m=19.70 entry=(704188.1,4035959.6,210.0) post_grade=(704188.1,4035959.6,30.0)
+  82. whole_plan finalized_pass=73 cut_runs=1 fill_runs=1 cut_success=True fill_success=True
+  83. pass_link pass=73 success=True mode=AUTO_CURVE start=(704179.8,4035977.3,175.0) end=(704188.1,4035959.6,210.0) reason=
+  84. whole_plan pass=74 cut_runs=1 fill_runs=2 cut_omitted=7 fill_omitted=9
+  85. whole_plan grade_aware_fill_direction pass=74 candidates=1 baseline_m=209.57 selected_m=209.57 improvement_m=0.00 entry=(704045.3,4035859.0,65.0) post_grade=(704045.3,4035859.0,245.0)
+  86. whole_plan finalized_pass=74 cut_runs=1 fill_runs=2 cut_success=True fill_success=True
+  87. pass_link pass=74 success=True mode=AUTO_CURVE start=(704021.1,4035895.8,155.0) end=(704045.3,4035859.0,65.0) reason=
+  88. whole_plan sequence_failure pass=68 cut_runs=1 fill_runs=0 cut_reason= fill_reason=No flexible-endpoint ordering satisfies the radius and field constraints. cut_to_fill=False previous_to_cut=True previous_to_fill=True
+  89. whole_plan sequence_failures=1 reported=1
+  90. whole_plan unrecorded cut_bcy=13.588 fill_bcy=10.711 twice_handled_cut_bcy=0.000 twice_handled_fill_bcy=0.000 unbalanced_passes=11
+  91. failed_route_repack failed=2 rebuilt=0 unroutable_cells=0 finishing_cells=5
+  92. Minimum load 25 % left 29 hauls unpublished after cleanup (28.822 BCY). Their cells stay on the grid.
+  93. Residue sweep published 6 hauls after cleanup (31.940 BCY). A haul under the floor was left as residue.
+  94. whole_plan building_passes=78
+  95. whole_plan pass=47 cut_runs=3 fill_runs=2 cut_omitted=28 fill_omitted=1
+  96. whole_plan grade_aware_fill_direction pass=47 candidates=1 baseline_m=251.65 selected_m=251.65 improvement_m=0.00 entry=(704187.8,4035956.5,185.0) post_grade=(704187.8,4035956.5,5.0)
+  97. whole_plan finalized_pass=47 cut_runs=3 fill_runs=2 cut_success=True fill_success=True
+  98. pass_link pass=47 success=True mode=AUTO_CURVE start=(704187.3,4035969.5,175.0) end=(704187.8,4035956.5,185.0) reason=
+  99. whole_plan pass=49 cut_runs=3 fill_runs=2 cut_omitted=0 fill_omitted=2
+  100. whole_plan grade_aware_fill_direction pass=49 candidates=1 baseline_m=333.40 selected_m=333.40 improvement_m=0.00 entry=(704200.2,4035961.5,170.0) post_grade=(704200.2,4035961.5,350.0)
+  101. whole_plan finalized_pass=49 cut_runs=3 fill_runs=2 cut_success=True fill_success=True
+  102. pass_link pass=49 success=True mode=AUTO_CURVE start=(704196.5,4035972.3,170.0) end=(704200.2,4035961.5,170.0) reason=
+  103. whole_plan pass=50 cut_runs=3 fill_runs=6 cut_omitted=3 fill_omitted=6
+  104. whole_plan grade_aware_fill_direction pass=50 candidates=1 baseline_m=365.26 selected_m=365.26 improvement_m=0.00 entry=(704107.8,4035933.1,0.0) post_grade=(704107.8,4035933.1,180.0)
+  105. whole_plan finalized_pass=50 cut_runs=3 fill_runs=3 cut_success=True fill_success=True
+  106. pass_link pass=50 success=True mode=AUTO_CURVE start=(704062.6,4035937.1,90.0) end=(704107.8,4035933.1,0.0) reason=
+  107. whole_plan pass=54 cut_runs=2 fill_runs=5 cut_omitted=8 fill_omitted=10
+  108. whole_plan grade_aware_fill_direction pass=54 candidates=1 baseline_m=336.21 selected_m=336.21 improvement_m=0.00 entry=(704106.4,4035938.4,90.0) post_grade=(704106.4,4035938.4,270.0)
+  109. whole_plan finalized_pass=54 cut_runs=2 fill_runs=4 cut_success=True fill_success=True
+  110. pass_link pass=54 success=True mode=AUTO_CURVE start=(704070.4,4035953.9,90.0) end=(704106.4,4035938.4,90.0) reason=
+  111. whole_plan pass=56 cut_runs=2 fill_runs=1 cut_omitted=9 fill_omitted=13
+  112. whole_plan grade_aware_fill_direction pass=56 candidates=2 baseline_m=281.72 selected_m=281.72 improvement_m=0.00 entry=(704137.5,4035931.9,210.0) post_grade=(704137.5,4035931.9,30.0)
+  113. whole_plan finalized_pass=56 cut_runs=2 fill_runs=1 cut_success=True fill_success=True
+  114. pass_link pass=56 success=True mode=AUTO_CURVE start=(704086.6,4035988.4,60.0) end=(704137.5,4035931.9,210.0) reason=
+  115. whole_plan pass=61 cut_runs=3 fill_runs=4 cut_omitted=7 fill_omitted=5
+  116. whole_plan grade_aware_fill_direction pass=61 candidates=1 baseline_m=347.44 selected_m=347.44 improvement_m=0.00 entry=(704116.9,4035961.8,180.0) post_grade=(704116.9,4035961.8,0.0)
+  117. whole_plan finalized_pass=61 cut_runs=3 fill_runs=3 cut_success=True fill_success=True
+  118. pass_link pass=61 success=True mode=AUTO_CURVE start=(704077.9,4035965.8,75.0) end=(704116.9,4035961.8,180.0) reason=
+  119. whole_plan pass=62 cut_runs=2 fill_runs=2 cut_omitted=3 fill_omitted=6
+  120. whole_plan grade_aware_fill_direction pass=62 candidates=1 baseline_m=283.04 selected_m=283.04 improvement_m=0.00 entry=(704124.7,4035927.9,0.0) post_grade=(704124.7,4035927.9,180.0)
+  121. whole_plan finalized_pass=62 cut_runs=2 fill_runs=2 cut_success=True fill_success=True
+  122. pass_link pass=62 success=True mode=AUTO_CURVE start=(704073.3,4035929.7,150.0) end=(704124.7,4035927.9,0.0) reason=
+  123. whole_plan pass=63 cut_runs=2 fill_runs=3 cut_omitted=7 fill_omitted=22
+  124. whole_plan grade_aware_fill_direction pass=63 candidates=1 baseline_m=462.34 selected_m=462.34 improvement_m=0.00 entry=(704079.8,4035894.8,225.0) post_grade=(704079.8,4035894.8,45.0)
+  125. whole_plan finalized_pass=63 cut_runs=2 fill_runs=3 cut_success=True fill_success=True
+  126. pass_link pass=63 success=True mode=AUTO_CURVE start=(704046.1,4035901.7,135.0) end=(704079.8,4035894.8,225.0) reason=
+  127. whole_plan pass=64 cut_runs=2 fill_runs=4 cut_omitted=14 fill_omitted=1
+  128. whole_plan grade_aware_fill_direction pass=64 candidates=1 baseline_m=302.65 selected_m=302.65 improvement_m=0.00 entry=(704136.3,4035982.2,116.3) post_grade=(704136.3,4035982.2,296.3)
+  129. whole_plan finalized_pass=64 cut_runs=2 fill_runs=3 cut_success=True fill_success=True
+  130. pass_link pass=64 success=True mode=AUTO_CURVE start=(704152.6,4036027.5,220.0) end=(704136.3,4035982.2,116.3) reason=
+  131. whole_plan pass=65 cut_runs=0 fill_runs=1 cut_omitted=8 fill_omitted=9
+  132. whole_plan alternative_cut_coverage pass=65 heading=40.0 runs=1 omitted_cells=4
+  133. whole_plan finalized_pass=65 cut_runs=1 fill_runs=2 cut_success=True fill_success=True
+  134. pass_link pass=65 success=True mode=AUTO_CURVE start=(704125.4,4036010.8,220.0) end=(704116.3,4035962.7,120.0) reason=
+  135. whole_plan pass=66 cut_runs=1 fill_runs=2 cut_omitted=8 fill_omitted=8
+  136. whole_plan grade_aware_fill_direction pass=66 candidates=1 baseline_m=299.29 selected_m=299.29 improvement_m=0.00 entry=(704114.2,4035958.8,200.0) post_grade=(704114.2,4035958.8,20.0)
+  137. whole_plan finalized_pass=66 cut_runs=1 fill_runs=2 cut_success=True fill_success=True
+  138. pass_link pass=66 success=True mode=AUTO_CURVE start=(704063.5,4035985.6,30.0) end=(704114.2,4035958.8,200.0) reason=
+  139. whole_plan pass=67 cut_runs=3 fill_runs=2 cut_omitted=4 fill_omitted=2
+  140. whole_plan grade_aware_fill_direction pass=67 candidates=1 baseline_m=378.13 selected_m=378.13 improvement_m=0.00 entry=(704205.0,4035980.0,180.0) post_grade=(704205.0,4035980.0,0.0)
+  141. whole_plan finalized_pass=67 cut_runs=3 fill_runs=2 cut_success=True fill_success=True
+  142. pass_link pass=67 success=True mode=AUTO_CURVE start=(704189.0,4035996.6,155.0) end=(704205.0,4035980.0,180.0) reason=
+  143. whole_plan pass=68 cut_runs=1 fill_runs=1 cut_omitted=7 fill_omitted=16
+  144. whole_plan grade_aware_fill_direction pass=68 candidates=2 baseline_m=236.31 selected_m=236.31 improvement_m=0.00 entry=(704043.2,4035858.1,65.0) post_grade=(704043.2,4035858.1,245.0)
+  145. whole_plan finalized_pass=68 cut_runs=1 fill_runs=1 cut_success=True fill_success=True
+  146. pass_link pass=68 success=True mode=AUTO_CURVE start=(704021.1,4035895.8,155.0) end=(704043.2,4035858.1,65.0) reason=
+  147. whole_plan pass=69 cut_runs=1 fill_runs=2 cut_omitted=10 fill_omitted=12
+  148. whole_plan grade_aware_fill_direction pass=69 candidates=1 baseline_m=271.36 selected_m=271.36 improvement_m=0.00 entry=(704095.2,4035944.2,150.0) post_grade=(704095.2,4035944.2,330.0)
+  149. whole_plan finalized_pass=69 cut_runs=1 fill_runs=2 cut_success=True fill_success=True
+  150. pass_link pass=69 success=True mode=AUTO_CURVE start=(704073.3,4035949.6,135.0) end=(704095.2,4035944.2,150.0) reason=
+  151. whole_plan pass=70 cut_runs=2 fill_runs=2 cut_omitted=9 fill_omitted=6
+  152. whole_plan grade_aware_fill_direction pass=70 candidates=1 baseline_m=344.04 selected_m=344.04 improvement_m=0.00 entry=(704146.5,4035978.7,315.0) post_grade=(704146.5,4035978.7,135.0)
+  153. whole_plan finalized_pass=70 cut_runs=2 fill_runs=2 cut_success=True fill_success=True
+  154. pass_link pass=70 success=True mode=AUTO_CURVE start=(704164.0,4036006.0,190.0) end=(704146.5,4035978.7,315.0) reason=
+  155. whole_plan pass=71 cut_runs=1 fill_runs=1 cut_omitted=7 fill_omitted=7
+  156. whole_plan grade_aware_fill_direction pass=71 candidates=2 baseline_m=115.71 selected_m=115.71 improvement_m=0.00 entry=(704068.4,4035915.2,150.0) post_grade=(704068.4,4035915.2,330.0)
+  157. whole_plan finalized_pass=71 cut_runs=1 fill_runs=1 cut_success=True fill_success=True
+  158. pass_link pass=71 success=True mode=AUTO_CURVE start=(704022.4,4035915.2,240.0) end=(704068.4,4035915.2,150.0) reason=
+  159. whole_plan pass=72 cut_runs=0 fill_runs=0 cut_omitted=9 fill_omitted=11
+  160. whole_plan finalized_pass=72 cut_runs=0 fill_runs=0 cut_success=True fill_success=True
+  161. whole_plan pass=73 cut_runs=1 fill_runs=3 cut_omitted=14 fill_omitted=12
+  162. whole_plan grade_aware_fill_direction pass=73 candidates=1 baseline_m=338.11 selected_m=338.11 improvement_m=0.00 entry=(704151.3,4035984.2,300.0) post_grade=(704151.3,4035984.2,120.0)
+  163. whole_plan finalized_pass=73 cut_runs=1 fill_runs=3 cut_success=True fill_success=True
+  164. pass_link pass=73 success=True mode=AUTO_CURVE start=(704177.8,4035977.1,180.0) end=(704151.3,4035984.2,300.0) reason=
+  165. whole_plan pass=74 cut_runs=2 fill_runs=2 cut_omitted=7 fill_omitted=7
+  166. whole_plan grade_aware_fill_direction pass=74 candidates=1 baseline_m=228.24 selected_m=228.24 improvement_m=0.00 entry=(704137.6,4035967.0,180.0) post_grade=(704137.6,4035967.0,0.0)
+  167. whole_plan finalized_pass=74 cut_runs=2 fill_runs=2 cut_success=True fill_success=True
+  168. pass_link pass=74 success=True mode=AUTO_CURVE start=(704129.5,4036003.1,75.0) end=(704137.6,4035967.0,180.0) reason=
+  169. whole_plan pass=75 cut_runs=1 fill_runs=2 cut_omitted=5 fill_omitted=4
+  170. whole_plan grade_aware_fill_direction pass=75 candidates=1 baseline_m=279.06 selected_m=279.06 improvement_m=0.00 entry=(704127.4,4035955.2,150.0) post_grade=(704127.4,4035955.2,330.0)
+  171. whole_plan finalized_pass=75 cut_runs=1 fill_runs=2 cut_success=True fill_success=True
+  172. pass_link pass=75 success=True mode=AUTO_CURVE start=(704080.5,4035990.2,270.0) end=(704127.4,4035955.2,150.0) reason=
+  173. whole_plan pass=76 cut_runs=2 fill_runs=2 cut_omitted=4 fill_omitted=3
+  174. whole_plan grade_aware_fill_direction pass=76 candidates=1 baseline_m=248.15 selected_m=248.15 improvement_m=0.00 entry=(704173.9,4035969.6,180.0) post_grade=(704173.9,4035969.6,0.0)
+  175. whole_plan finalized_pass=76 cut_runs=2 fill_runs=2 cut_success=True fill_success=True
+  176. pass_link pass=76 success=True mode=AUTO_TANGENT_ARC start=(704171.8,4035995.4,175.0) end=(704173.9,4035969.6,180.0) reason=
+  177. whole_plan pass=77 cut_runs=1 fill_runs=2 cut_omitted=6 fill_omitted=6
+  178. whole_plan grade_aware_fill_direction pass=77 candidates=1 baseline_m=355.35 selected_m=355.35 improvement_m=0.00 entry=(704076.0,4035886.4,55.0) post_grade=(704076.0,4035886.4,235.0)
+  179. whole_plan finalized_pass=77 cut_runs=1 fill_runs=2 cut_success=True fill_success=True
+  180. pass_link pass=77 success=True mode=AUTO_CURVE start=(704049.4,4035969.5,270.0) end=(704076.0,4035886.4,55.0) reason=
+  181. whole_plan pass=78 cut_runs=1 fill_runs=1 cut_omitted=5 fill_omitted=5
+  182. whole_plan grade_aware_fill_direction pass=78 candidates=2 baseline_m=115.16 selected_m=115.16 improvement_m=0.00 entry=(704083.7,4035878.9,50.0) post_grade=(704083.7,4035878.9,230.0)
+  183. whole_plan finalized_pass=78 cut_runs=1 fill_runs=1 cut_success=True fill_success=True
+  184. pass_link pass=78 success=True mode=AUTO_CURVE start=(704030.6,4035912.0,135.0) end=(704083.7,4035878.9,50.0) reason=
+  185. whole_plan sequence_failures=0 reported=0
+  186. whole_plan unrecorded cut_bcy=12.989 fill_bcy=12.737 twice_handled_cut_bcy=0.000 twice_handled_fill_bcy=1.345 unbalanced_passes=17
+  187. whole_plan building_passes=1
+  188. whole_plan pass=1 cut_runs=0 fill_runs=0 cut_omitted=9 fill_omitted=11
+  189. whole_plan finalized_pass=1 cut_runs=0 fill_runs=0 cut_success=True fill_success=True
+  190. whole_plan sequence_failures=0 reported=0
+  191. whole_plan unrecorded cut_bcy=0.000 fill_bcy=0.995 twice_handled_cut_bcy=0.000 twice_handled_fill_bcy=0.000 unbalanced_passes=0
+  192. failed_route_repack failed=1 rebuilt=0 unroutable_cells=0 finishing_cells=20
+  193. Speck routes joined earlier passes. Guidance was rebuilt for 77 route(s).
+  194. Handed 9.895 BCY to the finishing pass. Deepest cell 61.0 mm.
+  195. Finishing fill cell (19,1) 0.643 BCY, depth 61.0 mm.
+  196. Finishing fill cell (20,1) 0.643 BCY, depth 61.0 mm.
+  197. Finishing fill cell (18,2) 0.315 BCY, depth 29.9 mm.
+  198. Finishing fill cell (22,3) 0.102 BCY, depth 9.7 mm.
+  199. Finishing fill cell (23,3) 0.643 BCY, depth 61.0 mm.
+  200. Finishing fill cell (26,3) 0.427 BCY, depth 40.5 mm.
+  201. Finishing fill cell (29,5) 0.280 BCY, depth 26.6 mm.
+  202. Finishing fill cell (30,6) 0.287 BCY, depth 27.3 mm.
+  203. Finishing fill cell (32,9) 0.325 BCY, depth 30.9 mm.
+  204. Finishing cut cell (10,17) 0.423 BCY, depth 48.2 mm.
+  205. Finishing cut cell (9,18) 0.461 BCY, depth 52.5 mm.
+  206. Finishing cut cell (12,18) 0.346 BCY, depth 39.4 mm.
+  207. Finishing fill cell (48,18) 0.202 BCY, depth 19.1 mm.
+  208. Finishing cut cell (8,19) 0.447 BCY, depth 50.9 mm.
+  209. Finishing cut cell (9,19) 0.440 BCY, depth 50.1 mm.
+  210. Finishing fill cell (48,19) 0.099 BCY, depth 9.4 mm.
+  211. Finishing fill cell (51,19) 0.193 BCY, depth 18.3 mm.
+  212. Finishing cut cell (15,20) 0.413 BCY, depth 47.0 mm.
+  213. Finishing fill cell (48,20) 0.122 BCY, depth 11.6 mm.
+  214. Finishing fill cell (51,20) 0.125 BCY, depth 11.8 mm.
+  215. Finishing cut cell (14,21) 0.536 BCY, depth 61.0 mm.
+  216. Finishing cut cell (15,21) 0.525 BCY, depth 59.8 mm.
+  217. Finishing fill cell (52,21) 0.023 BCY, depth 2.2 mm.
+  218. Finishing cut cell (14,22) 0.536 BCY, depth 61.0 mm.
+  219. Finishing fill cell (50,23) 0.130 BCY, depth 12.3 mm.
+  220. Finishing cut cell (18,24) 0.009 BCY, depth 1.1 mm.
+  221. Finishing fill cell (56,24) 0.134 BCY, depth 12.8 mm.
+  222. Finishing fill cell (49,26) 0.023 BCY, depth 2.2 mm.
+  223. Finishing fill cell (46,29) 0.339 BCY, depth 32.2 mm.
+  224. Finishing fill cell (57,31) 0.121 BCY, depth 11.5 mm.
+  225. Finishing fill cell (54,32) 0.199 BCY, depth 18.9 mm.
+  226. Finishing fill cell (71,34) 0.117 BCY, depth 11.1 mm.
+  227. Finishing fill cell (71,35) 0.011 BCY, depth 1.1 mm.
+  228. Finishing cut cell (23,45) 0.171 BCY, depth 19.4 mm.
+  229. Finishing cut cell (78,51) 0.017 BCY, depth 1.9 mm.
+  230. Finishing cut cell (74,59) 0.069 BCY, depth 7.8 mm.
+  231. Leaving connectors: 0, outside 0.0 m, farthest 0.00 m  on route 0 . Sides: none (north 0, east 0, south 0, west 0). Warnings if leaving were forbidden: not measured.
+  232. Guidance could not build 1 route(s). Their soil was packed again into 0 route(s).
+  233. Productivity: 189.6 BCY/deterministic guidance hour versus 200.0 golden target (94.8%); scheduled productivity=151.7 BCY/h; automatic volume=175.8 BCY/acre.
+  234. Diesel: 43.2 gal, 9.0 gal/h (72% of max), $208.12.
+  235. Diesel assumptions: BASE_FRACTION=0.30; X_LOAD=1; X_HAUL=0.60; X_DUMP=0.55; X_GRADE=0.60; X_RETURN=0.35; IDLE_FRACTION=0.10; ROLLING_RESISTANCE=0.06 (default); SOIL_DENSITY=2700; TRACTION_DERATE=0.85; THROTTLE_BACK_SAVINGS=0.15; HP_CONVERSION=375; FT_PER_MIN_PER_MPH=88; X_MIN=0.10; X_MAX=1
+  236. Minimum load 25 % left 8 repacked hauls unpublished (7.569 BCY). Their cells stay on the grid.
+  237. Blade-up cap 30 m. Driven blade-up between cut pieces 5835.7 m, longest haul 478.3 m. Pieces declined 440.
+
+Stats
+  Field area: 5.1782 acres
+  Valid areas: 3122
+  Moved: 910.2321 BCY
+  Moved per acre: 175.7799 BCY/acre
+  Deterministic hours: 4.8015 h
+  Scheduled hours: 6.0019 h
+  Deterministic rate: 189.5731 BCY/h
+  Scheduled rate: 151.6585 BCY/h
+  Area rate: 0.8628 acres/h
+  Average move: 28.4729 yd
+  Lane axis: 0 deg
+  Golden target: 200 BCY/h (94.7866%, not met)
+  Manual cleanup: 0.7131 BCY
+  Deferred cut: 24.5607 BCY
+  Deferred fill: 0.7131 BCY
+  Supply: 1032.9371 BCY
+  Demand: 1034.4573 BCY
+  Imbalance: 0.147%
+  Balance mode: check
+  Search state: Correcting
+  Cluster handoff route: 0
+  Thin-cut handoff route: 60
+  Correcting handoff route: 141
+  Stopped on ceiling: no
+  Cut left at ceiling: 19.9654 BCY
+  Fill left at ceiling: 0 BCY
+  Published hauls: 77
+  Bowl: 15.3846 BCY
+  Cleanup routes: 5 (29.3612 BCY)
+  Finishing handed: 9.8949 BCY, deepest 61 mm, cells 36
+  Guidance sequence failures: 0
+  Unsequenceable passes: 0
+  Failed routes: 1
+  Repacked routes: 0
+  Guidance points: 65399
+  Manual assists: 0
+  Guidance distance: 39579.9791 m (loaded 17733.1992 m, unloaded 21846.7799 m)
+  Guidance time: 6.0019 h
+  Curvature-limited distance: 13394.384 m
+  Minimum curve radius: 1.7684 m
+  Curves tighter than the tractor: 308
+    Lineup cut: 0.1804 h, 1549.2603 m
+    Cut: 0.5491 h, 3534.5299 m
+    Transit: 1.5578 h, 11645.7146 m
+    Fill: 0.4235 h, 3354.7093 m
+    Exit fill: 0.1209 h, 1113.1677 m
+    Lineup fill: 0.1001 h, 936.1551 m
+    Turn to grade: 0.601 h, 3870.0885 m
+    Lineup grade: 0.1117 h, 1113.1677 m
+    Grade: 0.316 h, 3354.7093 m
+    Exit grade: 0.0935 h, 936.1551 m
+    Transit to next cut: 0.6291 h, 7134.0966 m
+    Exit cut: 0.1184 h, 1038.225 m
+  Diesel: 43.1794 gal, 8.9929 gal/h, 71.9435% of full load, $208.1248
+  Plan fingerprint: b2f273e07e309d61e340b8f1ebd82aaa65d35fb75d93607664c22c9840c1e7ca
+  End surface cells: 3122
+  RMS deviation: 16.8878 mm
+  Max absolute deviation: 124.5 mm
+  Roughness: 16.8946 mm
+  Cells beyond tolerance: 253
+  Cells beyond 25 mm: 285
+  Cells beyond 61 mm: 30
+  Residue beyond tolerance: 101.5919 BCY, 253 cells
+  Residue cut: 61.2636 BCY
+  Residue fill: 40.3284 BCY
+  Land plane: 146.319 BCY, 1308 cells
+  Land plane cut: 73.2656 BCY
+  Land plane fill: 73.0534 BCY
+  Land plane max deviation: 25.375 mm
+  Residue max deviation: 124.5 mm
+  Status scraper-done: 1561
+  Status land plane: 1308
+  Status residue not planned: 253
+  Status road: 0
+  Leaving connectors: 0, outside 0.0 m, farthest 0.00 m  on route 0 . Sides: none (north 0, east 0, south 0, west 0). Warnings if leaving were forbidden: not measured.
+  Cut: 898.408 BCY
+  Dumped: 748.666 BCY
+  Mean load: 75.8396 %
+  Hauls with cut and no dump: 0
+
+  Soil balance warnings: 0
+  Tiny loads: 0
+  Cycle violations: 0
+  Drivability warnings: 0
+  Unroutable scraps: 0
+
+Hauls
+  number  stage        load %     BCY    haul m  cut cells  fill cells  ribbon  finishing
+       1  Flow          100.0   15.38      15.1         33          28  yes     no
+       2  Flow           96.5   14.85      13.0         31          29  yes     no
+       3  Flow           89.6   13.78      15.1         29          26  yes     no
+       4  Flow          100.0   15.38      37.7         34          33  yes     no
+       5  Flow           82.8   12.73      23.9         26          26  yes     no
+       6  Flow           89.6   13.78      26.4         28          27  yes     no
+       7  Flow          100.0   15.38      18.9         32          27  yes     no
+       8  Flow          100.0   15.38      41.5         31          28  yes     no
+       9  Flow           93.2   14.34      15.8         31          24  yes     no
+      10  Flow          100.0   15.38      15.8         30          27  yes     no
+      11  Flow           98.4   15.14      19.7         31          30  yes     no
+      12  Flow           94.2   14.49      13.2         31          26  yes     no
+      13  Flow           98.3   15.12      15.8         31          26  yes     no
+      14  Flow          100.0   15.38      20.9         30          34  yes     no
+      15  Flow           94.6   14.56      13.2         29          25  yes     no
+      16  Flow          100.0   15.38      14.0         30          27  yes     no
+      17  Flow          100.0   15.38      14.0         30          27  yes     no
+      18  Flow          100.0   15.38      45.9         32          28  yes     no
+      19  Flow          100.0   15.38      11.6         31          27  yes     no
+      20  Flow           83.3   12.81      21.4         28          24  yes     no
+      21  Flow           92.1   14.16      13.2         30          25  yes     no
+      22  Flow           88.5   13.62      14.0         29          23  yes     no
+      23  Flow          100.0   15.38      25.5         33          38  yes     no
+      24  Flow          100.0   15.38      14.0         31          27  yes     no
+      25  Flow           91.2   14.03      14.0         28          24  yes     no
+      26  Flow           97.9   15.06      11.6         31          26  yes     no
+      27  Flow          100.0   15.38      45.2         34          29  yes     no
+      28  Flow           93.8   14.44      13.0         29          25  yes     no
+      29  Flow          100.0   15.38      13.0         31          26  yes     no
+      30  Flow           91.4   14.05      13.0         31          30  yes     no
+      31  Flow          100.0   15.38      16.6         31          29  yes     no
+      32  Flow           98.1   15.09      23.2         37          31  yes     no
+      33  Flow          100.0   15.38      44.6         30          29  yes     no
+      34  Flow           96.8   14.89      25.5         30          27  yes     no
+      35  Flow          100.0   15.38      18.9         31          31  yes     no
+      36  Flow          100.0   15.38      33.8         38          38  yes     no
+      37  Flow           96.5   14.85      15.1         29          27  yes     no
+      38  Flow           82.7   12.72      13.0         27          24  yes     no
+      39  Flow          100.0   15.38      14.0         31          30  yes     no
+      40  Flow          100.0   15.38      11.6         30          26  yes     no
+      41  Flow          100.0   15.38      26.4         33          26  yes     no
+      42  Flow          100.0   15.38      20.9         34          39  yes     no
+      43  Flow           93.0   14.31      13.2         28          25  yes     no
+      44  Flow          100.0   15.38      14.0         31          37  yes     no
+      45  Flow          100.0   15.38      15.8         31          26  yes     no
+      46  Flow          100.0   15.38      20.2         35          37  yes     no
+      47  Flow           27.7    4.25      23.9         50          12  no      no
+      48  Flow           28.7    4.42      31.2         19          11  yes     no
+      49  ThinCut        27.2    4.18      52.8         11          11  no      no
+      50  ThinCut        45.8    7.04      62.2         16          33  no      no
+      51  Flow           95.7   14.72      21.4         32          32  yes     no
+      52  Flow           35.6    5.48      41.5         25          13  yes     no
+      53  Flow           94.8   14.59      45.9         35          33  yes     no
+      54  ThinCut        82.9   12.75      89.3         27          33  no      no
+      55  Flow           92.0   14.15      26.4         33          28  yes     no
+      56  ThinCut        55.8    8.59      77.0         19          17  no      no
+      57  Flow           50.8    7.82      25.9         32          15  yes     no
+      58  Flow           46.1    7.09      16.6         34          15  yes     no
+      59  Flow           38.1    5.86      16.6         33          11  yes     no
+      60  Flow           28.0    4.30      59.8         23           8  yes     no
+      61  ThinCut        41.7    6.41      53.4         17          17  no      no
+      62  ThinCut        26.1    4.01      65.2          9          12  no      no
+      63  ThinCut        66.5   10.24      43.4         22          46  no      no
+      64  Flow           46.6    7.16      58.2         22          14  no      no
+      65  Flow           25.4    3.91      82.9          8          14  no      no
+      66  Flow           34.4    5.29      58.5         13          20  no      no
+      67  Flow           42.0    6.47      39.5         15          18  no      no
+      68  Flow           36.4    5.60      56.6         11          19  no      no
+      69  Flow           54.0    8.30      32.5         15          18  no      no
+      70  Flow           34.3    5.27      38.3         18          13  no      no
+      71  Flow           33.3    5.12      41.8         10          10  no      no
+      72  Flow           55.1    8.47      38.5         20          23  no      no
+      73  Flow           38.7    5.96      16.6         16          17  no      no
+      74  Flow           29.9    4.60      56.0         11          11  no      no
+      75  Flow           28.9    4.44      57.2         15          13  no      no
+      76  Flow           29.5    4.54      60.3         11          13  no      no
+      77  Flow           25.6    3.93      67.2          8           8  no      no

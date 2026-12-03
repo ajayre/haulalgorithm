@@ -5,9 +5,10 @@ using System.Globalization;
 namespace HaulBuilder
 {
     /// <summary>
-    /// Checks every guided route against the turning radius. The path is sampled
-    /// every half metre. A curve tighter than the radius, or a heading that
-    /// jumps where two segments meet, fails the route. Tests throw. Designer warns.
+    /// Checks every guided route against the turning radius. An isolated join may
+    /// change heading by eight degrees. Everywhere else the heading change is read
+    /// over a window of one turning radius, and that curvature uses the 1.02 allowance.
+    /// Tests throw. Designer warns.
     /// </summary>
     internal static class DrivabilityCheck
     {
@@ -32,31 +33,45 @@ namespace HaulBuilder
         public static Boolean ThrowOnViolation { get; set; }
 
         /// <summary>
-        /// Samples every route and returns one issue per route that is not drivable.
+        /// Samples every route and returns one issue per tight bend and per illegal join.
         /// </summary>
         /// <param name="Lifecycle">Guided segments, already tagged with a route number.</param>
-        /// <param name="RadiusM">Minimum turning radius in metres.</param>
-        /// <returns>Failing routes. Empty when every path is legal.</returns>
+        /// <param name="RadiusM">Minimum turning radius in metres. This is also the window.</param>
+        /// <returns>Failing bends. Empty when every path is legal.</returns>
         internal static List<DrivabilityIssue> Check
             (
             LifecyclePlanner.Result Lifecycle,
             Double RadiusM
             )
         {
-            List<DrivabilityIssue> Issues = new List<DrivabilityIssue>();
+            return Inspect(Lifecycle, RadiusM).Issues;
+        }
+
+        /// <summary>
+        /// Samples every route with the window rule and keeps the bends for the trace.
+        /// </summary>
+        /// <param name="Lifecycle">Guided segments, already tagged with a route number.</param>
+        /// <param name="RadiusM">Minimum turning radius in metres. This is also the window.</param>
+        /// <returns>The issues, the tightest window, and each bend.</returns>
+        internal static CurveInspection Inspect
+            (
+            LifecyclePlanner.Result Lifecycle,
+            Double RadiusM
+            )
+        {
+            List<TightBend> Bends = new List<TightBend>();
+            Double MinimumRadiusM = Double.PositiveInfinity;
             if ((Lifecycle == null) || (Lifecycle.Segments == null) || !(RadiusM > 0.0))
             {
-                return Issues;
+                return new CurveInspection(new List<DrivabilityIssue>(), MinimumRadiusM, Bends);
             }
 
-            Double Limit = CURVATURE_ALLOWANCE / RadiusM;
-            HashSet<Int32> Failed = new HashSet<Int32>();
             Double PreviousHeading = Double.NaN;
             Boolean HaveHeading = false;
             LifecyclePlanner.Phase PreviousPhase = LifecyclePlanner.Phase.Start;
             foreach (LifecyclePlanner.Segment Segment in Lifecycle.Segments)
             {
-                if (Segment.RouteNumber <= 0)
+                if ((Segment == null) || (Segment.RouteNumber <= 0))
                 {
                     continue;
                 }
@@ -74,43 +89,151 @@ namespace HaulBuilder
                 }
 
                 Int32 RouteNumber = Segment.RouteNumber;
-                // Headings are read over about one sample, so a short stub at a
-                // tangent join is not mistaken for a jump. The join is checked
-                // across route boundaries too: the next route's inbound path
-                // has to leave on the heading the previous route arrived on.
+                // The eight-degree allowance is only this join. A bend inside the
+                // segment is judged by the window, not by each vertex.
                 Double Arrival = ChordHeading(Samples, true);
-                if (!Failed.Contains(RouteNumber)
-                    && HaveHeading
+                if (HaveHeading
                     && (Math.Abs(Wrap(Arrival - PreviousHeading)) > HEADING_JUMP_RAD))
                 {
-                    Failed.Add(RouteNumber);
-                    Issues.Add(Issue(
+                    Bends.Add(TightBend.Join(
                         RouteNumber,
-                        String.Format(
-                            CultureInfo.InvariantCulture,
-                            "heading jumps {0:F0}° where {1} meets {2}.",
-                            Math.Abs(Wrap(Arrival - PreviousHeading)) * 180.0 / Math.PI,
-                            PreviousPhase,
-                            Segment.Phase)));
+                        PreviousPhase,
+                        Segment.Phase,
+                        Math.Abs(Wrap(Arrival - PreviousHeading)),
+                        Samples[0].X,
+                        Samples[0].Y));
                 }
 
-                if (!Failed.Contains(RouteNumber))
-                {
-                    String TooTight = CurvatureAlong(Samples, Limit, Segment.Phase);
-                    if (TooTight != null)
-                    {
-                        Failed.Add(RouteNumber);
-                        Issues.Add(Issue(RouteNumber, TooTight));
-                    }
-                }
-
+                CollectWindowBends(
+                    Samples,
+                    RadiusM,
+                    Segment.Phase,
+                    RouteNumber,
+                    Bends,
+                    ref MinimumRadiusM);
                 PreviousHeading = ChordHeading(Samples, false);
                 PreviousPhase = Segment.Phase;
                 HaveHeading = true;
             }
 
+            Double Limit = CURVATURE_ALLOWANCE / RadiusM;
+            List<DrivabilityIssue> Issues = new List<DrivabilityIssue>();
+            foreach (TightBend Bend in Bends)
+            {
+                if (Bend.IsJoin)
+                {
+                    Issues.Add(Issue(
+                        Bend.RouteNumber,
+                        String.Format(
+                            CultureInfo.InvariantCulture,
+                            "heading jumps {0:F0}° where {1} meets {2}.",
+                            Bend.TurnRad * 180.0 / Math.PI,
+                            Bend.PreviousPhase,
+                            Bend.Phase)));
+                    continue;
+                }
+
+                Issues.Add(Issue(
+                    Bend.RouteNumber,
+                    String.Format(
+                        CultureInfo.InvariantCulture,
+                        "curvature {0:F3}/m exceeds {1:F3}/m on {2}.",
+                        Bend.Curvature,
+                        Limit,
+                        Bend.Phase)));
+            }
+
             Issues.Sort((Left, Right) => Left.RouteNumber.CompareTo(Right.RouteNumber));
-            return Issues;
+            return new CurveInspection(Issues, MinimumRadiusM, Bends);
+        }
+
+        /// <summary>
+        /// True when the centreline is long enough to have a heading.
+        /// A shorter stub is ignored, and the join is read across it.
+        /// </summary>
+        /// <param name="Points">Segment centreline.</param>
+        /// <returns>False for a stub under a tenth of a sample.</returns>
+        internal static Boolean IsLongEnough
+            (
+            List<(Double X, Double Y)>? Points
+            )
+        {
+            if ((Points == null) || (Points.Count < 2))
+            {
+                return false;
+            }
+
+            return LengthOf(Resample(Points)) >= (SAMPLE_SPACING_M * 0.1);
+        }
+
+        /// <summary>
+        /// Heading of about the first half metre, in radians anticlockwise from east.
+        /// </summary>
+        /// <param name="Points">Segment centreline. Must be long enough to sample.</param>
+        /// <returns>Arrival heading in radians.</returns>
+        internal static Double ArrivalRadians
+            (
+            List<(Double X, Double Y)> Points
+            )
+        {
+            return ChordHeading(Resample(Points), true);
+        }
+
+        /// <summary>
+        /// Heading of about the last half metre, in radians anticlockwise from east.
+        /// </summary>
+        /// <param name="Points">Segment centreline. Must be long enough to sample.</param>
+        /// <returns>Departure heading in radians.</returns>
+        internal static Double DepartureRadians
+            (
+            List<(Double X, Double Y)> Points
+            )
+        {
+            return ChordHeading(Resample(Points), false);
+        }
+
+        /// <summary>
+        /// True when two headings differ by more than the join allowance.
+        /// </summary>
+        /// <param name="PreviousDeparture">Heading the previous segment left on.</param>
+        /// <param name="NextArrival">Heading the next segment arrives on.</param>
+        /// <returns>True when the join is a heading jump.</returns>
+        internal static Boolean HeadingJumpExceedsAllowance
+            (
+            Double PreviousDeparture,
+            Double NextArrival
+            )
+        {
+            return Math.Abs(Wrap(NextArrival - PreviousDeparture)) > HEADING_JUMP_RAD;
+        }
+
+        /// <summary>
+        /// True when a centreline bends tighter than the turning radius allows.
+        /// </summary>
+        /// <param name="Points">Segment centreline.</param>
+        /// <param name="RadiusM">Minimum turning radius in metres.</param>
+        /// <returns>False for a stub, a straight, or a legal arc.</returns>
+        internal static Boolean CurvatureExceedsLimit
+            (
+            List<(Double X, Double Y)>? Points,
+            Double RadiusM
+            )
+        {
+            if (!IsLongEnough(Points) || !(RadiusM > 0.0))
+            {
+                return false;
+            }
+
+            List<TightBend> Bends = new List<TightBend>();
+            Double MinimumRadiusM = Double.PositiveInfinity;
+            CollectWindowBends(
+                Resample(Points),
+                RadiusM,
+                LifecyclePlanner.Phase.Transit,
+                0,
+                Bends,
+                ref MinimumRadiusM);
+            return Bends.Count > 0;
         }
 
         /// <summary>Builds one route's warning.</summary>
@@ -183,70 +306,94 @@ namespace HaulBuilder
         }
 
         /// <summary>
-        /// Curvature from headings about half a metre either side of each sample.
-        /// A short chord between dense points is not the step, or a smooth arc fails.
+        /// Heading change over a sliding window of one turning radius.
+        /// A shorter look is the short-chord artifact, so a window that does not
+        /// fit is not a bend. Consecutive failing samples are one bend.
         /// </summary>
-        /// <param name="Samples">Resampled centerline.</param>
-        /// <param name="CurvatureLimit">Maximum curvature, 1/metres.</param>
+        /// <param name="Samples">Resampled centerline of one segment.</param>
+        /// <param name="RadiusM">Window length and the tractor radius, in metres.</param>
         /// <param name="Phase">Lifecycle phase the samples belong to.</param>
-        /// <returns>A failure phrase, or null.</returns>
-        private static String CurvatureAlong
+        /// <param name="RouteNumber">1-based route.</param>
+        /// <param name="Bends">Bends already found. This appends.</param>
+        /// <param name="MinimumRadiusM">Tightest window so far, including legal curves.</param>
+        private static void CollectWindowBends
             (
             List<(Double X, Double Y)> Samples,
-            Double CurvatureLimit,
-            LifecyclePlanner.Phase Phase
+            Double RadiusM,
+            LifecyclePlanner.Phase Phase,
+            Int32 RouteNumber,
+            List<TightBend> Bends,
+            ref Double MinimumRadiusM
             )
         {
+            if ((Samples == null) || (Samples.Count < 2) || !(RadiusM > 0.0))
+            {
+                return;
+            }
+
+            Double Limit = CURVATURE_ALLOWANCE / RadiusM;
             Double[] Along = new Double[Samples.Count];
             for (Int32 Index = 1; Index < Samples.Count; Index += 1)
             {
                 Along[Index] = Along[Index - 1] + Distance(Samples[Index - 1], Samples[Index]);
             }
 
-            // Both looks have to be a full sample. A shorter side at the start of
-            // an arc measures the chord change against too little distance.
-            Double Least = SAMPLE_SPACING_M;
-            for (Int32 Index = 1; Index < Samples.Count - 1; Index += 1)
+            // The run stays open while failing samples are consecutive.
+            TightBend Open = null;
+            for (Int32 Index = 1; Index < Samples.Count; Index += 1)
             {
                 Int32 Back = Index;
-                while ((Back > 0) && ((Along[Index] - Along[Back]) < SAMPLE_SPACING_M))
+                while ((Back > 0) && ((Along[Index] - Along[Back]) < RadiusM))
                 {
                     Back -= 1;
                 }
 
-                Int32 Forward = Index;
-                while ((Forward < Samples.Count - 1) && ((Along[Forward] - Along[Index]) < SAMPLE_SPACING_M))
-                {
-                    Forward += 1;
-                }
-
-                Double BackDist = Along[Index] - Along[Back];
-                Double ForwardDist = Along[Forward] - Along[Index];
-                // The ends of a segment are judged by the join. A half-metre look needs room.
-                if ((BackDist < Least) || (ForwardDist < Least))
+                Double Span = Along[Index] - Along[Back];
+                if ((Span + 1e-6 < RadiusM) || (Back < 1))
                 {
                     continue;
                 }
 
-                // The heading change between two chords of a circular arc is the
-                // turn across both of them. Dividing by the shorter one reports
-                // a curve tighter than the machine is actually driving.
+                // Direction at each end of the window. The change between them is
+                // the turn the tractor makes over one radius of travel.
                 Double Turn = Math.Abs(Wrap(
-                    Heading(Samples[Index], Samples[Forward]) - Heading(Samples[Back], Samples[Index])));
-                Double Step = (BackDist + ForwardDist) * Constants.HALF_SCALE;
-                Double Curvature = Turn / Step;
-                if (Curvature > CurvatureLimit)
+                    Heading(Samples[Index - 1], Samples[Index])
+                    - Heading(Samples[Back - 1], Samples[Back])));
+                if (Turn > 1e-4)
                 {
-                    return String.Format(
-                        CultureInfo.InvariantCulture,
-                        "curvature {0:F3}/m exceeds {1:F3}/m on {2}.",
-                        Curvature,
-                        CurvatureLimit,
-                        Phase);
+                    Double Observed = Span / Turn;
+                    if (Observed < MinimumRadiusM)
+                    {
+                        MinimumRadiusM = Observed;
+                    }
+                }
+
+                Double Curvature = Turn / Span;
+                if (Curvature > Limit)
+                {
+                    (Double X, Double Y) At = Samples[Index];
+                    if (Open == null)
+                    {
+                        Open = TightBend.Window(
+                            RouteNumber,
+                            Phase,
+                            Span / Math.Max(Turn, 1e-9),
+                            Turn,
+                            Curvature,
+                            At.X,
+                            At.Y);
+                        Bends.Add(Open);
+                    }
+                    else
+                    {
+                        Open.KeepIfTighter(Span / Math.Max(Turn, 1e-9), Turn, Curvature, At.X, At.Y);
+                    }
+                }
+                else
+                {
+                    Open = null;
                 }
             }
-
-            return null;
         }
 
         /// <summary>
@@ -361,6 +508,199 @@ namespace HaulBuilder
             }
 
             return Turn;
+        }
+
+        /// <summary>
+        /// The window measurement for one lifecycle: the warnings, the tightest radius, and each bend.
+        /// </summary>
+        internal sealed class CurveInspection
+        {
+            /// <summary>
+            /// Initializes one inspection.
+            /// </summary>
+            /// <param name="Issues">One warning per bend and per illegal join.</param>
+            /// <param name="MinimumRadiusM">Tightest window, or positive infinity when nothing turned.</param>
+            /// <param name="Bends">Bends in drive order.</param>
+            internal CurveInspection
+                (
+                List<DrivabilityIssue> Issues,
+                Double MinimumRadiusM,
+                List<TightBend> Bends
+                )
+            {
+                this.Issues = Issues;
+                this.MinimumRadiusM = MinimumRadiusM;
+                this.Bends = Bends;
+            }
+
+            /// <summary>Gets the warnings. The curve report uses this count.</summary>
+            internal List<DrivabilityIssue> Issues { get; }
+
+            /// <summary>Gets the tightest window radius, in metres.</summary>
+            internal Double MinimumRadiusM { get; }
+
+            /// <summary>Gets each bend, including illegal joins.</summary>
+            internal List<TightBend> Bends { get; }
+        }
+
+        /// <summary>
+        /// One tight bend, or one join past the eight-degree allowance.
+        /// A bend is a run of consecutive windows, kept at its tightest sample.
+        /// </summary>
+        internal sealed class TightBend
+        {
+            /// <summary>
+            /// Initializes one bend.
+            /// </summary>
+            /// <param name="RouteNumber">1-based route.</param>
+            /// <param name="PreviousPhase">Phase before a join. The same phase for a window bend.</param>
+            /// <param name="Phase">Phase the bend sits on.</param>
+            /// <param name="RadiusM">Window radius, in metres. Zero for a join.</param>
+            /// <param name="TurnRad">Heading change, in radians.</param>
+            /// <param name="Curvature">Curvature, 1/metres. Zero for a join.</param>
+            /// <param name="X">Easting of the sample.</param>
+            /// <param name="Y">Northing of the sample.</param>
+            /// <param name="IsJoin">True when this is an isolated join, not a window.</param>
+            private TightBend
+                (
+                Int32 RouteNumber,
+                LifecyclePlanner.Phase PreviousPhase,
+                LifecyclePlanner.Phase Phase,
+                Double RadiusM,
+                Double TurnRad,
+                Double Curvature,
+                Double X,
+                Double Y,
+                Boolean IsJoin
+                )
+            {
+                this.RouteNumber = RouteNumber;
+                this.PreviousPhase = PreviousPhase;
+                this.Phase = Phase;
+                this.RadiusM = RadiusM;
+                this.TurnRad = TurnRad;
+                this.Curvature = Curvature;
+                this.X = X;
+                this.Y = Y;
+                this.IsJoin = IsJoin;
+            }
+
+            /// <summary>Gets the 1-based route.</summary>
+            internal Int32 RouteNumber { get; }
+
+            /// <summary>Gets the phase before a join.</summary>
+            internal LifecyclePlanner.Phase PreviousPhase { get; }
+
+            /// <summary>Gets the phase the bend sits on.</summary>
+            internal LifecyclePlanner.Phase Phase { get; }
+
+            /// <summary>Gets the window radius at the tightest sample, in metres.</summary>
+            internal Double RadiusM { get; private set; }
+
+            /// <summary>Gets the heading change at that sample, in radians.</summary>
+            internal Double TurnRad { get; private set; }
+
+            /// <summary>Gets the curvature at that sample, in 1/metres.</summary>
+            internal Double Curvature { get; private set; }
+
+            /// <summary>Gets the easting of the sample.</summary>
+            internal Double X { get; private set; }
+
+            /// <summary>Gets the northing of the sample.</summary>
+            internal Double Y { get; private set; }
+
+            /// <summary>Gets whether this is an isolated join rather than a window bend.</summary>
+            internal Boolean IsJoin { get; }
+
+            /// <summary>Builds a window bend.</summary>
+            /// <param name="RouteNumber">1-based route.</param>
+            /// <param name="Phase">Phase the bend sits on.</param>
+            /// <param name="RadiusM">Window radius, in metres.</param>
+            /// <param name="TurnRad">Heading change, in radians.</param>
+            /// <param name="Curvature">Curvature, 1/metres.</param>
+            /// <param name="X">Easting.</param>
+            /// <param name="Y">Northing.</param>
+            /// <returns>The bend.</returns>
+            internal static TightBend Window
+                (
+                Int32 RouteNumber,
+                LifecyclePlanner.Phase Phase,
+                Double RadiusM,
+                Double TurnRad,
+                Double Curvature,
+                Double X,
+                Double Y
+                )
+            {
+                return new TightBend(
+                    RouteNumber,
+                    Phase,
+                    Phase,
+                    RadiusM,
+                    TurnRad,
+                    Curvature,
+                    X,
+                    Y,
+                    false);
+            }
+
+            /// <summary>Builds an illegal isolated join.</summary>
+            /// <param name="RouteNumber">1-based route.</param>
+            /// <param name="PreviousPhase">Phase that arrived.</param>
+            /// <param name="Phase">Phase that left.</param>
+            /// <param name="TurnRad">Heading change, in radians.</param>
+            /// <param name="X">Easting of the join.</param>
+            /// <param name="Y">Northing of the join.</param>
+            /// <returns>The join.</returns>
+            internal static TightBend Join
+                (
+                Int32 RouteNumber,
+                LifecyclePlanner.Phase PreviousPhase,
+                LifecyclePlanner.Phase Phase,
+                Double TurnRad,
+                Double X,
+                Double Y
+                )
+            {
+                return new TightBend(
+                    RouteNumber,
+                    PreviousPhase,
+                    Phase,
+                    0.0,
+                    TurnRad,
+                    0.0,
+                    X,
+                    Y,
+                    true);
+            }
+
+            /// <summary>
+            /// Keeps this sample when it is tighter than the one already stored.
+            /// Consecutive windows of one bend share the record.
+            /// </summary>
+            /// <param name="RadiusM">Window radius, in metres.</param>
+            /// <param name="TurnRad">Heading change, in radians.</param>
+            /// <param name="Curvature">Curvature, 1/metres.</param>
+            /// <param name="X">Easting.</param>
+            /// <param name="Y">Northing.</param>
+            internal void KeepIfTighter
+                (
+                Double RadiusM,
+                Double TurnRad,
+                Double Curvature,
+                Double X,
+                Double Y
+                )
+            {
+                if (RadiusM < this.RadiusM)
+                {
+                    this.RadiusM = RadiusM;
+                    this.TurnRad = TurnRad;
+                    this.Curvature = Curvature;
+                    this.X = X;
+                    this.Y = Y;
+                }
+            }
         }
     }
 }

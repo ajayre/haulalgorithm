@@ -537,8 +537,6 @@ namespace HaulBuilder.Tests
                     IncludeGuidancePng = false,
                     GridSizeFt = 10.0,
                 };
-                Options.Optimization.EnableRouteConsolidation = false;
-                Options.Optimization.PairRefinementRounds = 0;
                 Options.Optimization.RouteReorderWindow = 0;
                 Options.Roads.Add(new RoadCentreline(new List<(Double X, Double Y)>
                 {

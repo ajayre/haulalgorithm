@@ -29,8 +29,9 @@ namespace HaulBuilder.Tests
                 4);
             Assert.Empty(DrivabilityCheck.Check(Dense, Radius));
 
+            // The window is one turning radius, so the tight arc has to be longer than that.
             LifecyclePlanner.Result Tight = LifecycleOf(
-                Arc(Radius * 0.5, 0.0, Math.PI / 2.0, 0.2),
+                Arc(Radius * 0.5, 0.0, Math.PI, 0.2),
                 5);
             Assert.Contains(
                 DrivabilityCheck.Check(Tight, Radius),
@@ -73,6 +74,42 @@ namespace HaulBuilder.Tests
             List<DrivabilityIssue> Issues = DrivabilityCheck.Check(Jump, Radius);
             Assert.Contains(Issues, Issue => Issue.Warning.Contains("heading jumps"));
             Assert.Contains(Issues, Issue => Issue.Warning.Contains("Cut"));
+        }
+
+        /// <summary>
+        /// A continuous bend of a few degrees per step is one tight window.
+        /// An isolated kink of five degrees inside a long straight is not.
+        /// </summary>
+        [Fact]
+        public void Check_WindowCatchesAContinuousBendAndNotAnIsolatedKink
+            (
+            )
+        {
+            const Double Radius = 6.858;
+            List<(Double X, Double Y)> Bend = new List<(Double X, Double Y)>();
+            Double Heading = 0.0;
+            Double X = 0.0;
+            Double Y = 0.0;
+            Bend.Add((X, Y));
+            for (Int32 Step = 0; Step < 40; Step += 1)
+            {
+                Heading += 10.0 * Math.PI / 180.0;
+                X += 0.4 * Math.Cos(Heading);
+                Y += 0.4 * Math.Sin(Heading);
+                Bend.Add((X, Y));
+            }
+
+            List<DrivabilityIssue> BendIssues = DrivabilityCheck.Check(LifecycleOf(Bend, 1), Radius);
+            Assert.Contains(BendIssues, Issue => Issue.Warning.Contains("curvature"));
+
+            Double Kink = 5.0 * Math.PI / 180.0;
+            List<(Double X, Double Y)> KinkPoints = new List<(Double X, Double Y)>
+            {
+                (0.0, 0.0),
+                (30.0, 0.0),
+                (30.0 + (30.0 * Math.Cos(Kink)), 30.0 * Math.Sin(Kink)),
+            };
+            Assert.Empty(DrivabilityCheck.Check(LifecycleOf(KinkPoints, 2), Radius));
         }
 
         /// <summary>

@@ -139,6 +139,45 @@ namespace HaulBuilder.Tests
         }
 
         /// <summary>
+        /// A cell inside the grade band is land-plane work. The residual ledger
+        /// still lists it, and the balance check must not treat it as deferred cut.
+        /// </summary>
+        [Fact]
+        public void ResidualBalance_IgnoresGradeBandReleasedCut
+            (
+            )
+        {
+            Grid Grid = MakeGrid(10, 61.0);
+            Grid.Existing[0, 0] = 0.061;
+            Grid.Existing[9, 9] = -0.061;
+            // Twenty millimetres is inside a 25 mm band and outside a 10 mm finish tolerance.
+            Grid.Existing[0, 1] = 0.020;
+            HaulWorkLedger Ledger = HaulWorkLedger.Build(Grid, 10.0);
+            Assert.True(Ledger.RequiredCutDepthM[0, 1] > 0.0);
+
+            HaulBuilderOptions Band = new HaulBuilderOptions();
+            Band.GradeToleranceMm = 25.0;
+            using (SmallLoadRules.Push(Band))
+            {
+                HaulResidualEdgeCompleter.Result Result = HaulResidualEdgeCompleter.Complete(
+                    Array.Empty<Pass>(),
+                    Grid,
+                    ZeroFlow(Grid),
+                    Ledger,
+                    HaulLaneBuilder.LaneAxis.NorthSouth,
+                    MaximumLoadBcy: 0.10,
+                    PairRefinementRounds: 0,
+                    PairMetric: HaulPairDistanceRefiner.PairMetric.Centroid,
+                    BladeWidthM: 1.0,
+                    GradeReturn: false);
+                Assert.True(Result.GeneratedCycles > 0);
+                Assert.DoesNotContain(
+                    Result.Passes.SelectMany(Pass => Pass.CutCells),
+                    Entry => (Entry.Cell.Bx == 1) && (Entry.Cell.By == 0));
+            }
+        }
+
+        /// <summary>
         /// Builds pass.
         /// </summary>
         /// <param name="Grid">Field grid used by the operation.</param>

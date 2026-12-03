@@ -301,13 +301,13 @@ internal static class FastPondingProof
             Obstacles,
             HeadingDeg);
         List<Pass> OptimizedPasses = Optimized.PassResult.Passes;
-        if (Options.Optimization.PairRefinementRounds > 0)
+        if (HaulSettingConstants.PairRefinementRounds > 0)
         {
             HaulPairDistanceRefiner.Result PairRefinement =
                 HaulPairDistanceRefiner.Refine(
                     OptimizedPasses,
                     Grid,
-                    Options.Optimization.PairRefinementRounds,
+                    HaulSettingConstants.PairRefinementRounds,
                     HaulPairDistanceRefiner.PairMetric.Centroid,
                     Seed: 0,
                     Obstacles: Obstacles);
@@ -322,7 +322,7 @@ internal static class FastPondingProof
                 Ledger,
                 HaulLaneBuilder.LaneAxis.UserHeading,
                 ScraperBcy,
-                Options.Optimization.PairRefinementRounds,
+                HaulSettingConstants.PairRefinementRounds,
                 HaulPairDistanceRefiner.PairMetric.Centroid,
                 Options.BladeWidthMm / Constants.MILLIMETERS_PER_METER,
                 GradeReturn: true,
@@ -331,7 +331,7 @@ internal static class FastPondingProof
             .Concat(EdgeCompletion.Passes)
             .ToList();
 
-        if (Options.Optimization.EnableRouteConsolidation)
+        if (HaulSettingConstants.EnableRouteConsolidation)
         {
             HaulRouteConsolidationOptimizer.Result Consolidation =
                 HaulRouteConsolidationOptimizer.Optimize(
@@ -341,28 +341,13 @@ internal static class FastPondingProof
                     Grid.MaxDepthMm / Constants.MILLIMETERS_PER_METER,
                     Options.BladeWidthMm / Constants.MILLIMETERS_PER_METER,
                     GradeReturn: true,
-                    Options.Optimization.RouteConsolidationGroupSize,
-                    Options.Optimization.RouteConsolidationMaximumCycles,
+                    HaulSettingConstants.RouteConsolidationGroupSize,
+                    HaulSettingConstants.RouteConsolidationMaximumCycles,
                     Obstacles);
             OptimizedPasses = Consolidation.Passes;
         }
 
-        if (Options.Optimization.EnableMultiRouteExchange)
-        {
-            HaulMultiRouteExchangeOptimizer.Result Exchange =
-                HaulMultiRouteExchangeOptimizer.Optimize(
-                    OptimizedPasses,
-                    Grid,
-                    Grid.MaxDepthMm / Constants.MILLIMETERS_PER_METER,
-                    Options.Optimization.MultiRouteExchangeRounds,
-                    Options.Optimization.MultiRouteExchangeGroupSize,
-                    Options.Optimization.MultiRouteExchangeMaximumGroups,
-                    Options.Optimization.MultiRouteExchangeMinimumImprovementM,
-                    Options.BladeWidthMm / Constants.MILLIMETERS_PER_METER,
-                    GradeReturn: true,
-                    Obstacles: Obstacles);
-            OptimizedPasses = Exchange.Passes;
-        }
+        // Multi-route exchange stays off. The optimizer class remains and is not called.
 
         IReadOnlyList<HaulDeferredWork> Deferred = Ledger.BuildDeferredWork(
             OptimizedPasses, "OPTIMIZER_UNASSIGNED");

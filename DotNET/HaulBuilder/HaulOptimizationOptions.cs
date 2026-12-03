@@ -1,63 +1,13 @@
 namespace HaulBuilder
 {
     /// <summary>
-    /// Advanced tuning for haul selection and route order. Route order,
-    /// banding, and the cluster window apply to every plan. Fixed correctness
-    /// policy is intentionally not optional.
+    /// Tuning that still changes the haul list.
+    /// Consolidation, pair refinement, the cluster window, the land-plane band,
+    /// and the two off-by-default exchanges are fixed at the measured defaults.
     /// </summary>
     public sealed class HaulOptimizationOptions
     {
-        /// <summary>
-        /// Gets or sets whether capacity-flexible route consolidation runs.
-        /// A plan whose passes already have ribbon order keeps those passes.
-        /// </summary>
-        public Boolean EnableRouteConsolidation { get; set; } = true;
-
-        /// <summary>Gets or sets the maximum routes pooled in one consolidation transaction.</summary>
-        public Int32 RouteConsolidationGroupSize { get; set; } = 8;
-
-        /// <summary>Gets or sets the maximum cycles removed by consolidation.</summary>
-        public Int32 RouteConsolidationMaximumCycles { get; set; } = 50;
-
-        /// <summary>
-        /// Gets or sets deterministic equal-load fill-pair refinement rounds.
-        /// A ribbon plan keeps the passes the search built. Zero skips
-        /// refinement on every other plan.
-        /// </summary>
-        public Int32 PairRefinementRounds { get; set; } = 8;
-
-        /// <summary>Gets or sets whether the slower closed multi-route exchange runs.</summary>
-        public Boolean EnableMultiRouteExchange { get; set; }
-
-        /// <summary>Gets or sets bounded multi-route exchange rounds.</summary>
-        public Int32 MultiRouteExchangeRounds { get; set; } = 2;
-
-        /// <summary>Gets or sets maximum routes in one multi-route exchange.</summary>
-        public Int32 MultiRouteExchangeGroupSize { get; set; } = 8;
-
-        /// <summary>Gets or sets maximum committed multi-route exchanges.</summary>
-        public Int32 MultiRouteExchangeMaximumGroups { get; set; } = 100;
-
-        /// <summary>Gets or sets minimum compact-guidance improvement per exchange.</summary>
-        public Double MultiRouteExchangeMinimumImprovementM { get; set; } = 1.0;
-
-        /// <summary>
-        /// Gets or sets whether exact-gated field-wide fill-chain refinement runs.
-        /// Disabled by default because promotion requires two full guidance builds;
-        /// enable when trading build time for lower deterministic drive time.
-        /// </summary>
-        public Boolean EnableCycleChainOptimization { get; set; }
-
-        /// <summary>Gets or sets field-wide fill-chain rounds.</summary>
-        public Int32 CycleChainRounds { get; set; } = 1;
-
-        /// <summary>Gets or sets exact candidates checked per route.</summary>
-        public Int32 CycleChainCandidatesPerRoute { get; set; } = 1;
-
-        /// <summary>Gets or sets minimum production-objective saving per chain exchange.</summary>
-        public Double CycleChainMinimumImprovementSeconds { get; set; } = Constants.QUARTER_SCALE;
-
-        /// <summary>Gets or sets route relocation search window; zero disables relocation.</summary>
+        /// <summary>Gets or sets route relocation search window. Zero disables relocation.</summary>
         public Int32 RouteReorderWindow { get; set; } = 200;
 
         /// <summary>
@@ -76,14 +26,6 @@ namespace HaulBuilder
         public Boolean OptimizeRouteOrderByDistance { get; set; } = true;
 
         /// <summary>
-        /// Gets or sets whether hauling prices each trip by seconds per yard.
-        /// A positive window, with a positive fraction, compares the next flow
-        /// trip with the cluster plan and the thin-cut plan. Zero keeps the
-        /// flow ribbon for the whole field. The count is no longer a mean.
-        /// </summary>
-        public Int32 ClusterModeAverageWindow { get; set; } = 3;
-
-        /// <summary>
         /// Gets or sets whether the cost selection is allowed to leave the flow ribbon.
         /// Zero keeps hauling on the ribbon. The default is one half, which leaves it on.
         /// </summary>
@@ -92,8 +34,10 @@ namespace HaulBuilder
         /// <summary>
         /// Gets or sets the load, as a fraction of the bowl, below which a flow
         /// or thin-cut trip is topped up from the leftover pool before it hauls.
+        /// This is not <see cref="HaulBuilderOptions.MinTripLoadPct"/>, which decides
+        /// whether a finished haul is published.
         /// </summary>
-        public Double MinTripLoadPct { get; set; } = SmallLoadRules.DEFAULT_MIN_TRIP_LOAD_PCT;
+        public Double PackingMinLoadPct { get; set; } = SmallLoadRules.DEFAULT_MIN_TRIP_LOAD_PCT;
 
         /// <summary>
         /// Gets or sets how far, in feet, a leftover fragment may sit from the
@@ -109,7 +53,7 @@ namespace HaulBuilder
 
         /// <summary>
         /// Gets or sets how many cut or fill fragments one packed trip may visit.
-        /// The default is 8.
+        /// The default is 8. A value below 1 is rejected.
         /// </summary>
         public Int32 MaxFragmentsPerTrip { get; set; } = SmallLoadRules.DEFAULT_MAX_FRAGMENTS_PER_TRIP;
 
@@ -120,40 +64,19 @@ namespace HaulBuilder
         /// </summary>
         public Int32 MaxCleanupSweeps { get; set; } = SmallLoadRules.DEFAULT_MAX_CLEANUP_SWEEPS;
 
-        /// <summary>
-        /// Gets or sets the deepest scrap, in millimetres, the land plane may take.
-        /// A route under one percent of the bowl whose every cell is within this of
-        /// target is handed to the finishing pass. The default is 25 mm. Zero uses that default.
-        /// </summary>
-        public Double LandPlaneMaxMoveMm { get; set; } = SmallLoadRules.DEFAULT_LAND_PLANE_MAX_MOVE_MM;
-
-        /// <summary>Copies all resolved tuning values.</summary>
+        /// <summary>Copies the tuning the caller can still set.</summary>
+        /// <returns>A new options object with the same values.</returns>
         internal HaulOptimizationOptions Clone() => new HaulOptimizationOptions
         {
-            EnableRouteConsolidation = EnableRouteConsolidation,
-            RouteConsolidationGroupSize = RouteConsolidationGroupSize,
-            RouteConsolidationMaximumCycles = RouteConsolidationMaximumCycles,
-            PairRefinementRounds = PairRefinementRounds,
-            EnableMultiRouteExchange = EnableMultiRouteExchange,
-            MultiRouteExchangeRounds = MultiRouteExchangeRounds,
-            MultiRouteExchangeGroupSize = MultiRouteExchangeGroupSize,
-            MultiRouteExchangeMaximumGroups = MultiRouteExchangeMaximumGroups,
-            MultiRouteExchangeMinimumImprovementM = MultiRouteExchangeMinimumImprovementM,
-            EnableCycleChainOptimization = EnableCycleChainOptimization,
-            CycleChainRounds = CycleChainRounds,
-            CycleChainCandidatesPerRoute = CycleChainCandidatesPerRoute,
-            CycleChainMinimumImprovementSeconds = CycleChainMinimumImprovementSeconds,
             RouteReorderWindow = RouteReorderWindow,
             EnableEarlyFullStripBanding = EnableEarlyFullStripBanding,
             OptimizeRouteOrderByDistance = OptimizeRouteOrderByDistance,
-            ClusterModeAverageWindow = ClusterModeAverageWindow,
             ClusterModeLoadFraction = ClusterModeLoadFraction,
-            MinTripLoadPct = MinTripLoadPct,
+            PackingMinLoadPct = PackingMinLoadPct,
             MultiPassReachFt = MultiPassReachFt,
             BulkMaxDepthPerPassFt = BulkMaxDepthPerPassFt,
             MaxFragmentsPerTrip = MaxFragmentsPerTrip,
             MaxCleanupSweeps = MaxCleanupSweeps,
-            LandPlaneMaxMoveMm = LandPlaneMaxMoveMm,
         };
     }
 }

@@ -261,6 +261,14 @@ namespace HaulBuilder
 
             /// <summary>Gets an explicit failure reason.</summary>
             public String FailureReason { get; }
+
+            /// <summary>
+            /// Gets or sets the same lifecycle repaired without curves that leave the mask.
+            /// Built even when leaving is allowed, so the warning count can be compared.
+            /// Null when the build failed before the repair.
+            /// The published <see cref="Segments"/> are not this list.
+            /// </summary>
+            internal List<Segment>? LeavingForbiddenSegments { get; set; }
         }
 
         /// <summary>
@@ -324,17 +332,12 @@ namespace HaulBuilder
                         if (!AppendTransit(
                             Segments, ref ManualAssistCount, Current.Value, CutEntry,
                             Phase.TransitToNextCut, MinimumRadiusM, SampleSpacingM, Field,
-                            out String FailureReason))
+                            out _))
                         {
-                            if (!RibbonDrive)
-                            {
-                                return Failure(Segments, ManualAssistCount,
-                                    String.Format(System.Globalization.CultureInfo.InvariantCulture,
-                                        "Pass {0} fill or grade exit cannot reach the next cut lineup: {1}",
-                                        PassIndex + 1,
-                                        FailureReason));
-                            }
-                            // The turn does not fit. Keep the strip and join it straight.
+                            // A missed turn, including a heading past the 30 degree
+                            // operator limit, joins straight. A ribbon pass already
+                            // did this. A pass with no ribbon drive points does the
+                            // same. The drivability check reports the corner.
                             AppendDirectJoin(Segments, Current.Value, CutEntry, Phase.TransitToNextCut);
                         }
                     }
@@ -368,16 +371,9 @@ namespace HaulBuilder
                         if (!AppendTransit(
                             Segments, ref ManualAssistCount, Current.Value, FillEntry,
                             Phase.Transit, MinimumRadiusM, SampleSpacingM, Field,
-                            out String FailureReason))
+                            out _))
                         {
-                            if (!RibbonDrive)
-                            {
-                                return Failure(Segments, ManualAssistCount,
-                                    String.Format(System.Globalization.CultureInfo.InvariantCulture,
-                                        "Pass {0} cut exit cannot reach the fill lineup: {1}",
-                                        PassIndex + 1,
-                                        FailureReason));
-                            }
+                            // Same straight join as the cut entry. The turn did not fit.
                             AppendDirectJoin(Segments, Current.Value, FillEntry, Phase.Transit);
                         }
                     }
@@ -402,16 +398,9 @@ namespace HaulBuilder
                         if (!AppendTransit(
                             Segments, ref ManualAssistCount, Current.Value, GradeEntry,
                             Phase.TurnToGrade, MinimumRadiusM, SampleSpacingM, Field,
-                            out String FailureReason))
+                            out _))
                         {
-                            if (!RibbonDrive)
-                            {
-                                return Failure(Segments, ManualAssistCount,
-                                    String.Format(System.Globalization.CultureInfo.InvariantCulture,
-                                        "Pass {0} fill exit cannot reach the grade lineup: {1}",
-                                        PassIndex + 1,
-                                        FailureReason));
-                            }
+                            // Same straight join as the cut entry. The turn did not fit.
                             AppendDirectJoin(Segments, Current.Value, GradeEntry, Phase.TurnToGrade);
                         }
                     }
@@ -492,8 +481,31 @@ namespace HaulBuilder
                 End.RouteNumber = Passes.Count;
                 Segments.Add(End);
             }
-            return new Result(true, Segments, ManualAssistCount,
+
+            // Joins are rebuilt after the haul list is already fixed. Cells and lineup
+            // lengths stay. Only a blade-up connector that the radius check would reject moves.
+            // The shadow copy always refuses a curve that leaves the mask, so the warning
+            // count can be compared even when the published path is allowed to leave.
+            List<Segment> Forbidden = LifecycleJoinRepair.CloneSegments(Segments);
+            LifecycleJoinRepair.Apply(Segments, MinimumRadiusM, Field);
+            using (LeaveFieldMeasure.ForbidLeaving())
+            {
+                LifecycleJoinRepair.Apply(Forbidden, MinimumRadiusM, Field);
+            }
+
+            Int32 AssistAfterRepair = 0;
+            foreach (Segment Repaired in Segments)
+            {
+                if (Repaired.Phase == Phase.ManualAssist)
+                {
+                    AssistAfterRepair += 1;
+                }
+            }
+
+            Result Built = new Result(true, Segments, AssistAfterRepair,
                 TotalDistance(Segments), String.Empty);
+            Built.LeavingForbiddenSegments = Forbidden;
+            return Built;
         }
 
         /// <summary>
@@ -565,6 +577,153 @@ namespace HaulBuilder
                 }
                 AppendPreparedRun(Output, Sequence.Runs[Index], LineupPhase, WorkPhase, ExitPhase);
             }
+        }
+
+        /// <summary>
+        /// The blade-up hop the lifecycle will drive from the end of one cut run to the start of the next.
+        /// The exit straight, the connector, and the entry straight are the same ones
+        /// <see cref="AppendWorkSequence"/> appends. Callers price a hop with this instead of a second path.
+        /// </summary>
+        internal sealed class CutHop
+        {
+            /// <summary>Initializes one measured hop.</summary>
+            /// <param name="Metres">Exit straight plus connector plus entry straight.</param>
+            /// <param name="Connector">The connector the lifecycle will append between the lineups.</param>
+            public CutHop
+                (
+                Double Metres,
+                TransitPlanner.Result Connector
+                )
+            {
+                this.Metres = Metres;
+                this.Connector = Connector;
+            }
+
+            /// <summary>Gets the driven metres.</summary>
+            public Double Metres { get; }
+
+            /// <summary>Gets the connector that was measured. Storing it is what makes the driven path this length.</summary>
+            public TransitPlanner.Result Connector { get; }
+        }
+
+        /// <summary>
+        /// Measures the hop <see cref="AppendWorkSequence"/> will drive between two prepared cut runs.
+        /// A stored connector is kept only when it leaves and arrives on the drawn headings.
+        /// Otherwise the connector is the one <see cref="AppendTransit"/> builds, and a turn that
+        /// still does not fit is the straight join a ribbon keeps.
+        /// </summary>
+        /// <param name="Previous">The cut run the machine is leaving.</param>
+        /// <param name="Next">The cut run the machine is entering.</param>
+        /// <param name="Stored">Connector already planned between these poses. Null builds one.</param>
+        /// <param name="MinimumRadiusM">Turning-circle radius in metres.</param>
+        /// <param name="SampleSpacingM">Connector sample spacing in metres.</param>
+        /// <param name="Field">Field the connector is planned on.</param>
+        /// <returns>The hop and the connector whose length is included in it.</returns>
+        internal static CutHop MeasureCutHop
+            (
+            RunSequencer.SequencedRun Previous,
+            RunSequencer.SequencedRun Next,
+            TransitPlanner.Result? Stored,
+            Double MinimumRadiusM,
+            Double SampleSpacingM,
+            Grid Field
+            )
+        {
+            Double ExitM = Distance(Previous.Run.EndXy, (Previous.ExitPose.X, Previous.ExitPose.Y));
+            Double EntryM = Distance((Next.EntryPose.X, Next.EntryPose.Y), Next.Run.StartXy);
+            // The exit straight is what has arrived. The connector has to leave on that heading.
+            ConnectorPlanner.Pose Leave = LeavePose(Previous);
+            ConnectorPlanner.Pose Arrive = HeadingIntoRun(Next);
+            TransitPlanner.Result? Connector = null;
+            if ((Stored != null) && Stored.Success && ConnectorMatchesPoses(Stored, Leave, Arrive))
+            {
+                Connector = Stored;
+            }
+            else if (Stored == null)
+            {
+                // The first try is the connector the sequencer stores. A kink is rebuilt
+                // with the forward detour AppendTransit uses, so the price is the published path.
+                TransitPlanner.Result Sequenced = TransitPlanner.Connect(
+                    Leave,
+                    Arrive,
+                    MinimumRadiusM,
+                    SampleSpacingM,
+                    Field);
+                Connector = Sequenced.Success && ConnectorMatchesPoses(Sequenced, Leave, Arrive)
+                    ? Sequenced
+                    : TransitPlanner.Connect(
+                        Leave,
+                        Arrive,
+                        MinimumRadiusM,
+                        SampleSpacingM,
+                        Field,
+                        EdgeAllowanceM: Field.GridSizeM,
+                        AllowForwardDetour: true);
+            }
+            else
+            {
+                // The stored jog does not meet the drawn headings. AppendTransit replaces it.
+                Connector = TransitPlanner.Connect(
+                    Leave,
+                    Arrive,
+                    MinimumRadiusM,
+                    SampleSpacingM,
+                    Field,
+                    EdgeAllowanceM: Field.GridSizeM,
+                    AllowForwardDetour: true);
+            }
+
+            Double ConnectorM;
+            if ((Connector != null) && Connector.Success
+                && (Connector.Points != null) && (Connector.Points.Count >= 2))
+            {
+                ConnectorM = PolylineLength(Connector.Points);
+            }
+            else
+            {
+                // The turn does not fit. A ribbon keeps the strips and joins them straight.
+                ConnectorM = Distance((Leave.X, Leave.Y), (Arrive.X, Arrive.Y));
+                List<(Double X, Double Y)> Points = new List<(Double X, Double Y)>
+                {
+                    (Leave.X, Leave.Y),
+                    (Arrive.X, Arrive.Y),
+                };
+                Connector = new TransitPlanner.Result(
+                    true,
+                    true,
+                    Points,
+                    ConnectorM,
+                    new List<TransitPlanner.Leg>
+                    {
+                        new TransitPlanner.Leg(true, Points),
+                    },
+                    ConnectorM,
+                    "STRAIGHT_JOIN",
+                    "");
+            }
+
+            return new CutHop(ExitM + ConnectorM + EntryM, Connector);
+        }
+
+        /// <summary>
+        /// Exit pose whose heading follows the exit straight.
+        /// A zero-length exit keeps the stored heading.
+        /// </summary>
+        /// <param name="Run">The run being left.</param>
+        /// <returns>The pose the connector leaves on.</returns>
+        private static ConnectorPlanner.Pose LeavePose
+            (
+            RunSequencer.SequencedRun Run
+            )
+        {
+            Double Dx = Run.ExitPose.X - Run.Run.EndXy.X;
+            Double Dy = Run.ExitPose.Y - Run.Run.EndXy.Y;
+            if (((Dx * Dx) + (Dy * Dy)) <= 1e-4)
+            {
+                return Run.ExitPose;
+            }
+
+            return new ConnectorPlanner.Pose(Run.ExitPose.X, Run.ExitPose.Y, CompassOf(Dx, Dy));
         }
 
         /// <summary>
@@ -2638,6 +2797,27 @@ namespace HaulBuilder
             {
                 Output.Add(ReverseSequencedRun(FillRuns[Index]));
             }
+
+            // Reversing the fill swaps the entry and the exit. When the two requested
+            // lengths are the same, that swap is the grade. When they differ, the grade
+            // is measured again: a 1 m entry and a zero exit must not become a zero entry
+            // and a 1 m exit. Equal lengths also keep a direct entry that zeroed one end.
+            // Same cap as Prepare: the caller may ask for less than the configured length.
+            Double GradeEntryM = Math.Min(PreferredLineupM, SmallLoadRules.EntryLineupM);
+            Double GradeExitM = Math.Min(PreferredLineupM, SmallLoadRules.ExitStraightM);
+            if (Math.Abs(GradeEntryM - GradeExitM) > Constants.GEOMETRY_COMPARISON_TOLERANCE)
+            {
+                for (Int32 Index = 0; Index < Output.Count; Index += 1)
+                {
+                    Output[Index] = RunSequencer.ApplyLineup(
+                        Output[Index],
+                        GradeEntryM,
+                        GradeExitM,
+                        SampleSpacingM,
+                        Field);
+                }
+            }
+
             return Output;
         }
 
@@ -2894,7 +3074,8 @@ namespace HaulBuilder
         }
 
         /// <summary>
-        /// Joins two ribbon poses with a straight blade-up segment when the turning circle does not fit.
+        /// Joins two poses with a straight blade-up segment when the turning circle does not fit.
+        /// A ribbon pass and a pass with no ribbon drive points both use this.
         /// </summary>
         /// <param name="Output">Lifecycle segments.</param>
         /// <param name="Start">Pose the machine already holds.</param>
@@ -3103,7 +3284,9 @@ namespace HaulBuilder
         }
 
         /// <summary>Computes total segment distance without counting shared endpoints twice.</summary>
-        private static Double TotalDistance
+        /// <param name="Segments">Lifecycle polylines, after any join repair.</param>
+        /// <returns>Centreline length in metres.</returns>
+        internal static Double TotalDistance
             (
             List<Segment> Segments
             )

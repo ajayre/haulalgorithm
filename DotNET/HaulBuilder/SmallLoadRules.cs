@@ -74,6 +74,251 @@ namespace HaulBuilder
             Ambient.Value?.MaxCleanupSweeps ?? DEFAULT_MAX_CLEANUP_SWEEPS;
 
         /// <summary>
+        /// Grade band in metres. A remaining cut or fill inside this is done.
+        /// Zero when no scope is set, or when the option is off, so a direct search keeps the old dust test.
+        /// The value lives on this run's snapshot. The next run's <see cref="Push"/> replaces it.
+        /// </summary>
+        internal static Double GradeToleranceM =>
+            Ambient.Value?.GradeToleranceM ?? 0.0;
+
+        /// <summary>
+        /// Publish floor for this run, as a fraction of the bowl.
+        /// Zero when no scope is set or the option is off.
+        /// </summary>
+        internal static Double PublishFloor =>
+            Ambient.Value?.PublishFloor ?? 0.0;
+
+        /// <summary>
+        /// True when this run asked for the residue sweep.
+        /// False when no scope is set.
+        /// </summary>
+        internal static Boolean ResidueSweep =>
+            Ambient.Value?.ResidueSweep ?? false;
+
+        /// <summary>
+        /// Blade-up cap for this run, in metres.
+        /// Zero when no scope is set or the option is off, so a piece is added exactly as today.
+        /// </summary>
+        internal static Double MaxBladeUpTransitM =>
+            Ambient.Value?.MaxBladeUpTransitM ?? 0.0;
+
+        /// <summary>
+        /// Entry straight for this run, in metres.
+        /// The equipment length when no scope is set.
+        /// </summary>
+        internal static Double EntryLineupM
+        {
+            get
+            {
+                Snapshot? Current = Ambient.Value;
+                if (Current == null)
+                {
+                    return DefaultEquipmentLengthM;
+                }
+
+                return Current.EntryLineupM;
+            }
+        }
+
+        /// <summary>
+        /// Exit straight for this run, in metres.
+        /// The equipment length when no scope is set. Zero draws no exit straight.
+        /// </summary>
+        internal static Double ExitStraightM
+        {
+            get
+            {
+                Snapshot? Current = Ambient.Value;
+                if (Current == null)
+                {
+                    return DefaultEquipmentLengthM;
+                }
+
+                return Current.ExitStraightM;
+            }
+        }
+
+        /// <summary>
+        /// Pieces this run left off a growing bowl because the cap could not reach them.
+        /// Zero when no scope is set.
+        /// </summary>
+        internal static Int32 PiecesDeclined =>
+            Ambient.Value?.PiecesDeclined ?? 0;
+
+        /// <summary>
+        /// Counts one piece the cap refused.
+        /// A run with no scope ignores the call. The haul already built is not split.
+        /// </summary>
+        internal static void AddDeclinedPiece
+            (
+            )
+        {
+            Snapshot? Current = Ambient.Value;
+            if (Current == null)
+            {
+                return;
+            }
+
+            Interlocked.Increment(ref Current.PiecesDeclined);
+        }
+
+        /// <summary>
+        /// Hauls a guidance repack left unpublished on this run.
+        /// Zero when no scope is set. The engine copies this onto the result.
+        /// </summary>
+        internal static Int32 UnpublishedHauls =>
+            Ambient.Value?.UnpublishedHauls ?? 0;
+
+        /// <summary>
+        /// Load those repack hauls were carrying, in bank cubic yards.
+        /// </summary>
+        internal static Double UnpublishedBcy =>
+            Ambient.Value?.UnpublishedBcy ?? 0.0;
+
+        /// <summary>
+        /// Adds hauls the guidance repack did not publish.
+        /// The cells stay off the route. The count is this run's snapshot only.
+        /// </summary>
+        /// <param name="Count">Hauls left off the route.</param>
+        /// <param name="LoadBcy">Load they were carrying, in bank cubic yards.</param>
+        internal static void AddUnpublished
+            (
+            Int32 Count,
+            Double LoadBcy
+            )
+        {
+            Snapshot? Current = Ambient.Value;
+            if (Current == null)
+            {
+                return;
+            }
+
+            Current.UnpublishedHauls += Count;
+            Current.UnpublishedBcy += LoadBcy;
+        }
+
+        /// <summary>
+        /// Cut the haul list still holds that no whole_plan block drove, summed over every block.
+        /// Zero when no scope is set.
+        /// </summary>
+        internal static Double UnrecordedCutBcy =>
+            Ambient.Value?.UnrecordedCutBcy ?? 0.0;
+
+        /// <summary>
+        /// Fill the haul list still holds that no whole_plan block drove, summed over every block.
+        /// Zero when no scope is set.
+        /// </summary>
+        internal static Double UnrecordedFillBcy =>
+            Ambient.Value?.UnrecordedFillBcy ?? 0.0;
+
+        /// <summary>
+        /// Cut that guidance drove, summed over every whole_plan block, in bank cubic yards.
+        /// Zero when no scope is set.
+        /// </summary>
+        internal static Double GuidedCutBcy =>
+            Ambient.Value?.GuidedCutBcy ?? 0.0;
+
+        /// <summary>
+        /// Adds one whole_plan block's unrecorded cut, unrecorded fill, and driven cut.
+        /// A run with no scope ignores the call.
+        /// </summary>
+        /// <param name="UnrecordedCut">Unrecorded cut in this block, in bank cubic yards.</param>
+        /// <param name="UnrecordedFill">Unrecorded fill in this block, in bank cubic yards.</param>
+        /// <param name="GuidedCut">Cut the block's runs drive, in bank cubic yards.</param>
+        internal static void AddWholePlanVolumes
+            (
+            Double UnrecordedCut,
+            Double UnrecordedFill,
+            Double GuidedCut
+            )
+        {
+            Snapshot? Current = Ambient.Value;
+            if (Current == null)
+            {
+                return;
+            }
+
+            Current.UnrecordedCutBcy += UnrecordedCut;
+            Current.UnrecordedFillBcy += UnrecordedFill;
+            Current.GuidedCutBcy += GuidedCut;
+        }
+
+        /// <summary>
+        /// Replaces the summed driven cut with the cut the published plans actually drive.
+        /// Earlier whole_plan blocks are kept in the unrecorded totals and are not part of this figure.
+        /// A run with no scope ignores the call.
+        /// </summary>
+        /// <param name="GuidedCut">Driven cut of the plans guidance will publish, in bank cubic yards.</param>
+        internal static void SetGuidedCutBcy
+            (
+            Double GuidedCut
+            )
+        {
+            Snapshot? Current = Ambient.Value;
+            if (Current == null)
+            {
+                return;
+            }
+
+            Current.GuidedCutBcy = GuidedCut;
+        }
+
+        /// <summary>
+        /// Road tolerance in metres. Zero when this run has no road cells marked.
+        /// </summary>
+        internal static Double RoadToleranceM =>
+            Ambient.Value?.RoadToleranceM ?? 0.0;
+
+        /// <summary>
+        /// True when this cell is held to the road tolerance.
+        /// False when the run has no roads, or the scope is not set.
+        /// </summary>
+        /// <param name="By">Row.</param>
+        /// <param name="Bx">Column.</param>
+        /// <returns>True when the road tolerance applies.</returns>
+        internal static Boolean IsRoadCell
+            (
+            Int32 By,
+            Int32 Bx
+            )
+        {
+            Boolean[,] Mask = Ambient.Value?.RoadCell;
+            if (Mask == null)
+            {
+                return false;
+            }
+
+            if ((By < 0) || (Bx < 0) || (By >= Mask.GetLength(0)) || (Bx >= Mask.GetLength(1)))
+            {
+                return false;
+            }
+
+            return Mask[By, Bx];
+        }
+
+        /// <summary>
+        /// Holds the named cells to the road tolerance for the rest of this scope.
+        /// Open field keeps the grade band. A run with no scope ignores the call.
+        /// </summary>
+        /// <param name="RoadCell">True where the road tolerance replaces the grade band.</param>
+        /// <param name="ToleranceM">Road tolerance in metres.</param>
+        internal static void UseRoadTolerance
+            (
+            Boolean[,] RoadCell,
+            Double ToleranceM
+            )
+        {
+            Snapshot Current = Ambient.Value;
+            if (Current == null)
+            {
+                return;
+            }
+
+            Current.RoadCell = RoadCell;
+            Current.RoadToleranceM = ToleranceM > 0.0 ? ToleranceM : 0.0;
+        }
+
+        /// <summary>
         /// Land-plane band in metres. Cells no farther than this from target can be
         /// finished instead of hauled. Twenty-five millimetres when no scope is set.
         /// </summary>
@@ -96,6 +341,21 @@ namespace HaulBuilder
             }
         }
 
+        /// <summary>
+        /// Blade width in metres. The default blade when the run did not set one.
+        /// The growth-time cap uses it to split a piece the same way guidance does.
+        /// </summary>
+        internal static Double BladeWidthM
+        {
+            get
+            {
+                Double Metres = Ambient.Value?.BladeWidthM ?? 0.0;
+                return Metres > 0.0
+                    ? Metres
+                    : Constants.DEFAULT_BLADE_WIDTH_MM / Constants.MILLIMETERS_PER_METER;
+            }
+        }
+
         /// <summary>Minimum turning radius in metres. Half the default turning diameter when no scope is set.</summary>
         internal static Double TurningRadiusM
         {
@@ -105,6 +365,14 @@ namespace HaulBuilder
                 return Metres > 0.0 ? Metres : DefaultTurningRadiusM;
             }
         }
+
+        /// <summary>Turning diameter in feet. 45 ft when no scope is set.</summary>
+        internal static Double TurningDiameterFt =>
+            TurningRadiusM / (Constants.HALF_SCALE * Constants.FEET_TO_METERS);
+
+        /// <summary>Turning diameter in metres. The 45 ft circle when no scope is set.</summary>
+        internal static Double TurningDiameterM =>
+            TurningRadiusM / Constants.HALF_SCALE;
 
         /// <summary>Minimum blade-down run in metres. Zero when no scope is set, which keeps every run.</summary>
         internal static Double MinimumWorkLengthM =>
@@ -199,21 +467,30 @@ namespace HaulBuilder
                 FillSpeedMps = MetresPerSecond(
                     Options.FillSpeedMph,
                     Constants.DEFAULT_FILL_SPEED_MPH),
-                MaxFragmentsPerTrip = Options.Optimization.MaxFragmentsPerTrip < 1
-                    ? DEFAULT_MAX_FRAGMENTS_PER_TRIP
-                    : Options.Optimization.MaxFragmentsPerTrip,
+                MaxFragmentsPerTrip = Options.Optimization.MaxFragmentsPerTrip,
                 MaxCleanupSweeps = Options.Optimization.MaxCleanupSweeps < 0
                     ? DEFAULT_MAX_CLEANUP_SWEEPS
                     : Options.Optimization.MaxCleanupSweeps,
-                LandPlaneMaxMoveM = Options.Optimization.LandPlaneMaxMoveMm > 0.0
-                    ? Options.Optimization.LandPlaneMaxMoveMm / 1000.0
-                    : (DEFAULT_LAND_PLANE_MAX_MOVE_MM / 1000.0),
+                GradeToleranceM = Options.GradeToleranceMm > 0.0
+                    ? Options.GradeToleranceMm / 1000.0
+                    : 0.0,
+                PublishFloor = Options.MinTripLoadPct > 0.0 ? Options.MinTripLoadPct : 0.0,
+                ResidueSweep = Options.ResidueSweep,
+                MaxBladeUpTransitM = Options.MaxBladeUpTransitM > 0.0
+                    ? Options.MaxBladeUpTransitM
+                    : 0.0,
+                EntryLineupM = LineupLengths.EntryMetres(Options),
+                ExitStraightM = LineupLengths.ExitMetres(Options),
+                LandPlaneMaxMoveM = HaulSettingConstants.LandPlaneMaxMoveMm / 1000.0,
                 EquipmentLengthM = Options.EquipmentLengthFt > 0.0
                     ? Options.EquipmentLengthFt * Constants.FEET_TO_METERS
                     : DefaultEquipmentLengthM,
                 TurningRadiusM = Options.MinimumTurningDiameterFt > 0.0
                     ? Options.MinimumTurningDiameterFt * Constants.HALF_SCALE * Constants.FEET_TO_METERS
                     : DefaultTurningRadiusM,
+                BladeWidthM = Options.BladeWidthMm > 0.0
+                    ? Options.BladeWidthMm / Constants.MILLIMETERS_PER_METER
+                    : Constants.DEFAULT_BLADE_WIDTH_MM / Constants.MILLIMETERS_PER_METER,
                 MinimumWorkLengthM = Math.Max(0.0, Options.ResolveMinimumWorkLengthM()),
             };
             return new RuleScope(Previous);
@@ -269,11 +546,56 @@ namespace HaulBuilder
             /// <summary>Land-plane band in metres.</summary>
             public Double LandPlaneMaxMoveM;
 
+            /// <summary>Grade band in metres. Zero keeps the existing finish tolerance.</summary>
+            public Double GradeToleranceM;
+
+            /// <summary>Publish floor as a fraction of the bowl. Zero leaves every haul published.</summary>
+            public Double PublishFloor;
+
+            /// <summary>True when leftover scraper-depth cells are packed after the floor.</summary>
+            public Boolean ResidueSweep;
+
+            /// <summary>Blade-up cap in metres. Zero does not limit a growing bowl.</summary>
+            public Double MaxBladeUpTransitM;
+
+            /// <summary>Entry straight in metres. The equipment length when the option is unset.</summary>
+            public Double EntryLineupM;
+
+            /// <summary>Exit straight in metres. Zero draws no straight after the blade lifts.</summary>
+            public Double ExitStraightM;
+
+            /// <summary>Pieces the cap left for another haul.</summary>
+            public Int32 PiecesDeclined;
+
+            /// <summary>Unrecorded cut summed over every whole_plan block, in bank cubic yards.</summary>
+            public Double UnrecordedCutBcy;
+
+            /// <summary>Unrecorded fill summed over every whole_plan block, in bank cubic yards.</summary>
+            public Double UnrecordedFillBcy;
+
+            /// <summary>Cut the whole_plan blocks drove, in bank cubic yards.</summary>
+            public Double GuidedCutBcy;
+
+            /// <summary>Hauls the guidance repack left unpublished.</summary>
+            public Int32 UnpublishedHauls;
+
+            /// <summary>Load those hauls were carrying, in bank cubic yards.</summary>
+            public Double UnpublishedBcy;
+
+            /// <summary>Road tolerance in metres. Zero when no road cells are marked.</summary>
+            public Double RoadToleranceM;
+
+            /// <summary>True where the road tolerance replaces the grade band. Null when this run has no roads.</summary>
+            public Boolean[,]? RoadCell;
+
             /// <summary>Tractor and scraper length in metres.</summary>
             public Double EquipmentLengthM;
 
             /// <summary>Minimum turning radius in metres.</summary>
             public Double TurningRadiusM;
+
+            /// <summary>Blade width in metres.</summary>
+            public Double BladeWidthM;
 
             /// <summary>Minimum blade-down run in metres. Zero keeps every run.</summary>
             public Double MinimumWorkLengthM;

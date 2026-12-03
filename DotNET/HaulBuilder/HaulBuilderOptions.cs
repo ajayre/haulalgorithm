@@ -5,7 +5,7 @@ namespace HaulBuilder
     /// selection and production guidance are always used unless
     /// <see cref="SkipGuidance"/> requests a fast plan-only preview. This type
     /// does not expose the retired greedy allocation mode. Dubins path rules
-    /// live on <see cref="Guidance"/>.
+    /// are fixed. <see cref="AllowLeaveField"/> is the leave-field choice.
     /// </summary>
     public sealed class HaulBuilderOptions
     {
@@ -27,16 +27,10 @@ namespace HaulBuilder
             UnloadedTravelSpeedMph = Constants.DEFAULT_UNLOADED_TRAVEL_SPEED_MPH;
             AccelerationTimeS = Constants.DEFAULT_ACCELERATION_TIME_S;
             DecelerationTimeS = Constants.DEFAULT_DECELERATION_TIME_S;
-            PixelsPerCell = Constants.DEFAULT_PIXELS_PER_BIN;
-            FlowArrowStrideCells = 2;
-            ZoneCount = 8;
             TurnSpeedMph = Constants.DEFAULT_TURN_SPEED_MPH;
             GradeSpeedMph = Constants.DEFAULT_GRADE_SPEED_MPH;
             MinimumTurningDiameterFt = Constants.DEFAULT_TURNING_CIRCLE_FT;
             EquipmentLengthFt = Constants.DEFAULT_EQUIPMENT_LENGTH_FT;
-            WaypointTurnThresholdDeg = Constants.DEFAULT_TURN_THRESHOLD_DEG;
-            AnimationStride = 10;
-            AnimationPixelsPerCell = 8;
             AnimationMode = "cutfill";
             PivotCenter = null;
             PivotWheelbaseFt = Constants.DEFAULT_PIVOT_WHEELBASE_FT;
@@ -47,7 +41,6 @@ namespace HaulBuilder
             PivotAnimationStride = 15;
             EquipmentWidthFt = 14.0;
             Optimization = new HaulOptimizationOptions();
-            Guidance = new GuidanceOptions();
             Ponding = new PondingOptions();
             Diesel = new DieselOptions();
             ExcludePolygonSpecs = new List<String>();
@@ -69,11 +62,9 @@ namespace HaulBuilder
             ReserveMaxDepthFt = 0.2;
             Roads = new List<RoadCentreline>();
             WellPads = new List<WellPad>();
-            RandomSeed = Constants.DEFAULT_SEED;
             DebugTracePath = String.Empty;
-            // Existing callers keep the guidance CSV and the minimum-length rule.
+            // Existing callers keep the guidance CSV. An unset work length is half the equipment.
             IncludeGuidanceCsv = true;
-            EnableMinimumWorkLength = true;
         }
 
         /// <summary>Gets or sets the required AGD input file path.</summary>
@@ -84,6 +75,262 @@ namespace HaulBuilder
 
         /// <summary>Gets or sets finishing tolerance in millimetres.</summary>
         public Double ToleranceMm { get; set; }
+
+        /// <summary>
+        /// Options the caller assigned. The profile does not replace these.
+        /// The constructor leaves this empty, so a new options object is all profile.
+        /// </summary>
+        private ProfileOptionMarks _ExplicitProfileOptions;
+
+        /// <summary>
+        /// Gets or sets the preset that fills profile options the caller did not assign.
+        /// <see cref="PlanProfile.Finish"/> is the default and matches today's plan.
+        /// </summary>
+        public PlanProfile PlanProfile { get; set; }
+
+        /// <summary>
+        /// Gets or sets the grade band in millimetres.
+        /// Zero is off: a cell is scraper work under the existing <see cref="ToleranceMm"/>.
+        /// Above zero, a cell is done when its remaining cut or fill is within this band.
+        /// Road cells keep <see cref="ToleranceMm"/> either way.
+        /// Assigning this, including zero, keeps the profile from replacing it.
+        /// </summary>
+        public Double GradeToleranceMm
+        {
+            get
+            {
+                return _GradeToleranceMm;
+            }
+
+            set
+            {
+                _GradeToleranceMm = value;
+                _ExplicitProfileOptions |= ProfileOptionMarks.GradeToleranceMm;
+            }
+        }
+
+        /// <summary>Grade band assigned by the caller, or the profile when the caller did not assign it.</summary>
+        private Double _GradeToleranceMm;
+
+        /// <summary>
+        /// Gets or sets the publish floor, as a fraction of the bowl.
+        /// Zero is off: every haul is published, including the existing top-up packing.
+        /// Above zero, a haul whose load is below this share is not published and its cells stay on the grid.
+        /// This is not <see cref="HaulOptimizationOptions.MinTripLoadPct"/>, which only decides when a short trip is topped up.
+        /// Assigning this, including zero, keeps the profile from replacing it.
+        /// </summary>
+        public Double MinTripLoadPct
+        {
+            get
+            {
+                return _MinTripLoadPct;
+            }
+
+            set
+            {
+                _MinTripLoadPct = value;
+                _ExplicitProfileOptions |= ProfileOptionMarks.MinTripLoadPct;
+            }
+        }
+
+        /// <summary>Publish floor assigned by the caller, or the profile when the caller did not assign it.</summary>
+        private Double _MinTripLoadPct;
+
+        /// <summary>
+        /// Gets or sets whether leftover scraper-depth cells are packed into hauls after the floor.
+        /// Off leaves that soil as residue. On publishes a haul only when it meets <see cref="MinTripLoadPct"/>.
+        /// Assigning this keeps the profile from replacing it.
+        /// </summary>
+        public Boolean ResidueSweep
+        {
+            get
+            {
+                return _ResidueSweep;
+            }
+
+            set
+            {
+                _ResidueSweep = value;
+                _ExplicitProfileOptions |= ProfileOptionMarks.ResidueSweep;
+            }
+        }
+
+        /// <summary>Residue sweep assigned by the caller, or the profile when the caller did not assign it.</summary>
+        private Boolean _ResidueSweep;
+
+        /// <summary>
+        /// Gets or sets the most blade-up, in metres, a haul may drive between detached cut pieces while the bowl is growing.
+        /// Zero is off: every piece that today's search would add is still added. A haul is never split after it is built.
+        /// Assigning this, including zero, keeps the profile from replacing it.
+        /// </summary>
+        public Double MaxBladeUpTransitM
+        {
+            get
+            {
+                return _MaxBladeUpTransitM;
+            }
+
+            set
+            {
+                _MaxBladeUpTransitM = value;
+                _ExplicitProfileOptions |= ProfileOptionMarks.MaxBladeUpTransitM;
+            }
+        }
+
+        /// <summary>Blade-up cap assigned by the caller, or the profile when the caller did not assign it.</summary>
+        private Double _MaxBladeUpTransitM;
+
+        /// <summary>
+        /// Gets or sets the straight driven on the run's line before the blade drops, in feet.
+        /// Null means <see cref="EquipmentLengthFt"/>. The shortest accepted value is 3.28 ft (1 m).
+        /// Cut, fill, and grade runs use this. Assigning this, including a later null, keeps the profile from replacing it.
+        /// </summary>
+        public Double? EntryLineupFt
+        {
+            get
+            {
+                return _EntryLineupFt;
+            }
+
+            set
+            {
+                _EntryLineupFt = value;
+                _ExplicitProfileOptions |= ProfileOptionMarks.EntryLineupFt;
+            }
+        }
+
+        /// <summary>Entry length assigned by the caller, or stored by the profile without that mark.</summary>
+        private Double? _EntryLineupFt;
+
+        /// <summary>
+        /// Gets or sets the straight driven after the blade lifts, before the turn, in feet.
+        /// Null means <see cref="EquipmentLengthFt"/>. Zero draws no exit straight. A negative value is rejected.
+        /// Assigning this, including a later null, keeps the profile from replacing it.
+        /// </summary>
+        public Double? ExitStraightFt
+        {
+            get
+            {
+                return _ExitStraightFt;
+            }
+
+            set
+            {
+                _ExitStraightFt = value;
+                _ExplicitProfileOptions |= ProfileOptionMarks.ExitStraightFt;
+            }
+        }
+
+        /// <summary>Exit length assigned by the caller, or stored by the profile without that mark.</summary>
+        private Double? _ExitStraightFt;
+
+        /// <summary>
+        /// Gets or sets whether equipment may leave the field.
+        /// False keeps an in-field path whenever one exists, and pulls a run
+        /// inward until its turn fits. True keeps the shorter path, including
+        /// one that leaves, and does not shorten a run to stay inside.
+        /// Assigning this keeps an Intermediate profile from replacing it.
+        /// </summary>
+        public Boolean AllowLeaveField
+        {
+            get
+            {
+                return _AllowLeaveField;
+            }
+
+            set
+            {
+                _AllowLeaveField = value;
+                _AllowLeaveFieldWasSet = true;
+            }
+        }
+
+        /// <summary>Leave-field permission assigned by the caller, or the profile when the caller did not assign it.</summary>
+        private Boolean _AllowLeaveField;
+
+        /// <summary>True after the caller assigns <see cref="AllowLeaveField"/>.</summary>
+        private Boolean _AllowLeaveFieldWasSet;
+
+        /// <summary>
+        /// True when the caller assigned <see cref="AllowLeaveField"/>.
+        /// An Intermediate profile turns leaving on only when this is false.
+        /// </summary>
+        internal Boolean AllowLeaveFieldWasSet
+        {
+            get
+            {
+                return _AllowLeaveFieldWasSet;
+            }
+        }
+
+        /// <summary>
+        /// Copies whether the caller assigned leave-field permission.
+        /// The clone's setter marks the copied value as assigned. This puts the caller's mark back.
+        /// </summary>
+        /// <param name="Source">Options the caller built.</param>
+        internal void CopyAllowLeaveSelectionFrom
+            (
+            HaulBuilderOptions Source
+            )
+        {
+            _AllowLeaveFieldWasSet = Source._AllowLeaveFieldWasSet;
+        }
+
+        /// <summary>
+        /// Stores the profile's entry length without marking it as the caller's choice.
+        /// </summary>
+        /// <param name="Feet">Entry straight in feet. One metre for Intermediate.</param>
+        internal void SetEntryLineupFromProfile
+            (
+            Double Feet
+            )
+        {
+            _EntryLineupFt = Feet;
+        }
+
+        /// <summary>
+        /// Stores the profile's exit length without marking it as the caller's choice.
+        /// </summary>
+        /// <param name="Feet">Exit straight in feet. Zero for Intermediate.</param>
+        internal void SetExitStraightFromProfile
+            (
+            Double Feet
+            )
+        {
+            _ExitStraightFt = Feet;
+        }
+
+        /// <summary>
+        /// Where the profile options came from after the preset was applied.
+        /// Null until <see cref="PlanProfilePresets.Apply"/> runs. The planner does not read it.
+        /// </summary>
+        internal ProfileSources? ProfileSources { get; set; }
+
+        /// <summary>
+        /// True when the caller assigned this profile option.
+        /// </summary>
+        /// <param name="Mark">One profile option.</param>
+        /// <returns>True when that property was assigned.</returns>
+        internal Boolean ProfileOptionWasSet
+            (
+            ProfileOptionMarks Mark
+            )
+        {
+            return (_ExplicitProfileOptions & Mark) == Mark;
+        }
+
+        /// <summary>
+        /// Copies which profile options the caller assigned.
+        /// The clone's setters mark every copied value as assigned. This puts the caller's marks back.
+        /// </summary>
+        /// <param name="Source">Options the caller built.</param>
+        internal void CopyExplicitProfileOptionsFrom
+            (
+            HaulBuilderOptions Source
+            )
+        {
+            _ExplicitProfileOptions = Source._ExplicitProfileOptions;
+        }
 
         /// <summary>Gets or sets scraper capacity in loose cubic yards.</summary>
         public Double ScraperCapacityLcy { get; set; }
@@ -121,15 +368,6 @@ namespace HaulBuilder
         /// <summary>Gets or sets deceleration time in seconds.</summary>
         public Double DecelerationTimeS { get; set; }
 
-        /// <summary>Gets or sets pixels per grid cell for static maps.</summary>
-        public Int32 PixelsPerCell { get; set; }
-
-        /// <summary>Gets or sets flow-arrow spacing in cells; zero disables arrows.</summary>
-        public Int32 FlowArrowStrideCells { get; set; }
-
-        /// <summary>Gets or sets coarse operational zone count; zero disables zones.</summary>
-        public Int32 ZoneCount { get; set; }
-
         /// <summary>Gets or sets whether cut/fill pair CSV text is included.</summary>
         public Boolean IncludeCutFillPairCsv { get; set; }
 
@@ -147,16 +385,14 @@ namespace HaulBuilder
         public Boolean IncludeGuidanceCsv { get; set; }
 
         /// <summary>
-        /// Gets or sets turn speed in miles per hour for route order and the
-        /// production guidance planner. Dubins arcs use
-        /// <see cref="GuidanceOptions.ArcSpeedMph"/>.
+        /// Gets or sets turn speed in miles per hour for route order, the
+        /// production guidance planner, and Dubins arcs.
         /// </summary>
         public Double TurnSpeedMph { get; set; }
 
         /// <summary>
         /// Gets or sets grade-return speed in miles per hour for the production
-        /// guidance planner. A Dubins grade lane uses
-        /// <see cref="GuidanceOptions.GradeLaneSpeedMph"/>.
+        /// guidance planner. A Dubins grade lane uses <see cref="FillSpeedMph"/>.
         /// </summary>
         public Double GradeSpeedMph { get; set; }
 
@@ -168,40 +404,33 @@ namespace HaulBuilder
 
         /// <summary>
         /// Gets or sets the minimum blade-down cut/fill run length in feet.
-        /// Zero means half of <see cref="EquipmentLengthFt"/>.
-        /// Shorter coverage runs are omitted from automatic guidance and deferred.
-        /// Ignored when <see cref="EnableMinimumWorkLength"/> is false.
+        /// Null, the default, is half of <see cref="EquipmentLengthFt"/>.
+        /// Zero keeps every coverage run, however short.
+        /// A positive value is that length. Shorter runs are omitted from automatic guidance and deferred.
         /// </summary>
-        public Double MinimumWorkLengthFt { get; set; }
-
-        /// <summary>
-        /// Gets or sets whether a minimum blade-down run length is applied.
-        /// When false, every coverage run is kept, however short, and
-        /// <see cref="MinimumWorkLengthFt"/> is ignored.
-        /// </summary>
-        public Boolean EnableMinimumWorkLength { get; set; }
-
-        /// <summary>Gets or sets the waypoint heading-change threshold counted as a turn.</summary>
-        public Double WaypointTurnThresholdDeg { get; set; }
+        public Double? MinimumWorkLengthFt { get; set; }
 
         /// <summary>
         /// Resolves the effective minimum blade-down work length in feet.
         /// </summary>
-        /// <returns>Configured override, or half the equipment length when unset.</returns>
+        /// <returns>The configured length, zero when the rule is off, or half the equipment length when unset.</returns>
         public Double ResolveMinimumWorkLengthFt
             (
             )
         {
-            if (!EnableMinimumWorkLength)
+            if (!MinimumWorkLengthFt.HasValue)
+            {
+                // The old switch was on and the length was zero, which meant half the equipment.
+                return EquipmentLengthFt * Constants.HALF_SCALE;
+            }
+
+            if (MinimumWorkLengthFt.Value <= 0.0)
             {
                 // Zero is the value the coverage planner treats as "keep every run".
                 return 0.0;
             }
-            if (MinimumWorkLengthFt > 0.0)
-            {
-                return MinimumWorkLengthFt;
-            }
-            return EquipmentLengthFt * Constants.HALF_SCALE;
+
+            return MinimumWorkLengthFt.Value;
         }
 
         /// <summary>
@@ -233,12 +462,6 @@ namespace HaulBuilder
 
         /// <summary>Gets or sets whether leveling animation frame PNGs are included.</summary>
         public Boolean IncludeAnimationFrames { get; set; }
-
-        /// <summary>Gets or sets the number of completed routes between animation frames.</summary>
-        public Int32 AnimationStride { get; set; }
-
-        /// <summary>Gets or sets animation pixels per grid cell.</summary>
-        public Int32 AnimationPixelsPerCell { get; set; }
 
         /// <summary>Gets or sets animation mode: <c>cutfill</c> or <c>topology</c>.</summary>
         public String AnimationMode { get; set; }
@@ -281,12 +504,6 @@ namespace HaulBuilder
 
         /// <summary>Gets current optimizer tuning. Production defaults are measured.</summary>
         public HaulOptimizationOptions Optimization { get; }
-
-        /// <summary>
-        /// Gets the Dubins guidance rules. <see cref="TripGuidance"/> reads them.
-        /// The defaults are the rules the measured guidance was built with.
-        /// </summary>
-        public GuidanceOptions Guidance { get; }
 
         /// <summary>Gets ponding-aware audit and sequencing options.</summary>
         public PondingOptions Ponding { get; }
@@ -390,9 +607,6 @@ namespace HaulBuilder
         /// </summary>
         public Int32 RandomRouteTripletCount { get; set; }
 
-        /// <summary>Gets or sets the deterministic seed for zones and random renders.</summary>
-        public Int32 RandomSeed { get; set; }
-
         /// <summary>
         /// Gets or sets whether this run writes a debug trace text file.
         /// Off by default. When on, <see cref="DebugTracePath"/> is the file to write,
@@ -405,6 +619,14 @@ namespace HaulBuilder
         /// Used only when <see cref="EnableDebugTrace"/> is true. The parent folder is created
         /// if it does not exist. An empty path is rejected when the trace is on.
         /// </summary>
-        public String DebugTracePath { get; set; }
+        public String DebugTracePath { get; set; } = String.Empty;
+
+        /// <summary>
+        /// Gets or sets an optional AGD path for the planned end surface.
+        /// Empty means the run does not write that file. The planner does not read it.
+        /// The file is written when the run leaves, including a run that throws after the hauls exist,
+        /// so the surface those hauls reached is not discarded with the exception.
+        /// </summary>
+        public String PredictedSurfaceAgdPath { get; set; } = String.Empty;
     }
 }

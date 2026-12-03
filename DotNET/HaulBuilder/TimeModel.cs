@@ -18,6 +18,7 @@ namespace HaulBuilder
         /// <param name="AccelerationTimeS">Acceleration time.</param>
         /// <param name="DecelerationTimeS">Deceleration time.</param>
         /// <param name="FieldEfficiency">Field efficiency fraction.</param>
+        /// <param name="TurnSpeedMph">Dubins arc speed. The option default is 4 mph.</param>
         public TimeParams
             (
             Double CutSpeedMph,
@@ -26,7 +27,8 @@ namespace HaulBuilder
             Double UnloadedTravelSpeedMph,
             Double AccelerationTimeS,
             Double DecelerationTimeS,
-            Double FieldEfficiency = 0.8
+            Double FieldEfficiency = 0.8,
+            Double TurnSpeedMph = Constants.DEFAULT_TURN_SPEED_MPH
             )
         {
             // Preserve all machine speed and timing parameters.
@@ -37,6 +39,7 @@ namespace HaulBuilder
             this.AccelerationTimeS = AccelerationTimeS;
             this.DecelerationTimeS = DecelerationTimeS;
             this.FieldEfficiency = FieldEfficiency;
+            this.TurnSpeedMph = TurnSpeedMph;
         }
 
         /// <summary>
@@ -73,6 +76,11 @@ namespace HaulBuilder
         /// Gets field efficiency fraction.
         /// </summary>
         public Double FieldEfficiency { get; }
+
+        /// <summary>
+        /// Gets the Dubins arc speed in miles per hour.
+        /// </summary>
+        public Double TurnSpeedMph { get; }
     }
 
     /// <summary>

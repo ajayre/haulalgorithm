@@ -23,18 +23,14 @@ namespace HaulBuilder.Tests
 
             Assert.Equal(200.0,
                 Constants.GOLDEN_MOVE_RATE_BCY_PER_HOUR);
-            Assert.True(Options.Optimization.EnableRouteConsolidation);
-            Assert.Equal(8, Options.Optimization.RouteConsolidationGroupSize);
-            Assert.Equal(50, Options.Optimization.RouteConsolidationMaximumCycles);
-            Assert.Equal(8, Options.Optimization.PairRefinementRounds);
-            Assert.False(Options.Optimization.EnableCycleChainOptimization);
+            Assert.True(HaulSettingConstants.EnableRouteConsolidation);
+            Assert.Equal(8, HaulSettingConstants.RouteConsolidationGroupSize);
+            Assert.Equal(50, HaulSettingConstants.RouteConsolidationMaximumCycles);
+            Assert.Equal(8, HaulSettingConstants.PairRefinementRounds);
             Assert.True(Options.Optimization.EnableEarlyFullStripBanding);
             Assert.True(Options.Optimization.OptimizeRouteOrderByDistance);
-            Assert.Equal(3, Options.Optimization.ClusterModeAverageWindow);
+            Assert.Equal(3, HaulSettingConstants.ClusterModeAverageWindow);
             Assert.Equal(0.5, Options.Optimization.ClusterModeLoadFraction);
-            Assert.Equal(1, Options.Optimization.CycleChainRounds);
-            Assert.Equal(1,
-                Options.Optimization.CycleChainCandidatesPerRoute);
             Assert.Equal(200, Options.Optimization.RouteReorderWindow);
         }
 

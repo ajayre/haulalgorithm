@@ -127,6 +127,58 @@ namespace HaulBuilder
         /// <summary>Gets or sets the haul heading east. Zero on a flow haul.</summary>
         public Double AreaDirX { get; set; }
 
+        /// <summary>
+        /// One blade-up gap between two cut runs the planner left on one haul.
+        /// </summary>
+        public sealed class CutGapNote
+        {
+            /// <summary>True when the runs belong to cut pieces the planner chose separately.</summary>
+            public Boolean InterPiece { get; set; }
+
+            /// <summary>
+            /// How many cut pieces the haul had when this note was written.
+            /// Zero means the haul was not marked, so inter and intra were not known.
+            /// </summary>
+            public Int32 PieceEnds { get; set; }
+
+            /// <summary>
+            /// Metres the planner priced for this hop before the lifecycle was built.
+            /// </summary>
+            public Double PricedM { get; set; }
+
+            /// <summary>Easting where the previous cut run ends.</summary>
+            public Double FromX { get; set; }
+
+            /// <summary>Northing where the previous cut run ends.</summary>
+            public Double FromY { get; set; }
+
+            /// <summary>Easting where the next cut run starts.</summary>
+            public Double ToX { get; set; }
+
+            /// <summary>Northing where the next cut run starts.</summary>
+            public Double ToY { get; set; }
+
+            /// <summary>
+            /// Planner step that wrote the cut cells this hop sits on.
+            /// Measurement only.
+            /// </summary>
+            public String AssemblyStep { get; set; } = "unspecified";
+
+            /// <summary>
+            /// True when the coverage plan of those cells had this later run.
+            /// Meaningful only when <see cref="PlanRecorded"/> is true.
+            /// </summary>
+            public Boolean PlanShowedRun { get; set; }
+
+            /// <summary>
+            /// True when a coverage plan was recorded for the cells this hop sits on.
+            /// </summary>
+            public Boolean PlanRecorded { get; set; }
+
+            /// <summary>Bank cubic yards of the later run. The run the hop arrives at.</summary>
+            public Double LaterRunBcy { get; set; }
+        }
+
         /// <summary>Gets or sets the haul heading north. Zero on a flow haul.</summary>
         public Double AreaDirY { get; set; }
 
@@ -147,6 +199,169 @@ namespace HaulBuilder
         /// Guidance then follows that order instead of retileing the cells into lanes.
         /// </summary>
         public Boolean RibbonOrder { get; set; }
+
+        /// <summary>
+        /// Exclusive end index of each cut piece in <see cref="CutCells"/>, in drive order.
+        /// The pieces are the strips the planner chose. One entry means the cut is one piece.
+        /// Empty means this haul was not marked, so a later split cannot be told apart.
+        /// </summary>
+        public List<Int32> CutPieceEnds { get; set; } = new List<Int32>();
+
+        /// <summary>
+        /// How many piece ends <see cref="MarkCutPieces"/> left on this haul.
+        /// Zero means the mark was cleared or this haul was never marked.
+        /// </summary>
+        public Int32 CutPieceStamp { get; set; }
+
+        /// <summary>
+        /// Planner step that last wrote <see cref="CutCells"/>. Measurement only.
+        /// It is not read when a haul is accepted or declined.
+        /// </summary>
+        public String CutAssemblyStep { get; set; } = "unspecified";
+
+        /// <summary>
+        /// True when <see cref="DecisionRunEnds"/> was filled from the coverage plan
+        /// of the cut cells at the moment <see cref="CutAssemblyStep"/> wrote them.
+        /// </summary>
+        public Boolean DecisionRunsRecorded { get; set; }
+
+        /// <summary>
+        /// Either end of each coverage run after the first, from the plan recorded
+        /// with <see cref="CutAssemblyStep"/>. Empty when that plan was not recorded.
+        /// Measurement only.
+        /// </summary>
+        public List<(Int32 Bx, Int32 By)> DecisionRunEnds { get; set; } =
+            new List<(Int32 Bx, Int32 By)>();
+
+        /// <summary>
+        /// One note per gap between consecutive cut runs, in drive order.
+        /// Written when the runs are known. The lifecycle length is measured afterwards.
+        /// </summary>
+        public List<CutGapNote> CutGapNotes { get; set; } = new List<CutGapNote>();
+
+        /// <summary>
+        /// Records the cell counts of the cut pieces in drive order.
+        /// A count that does not add up to the cut list is dropped, so a trimmed haul is not mislabeled.
+        /// </summary>
+        /// <param name="PieceCellCounts">Cells in each piece. A zero count is skipped.</param>
+        public void MarkCutPieces
+            (
+            IReadOnlyList<Int32> PieceCellCounts
+            )
+        {
+            CutPieceEnds = new List<Int32>();
+            if (PieceCellCounts == null)
+            {
+                return;
+            }
+
+            Int32 End = 0;
+            foreach (Int32 Count in PieceCellCounts)
+            {
+                if (Count <= 0)
+                {
+                    continue;
+                }
+
+                End += Count;
+                CutPieceEnds.Add(End);
+            }
+
+            // Balance can drop cells after the pieces were counted. An incomplete mark is worse than none.
+            if ((CutPieceEnds.Count == 0) || (CutCells == null) || (End != CutCells.Count))
+            {
+                CutPieceEnds.Clear();
+            }
+
+            CutPieceStamp = CutPieceEnds.Count;
+        }
+
+        /// <summary>
+        /// Rebuilds the piece ends from the piece index of each surviving cut cell.
+        /// A missing index clears the mark. Cells of one piece stay one piece when others are removed.
+        /// </summary>
+        /// <param name="PieceOfCell">Piece index of each cut cell, in the current drive order.</param>
+        public void KeepPieces
+            (
+            IReadOnlyList<Int32> PieceOfCell
+            )
+        {
+            CutPieceEnds = new List<Int32>();
+            if ((PieceOfCell == null) || (CutCells == null) || (PieceOfCell.Count != CutCells.Count)
+                || (PieceOfCell.Count == 0))
+            {
+                CutPieceStamp = 0;
+                return;
+            }
+
+            Int32 Current = PieceOfCell[0];
+            if (Current < 0)
+            {
+                CutPieceStamp = 0;
+                return;
+            }
+
+            for (Int32 Index = 1; Index < PieceOfCell.Count; Index += 1)
+            {
+                Int32 Piece = PieceOfCell[Index];
+                if (Piece < 0)
+                {
+                    CutPieceEnds.Clear();
+                    CutPieceStamp = 0;
+                    return;
+                }
+
+                if (Piece != Current)
+                {
+                    CutPieceEnds.Add(Index);
+                    Current = Piece;
+                }
+            }
+
+            CutPieceEnds.Add(PieceOfCell.Count);
+            CutPieceStamp = CutPieceEnds.Count;
+        }
+
+        /// <summary>
+        /// Reverses the piece ends after the cut list itself was reversed.
+        /// The last piece becomes the first. An empty mark stays empty.
+        /// </summary>
+        public void ReverseCutPieces()
+        {
+            if ((CutPieceEnds == null) || (CutPieceEnds.Count == 0) || (CutCells == null))
+            {
+                return;
+            }
+
+            List<Int32> Sizes = new List<Int32>();
+            Int32 Start = 0;
+            foreach (Int32 End in CutPieceEnds)
+            {
+                Sizes.Add(End - Start);
+                Start = End;
+            }
+
+            Sizes.Reverse();
+            CutPieceEnds = new List<Int32>();
+            Int32 Acc = 0;
+            foreach (Int32 Size in Sizes)
+            {
+                if (Size <= 0)
+                {
+                    continue;
+                }
+
+                Acc += Size;
+                CutPieceEnds.Add(Acc);
+            }
+
+            if (Acc != CutCells.Count)
+            {
+                CutPieceEnds.Clear();
+            }
+
+            CutPieceStamp = CutPieceEnds.Count;
+        }
 
         /// <summary>
         /// Gets or sets which builder produced this trip.

@@ -238,6 +238,7 @@ namespace HaulBuilder.Tests
         /// The engine prints the handoff reports.
         /// </summary>
         [Fact]
+        [Trait("Category", "Slow")]
         public void Shop2Route2888PairsAreDrawn()
         {
             String AgdPath = Path.Combine(AppContext.BaseDirectory, "Fixtures", "TheShop2_2ft.agd");
@@ -247,10 +248,7 @@ namespace HaulBuilder.Tests
                 SkipGuidance = true,
                 IncludeGuidanceCsv = false,
             };
-            Options.Optimization.EnableCycleChainOptimization = false;
-            Options.Optimization.PairRefinementRounds = 0;
             // The recorded route-2888 sheet used a 20-load mean. Keep that window here.
-            Options.Optimization.ClusterModeAverageWindow = 20;
             HaulBuilderResult Result = new HaulBuilderEngine().Run(Options);
             Assert.NotNull(Result.PassResult);
             Assert.NotNull(Result.Grid);

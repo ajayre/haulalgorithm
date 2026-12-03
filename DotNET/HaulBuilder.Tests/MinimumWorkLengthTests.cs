@@ -8,7 +8,7 @@ namespace HaulBuilder.Tests
     public sealed class MinimumWorkLengthTests
     {
         /// <summary>
-        /// Verifies zero MinimumWorkLengthFt resolves to half the equipment length.
+        /// Verifies an unset minimum length resolves to half the equipment length.
         /// </summary>
         [Fact]
         public void Options_ResolveMinimumWorkLength_DefaultsToHalfEquipment
@@ -18,7 +18,6 @@ namespace HaulBuilder.Tests
             HaulBuilderOptions Options = new HaulBuilderOptions
             {
                 EquipmentLengthFt = 40.0,
-                MinimumWorkLengthFt = 0.0,
             };
 
             Assert.Equal(20.0, Options.ResolveMinimumWorkLengthFt(), 9);
@@ -29,7 +28,7 @@ namespace HaulBuilder.Tests
         }
 
         /// <summary>
-        /// Verifies the minimum-length switch off resolves to zero whatever length is set.
+        /// Verifies zero turns the minimum length off.
         /// </summary>
         [Fact]
         public void Options_ResolveMinimumWorkLength_OffIgnoresTheLength
@@ -39,8 +38,7 @@ namespace HaulBuilder.Tests
             HaulBuilderOptions Options = new HaulBuilderOptions
             {
                 EquipmentLengthFt = 40.0,
-                MinimumWorkLengthFt = 12.0,
-                EnableMinimumWorkLength = false,
+                MinimumWorkLengthFt = 0.0,
             };
 
             // Zero is the coverage planner's keep-every-run value.
@@ -131,9 +129,6 @@ namespace HaulBuilder.Tests
                     // Force aggressive scrap omission on this tiny fixture.
                     MinimumWorkLengthFt = 30.0,
                 };
-                Options.Optimization.EnableCycleChainOptimization = false;
-                Options.Optimization.EnableRouteConsolidation = false;
-                Options.Optimization.PairRefinementRounds = 0;
                 Options.Optimization.RouteReorderWindow = 0;
 
                 HaulBuilderResult Result = new HaulBuilderEngine().Run(Options);
@@ -186,8 +181,7 @@ namespace HaulBuilder.Tests
                 HaulBuilderOptions Off = new HaulBuilderOptions
                 {
                     AgdPath = AgdPath,
-                    EnableMinimumWorkLength = false,
-                    MinimumWorkLengthFt = 21.5,
+                    MinimumWorkLengthFt = 0.0,
                 };
                 HaulBuilderOptions Tiny = new HaulBuilderOptions
                 {

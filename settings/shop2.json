@@ -1,0 +1,35 @@
+{
+  "field": "shop2",
+  "source": "Designer trace C:\\Users\\andy\\AppData\\Local\\Temp\\haulbuilder\\haulbuilder-c8511d427ffa4c2b8f322745ce4d78c3.txt (The Shop 2, written 2026-11-30 22:14:14 UTC). Every other printed option matches the library default at HEAD and is left there. DrivabilityCheck.ThrowOnViolation is not in the trace: Designer never sets it, so it stays false.",
+  "allowLeaveField": false,
+  "includeGuidanceCsv": false,
+  "maxDepthMm": 60.999878,
+  "toleranceMm": 9.99998,
+  "diesel": {
+    "maxFuelGalPerHour": 12.5,
+    "maxDrawbarHp": 176.35,
+    "pricePerGallon": 4.82
+  },
+  "ignoredAtHead": [
+    {
+      "option": "GradeToleranceMm",
+      "traceValue": "25 mm",
+      "reason": "The library has the option. This reference file leaves it at 0 so the finish fingerprint stays on the baseline. The Designer trace value is not applied."
+    },
+    {
+      "option": "MinTripLoadPct publish floor",
+      "traceValue": "15%",
+      "reason": "The library now has HaulBuilderOptions.MinTripLoadPct, default 0. This file does not set it, so the publish floor stays off and the baseline fingerprint is unchanged. The 15% in the Designer trace is not applied. Optimization.PackingMinLoadPct remains the 0.15 top-up threshold."
+    },
+    {
+      "option": "MaxBladeUpTransitM",
+      "traceValue": "30 m",
+      "reason": "The library now has MaxBladeUpTransitM, default 0. This file does not set it, so the cap stays off and the baseline fingerprint is unchanged. The 30 m in the Designer trace is not applied."
+    },
+    {
+      "option": "FlowLoading",
+      "traceValue": "Ribbon",
+      "reason": "No property at HEAD. The ribbon search is already the only haul search."
+    }
+  ]
+}

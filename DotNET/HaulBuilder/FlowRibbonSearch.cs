@@ -261,6 +261,13 @@ namespace HaulBuilder
             Double MaxDepthM = Grid.MaxDepthMm / Constants.MILLIMETERS_PER_METER;
             Double[,] CutLeft = (Double[,])Ledger.RequiredCutDepthM.Clone();
             Double[,] FillLeft = (Double[,])Ledger.RequiredFillDepthM.Clone();
+            // Cells already inside the grade band are done. A trace must miss them.
+            GradeWork.ReleaseFinished(CutLeft);
+            GradeWork.ReleaseFinished(FillLeft);
+            // The residual balance check judges this copy, not the ledger. The
+            // ledger still lists land-plane cells the band has already released.
+            Double OpenCutBcy = Sum(CutLeft, Grid) * Ledger.CutBcyPerDepthM;
+            Double OpenFillBcy = Sum(FillLeft, Grid) * Ledger.FillBcyPerDepthM;
             (Double[,] Fx, Double[,] Fy) = Smooth(Flow, Grid);
             ObstacleField Active = Obstacles ?? EMPTY_OBSTACLES;
             List<Pass> Passes = new List<Pass>();
@@ -313,6 +320,9 @@ namespace HaulBuilder
                 && (Sum(FillLeft, Grid) > DEPTH_TOLERANCE_M))
             {
                 Rounds += 1;
+                // A cut or dump that left a cell inside the band has finished that cell.
+                GradeWork.ReleaseFinished(CutLeft);
+                GradeWork.ReleaseFinished(FillLeft);
                 Pass Next = TryNextFlowPass(
                     Grid,
                     Flow,
@@ -405,6 +415,10 @@ namespace HaulBuilder
                     break;
                 }
             }
+            // Thin-cut, cleanup, and the later stages share these arrays. A remainder
+            // inside the band is a miss for them too.
+            GradeWork.ReleaseFinished(CutLeft);
+            GradeWork.ReleaseFinished(FillLeft);
             if (SelectByCost && (State == HaulSearchState.Hauling))
             {
                 // The cut or the fill is gone. Correcting still covers what remains.
@@ -437,6 +451,8 @@ namespace HaulBuilder
                 if (State == HaulSearchState.ThinCut)
                 {
                     ThinCutStartsAtRoute = Passes.Count + 1;
+                    GradeWork.ReleaseFinished(CutLeft);
+                    GradeWork.ReleaseFinished(FillLeft);
                     ThinCutStop ThinStop = ThinCut.Run(
                         Grid, Ledger, CutLeft, FillLeft, MaximumLoadBcy, Passes, Arrows.ArrowX, Arrows.ArrowY);
                     State = ThinCut.Handoff(ThinStop);
@@ -446,6 +462,8 @@ namespace HaulBuilder
                         CorrectingStartsAtRoute = Passes.Count + 1;
                         Int32 Mark = Passes.Count;
                         RunBeforeCorrecting(BeforeCorrecting, Passes, CutLeft, FillLeft, Ledger);
+                        GradeWork.ReleaseFinished(CutLeft);
+                        GradeWork.ReleaseFinished(FillLeft);
                         Correcting.Apply(
                             Grid,
                             Flow,
@@ -475,6 +493,8 @@ namespace HaulBuilder
                 (Double[,] ArrowX, Double[,] ArrowY) Arrows = SmoothedArrows(Flow, Grid);
                 Int32 Mark = Passes.Count;
                 RunBeforeCorrecting(BeforeCorrecting, Passes, CutLeft, FillLeft, Ledger);
+                GradeWork.ReleaseFinished(CutLeft);
+                GradeWork.ReleaseFinished(FillLeft);
                 Correcting.Apply(
                     Grid,
                     Flow,
@@ -504,17 +524,51 @@ namespace HaulBuilder
                 .Sum(Entry => Entry.VolumeBcy);
             if (!DeferEdgeWork && !AllowAnyDeferredRemainder)
             {
+                Double CheckedCutBcy = UnmatchedCutBcy;
+                Double CheckedFillBcy = UnmatchedFillBcy;
                 Double ExpectedCutBcy = Math.Max(0.0, Ledger.TotalCutBcy - Ledger.TotalFillBcy);
                 Double ExpectedFillBcy = Math.Max(0.0, Ledger.TotalFillBcy - Ledger.TotalCutBcy);
-                if ((Math.Abs(UnmatchedCutBcy - ExpectedCutBcy) > IMBALANCE_TOLERANCE_BCY)
-                    || (Math.Abs(UnmatchedFillBcy - ExpectedFillBcy) > IMBALANCE_TOLERANCE_BCY))
+                if (GradeWork.BandIsOn)
+                {
+                    // Land-plane cells stay in the ledger and in its deferred list.
+                    // They are not scraper work. The copy this search hauled is the
+                    // open volume after the band release, minus any further cells
+                    // the band released once a remainder fell inside it.
+                    Double LeftCutBcy = Sum(CutLeft, Grid) * Ledger.CutBcyPerDepthM;
+                    Double LeftFillBcy = Sum(FillLeft, Grid) * Ledger.FillBcyPerDepthM;
+                    Double HauledCutBcy = 0.0;
+                    Double HauledFillBcy = 0.0;
+                    for (Int32 PassIndex = 0; PassIndex < Passes.Count; PassIndex += 1)
+                    {
+                        Pass Hauled = Passes[PassIndex];
+                        for (Int32 CellIndex = 0; CellIndex < Hauled.CutCells.Count; CellIndex += 1)
+                        {
+                            HauledCutBcy += Hauled.CutCells[CellIndex].DepthM * Ledger.CutBcyPerDepthM;
+                        }
+
+                        for (Int32 CellIndex = 0; CellIndex < Hauled.FillCells.Count; CellIndex += 1)
+                        {
+                            HauledFillBcy += Hauled.FillCells[CellIndex].DepthM * Ledger.FillBcyPerDepthM;
+                        }
+                    }
+
+                    Double SeenCutBcy = OpenCutBcy - Math.Max(0.0, OpenCutBcy - HauledCutBcy - LeftCutBcy);
+                    Double SeenFillBcy = OpenFillBcy - Math.Max(0.0, OpenFillBcy - HauledFillBcy - LeftFillBcy);
+                    CheckedCutBcy = LeftCutBcy;
+                    CheckedFillBcy = LeftFillBcy;
+                    ExpectedCutBcy = Math.Max(0.0, SeenCutBcy - SeenFillBcy);
+                    ExpectedFillBcy = Math.Max(0.0, SeenFillBcy - SeenCutBcy);
+                }
+
+                if ((Math.Abs(CheckedCutBcy - ExpectedCutBcy) > IMBALANCE_TOLERANCE_BCY)
+                    || (Math.Abs(CheckedFillBcy - ExpectedFillBcy) > IMBALANCE_TOLERANCE_BCY))
                 {
                     throw new InvalidOperationException(
                         String.Format(
                             System.Globalization.CultureInfo.InvariantCulture,
                             "The flow ribbon left work deferred beyond the exact material imbalance. cut={0:F3} fill={1:F3} expectedCut={2:F3} expectedFill={3:F3} passes={4}",
-                            UnmatchedCutBcy,
-                            UnmatchedFillBcy,
+                            CheckedCutBcy,
+                            CheckedFillBcy,
                             ExpectedCutBcy,
                             ExpectedFillBcy,
                             Passes.Count));
@@ -746,7 +800,8 @@ namespace HaulBuilder
                     Already: null,
                     MinimumRadiusM,
                     FlowSlack,
-                    CrossRidges: false);
+                    CrossRidges: false,
+                    out Double CutBladeUpM);
                 if (Cut.Count == 0)
                 {
                     Blocked.Add(Seed.Value);
@@ -756,10 +811,35 @@ namespace HaulBuilder
                 // picks up soil beside its upstream end when that soil still
                 // drains through this same mouth.
                 Double CutBcy = Cut.Sum(Entry => Entry.DepthM * Ledger.CutBcyPerDepthM);
+                // The first run of this ribbon is the haul. A later run whose hop
+                // is over the cap goes back on the grid, so the fill matches what is kept.
+                RunSequencer.SequencedRun? JoinTo = null;
+                if (SmallLoadRules.MaxBladeUpTransitM > 0.0)
+                {
+                    BladeUpCap.RunSplit First = BladeUpCap.SplitFirstPiece(Grid, Cut, true, null);
+                    if (First.Declined.Count > 0)
+                    {
+                        Refund(First.Declined, CutLeft);
+                        Cut.Clear();
+                        Cut.AddRange(First.Kept);
+                        CutBcy = Cut.Sum(Entry => Entry.DepthM * Ledger.CutBcyPerDepthM);
+                    }
+
+                    JoinTo = First.First;
+                }
+
+                if (Cut.Count == 0)
+                {
+                    Blocked.Add(Seed.Value);
+                    continue;
+                }
+
+                List<Int32> CutPieceCounts = new List<Int32>();
                 if (BowlIsShort(CutBcy, MaximumLoadBcy))
                 {
                     CutBcy = TopUpCut(
                         Cut,
+                        CutPieceCounts,
                         CutLeft,
                         Ledger.CutBcyPerDepthM,
                         MaximumLoadBcy,
@@ -772,7 +852,9 @@ namespace HaulBuilder
                         Centroid.Value,
                         FieldEdge,
                         MinimumRadiusM,
-                        FlowSlack);
+                        FlowSlack,
+                        ref CutBladeUpM,
+                        ref JoinTo);
                 }
                 if ((Phase == 0) && BowlIsShort(CutBcy, MaximumLoadBcy))
                 {
@@ -872,6 +954,25 @@ namespace HaulBuilder
                     FillStartXy,
                     FillEndXy);
                 Pass.RibbonOrder = true;
+                // The grown ribbon is one piece. A top-up strip is another piece the planner chose.
+                if (CutPieceCounts.Count == 0)
+                {
+                    CutPieceCounts.Add(Cut.Count);
+                }
+                else
+                {
+                    Int32 ExtraCells = 0;
+                    foreach (Int32 Count in CutPieceCounts)
+                    {
+                        ExtraCells += Count;
+                    }
+
+                    CutPieceCounts.Add(Cut.Count - ExtraCells);
+                }
+
+                Pass.MarkCutPieces(CutPieceCounts);
+                // The committed list, after the volume match. The price ran on the list before that match.
+                BladeUpCap.NoteCutAssembly(Pass, Grid, "flow ribbon");
                 Pass.StackedLifts = CellsRepeat(Cut) || CellsRepeat(Fill);
                 Pass.CutHeadingDeg = Flow.DirectionDeg(CutEnd.Bx, CutEnd.By);
                 Pass.FillHeadingDeg = Flow.DirectionDeg(Fill[0].Cell.Bx, Fill[0].Cell.By);
@@ -882,10 +983,41 @@ namespace HaulBuilder
 
         /// <summary>
         /// The machine speeds the cycle clock uses when a caller does not pass its own.
+        /// A live scope supplies the four travel speeds and the turn speed.
+        /// Built-in speeds are used only when no scope exists.
         /// </summary>
-        /// <returns>The default time parameters.</returns>
-        private static TimeParams DefaultClock()
+        /// <returns>The time parameters.</returns>
+        internal static TimeParams DefaultClock()
         {
+            if (SmallLoadRules.IsActive)
+            {
+                Double Cut = SmallLoadRules.CutSpeedMps / Constants.MPH_TO_MPS;
+                Double Loaded = SmallLoadRules.LoadedSpeedMps / Constants.MPH_TO_MPS;
+                Double Fill = SmallLoadRules.FillSpeedMps / Constants.MPH_TO_MPS;
+                Double Empty = SmallLoadRules.ReturnSpeedMps / Constants.MPH_TO_MPS;
+                Double Turn = SmallLoadRules.TurnSpeedMps / Constants.MPH_TO_MPS;
+                DebugTrace.NoteOnce(
+                    "default-clock",
+                    "Default clock: cut " + Cut.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)
+                        + " loaded " + Loaded.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)
+                        + " fill " + Fill.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)
+                        + " empty " + Empty.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)
+                        + " turn " + Turn.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)
+                        + " mph (scope)");
+                return new TimeParams(
+                    Cut,
+                    Loaded,
+                    Fill,
+                    Empty,
+                    Constants.DEFAULT_ACCELERATION_TIME_S,
+                    Constants.DEFAULT_DECELERATION_TIME_S,
+                    Constants.DEFAULT_FIELD_EFFICIENCY,
+                    Turn);
+            }
+
+            DebugTrace.NoteOnce(
+                "default-clock",
+                "Default clock: cut 4 loaded 10 fill 5 empty 13 turn 4 mph (fallback)");
             return new TimeParams(
                 Constants.DEFAULT_CUT_SPEED_MPH,
                 Constants.DEFAULT_LOADED_TRAVEL_SPEED_MPH,
@@ -1227,6 +1359,10 @@ namespace HaulBuilder
         /// onto the ribbon it already had.
         /// </summary>
         /// <param name="Cut">Cut cells, ridge first. The mouth is the last cell.</param>
+        /// <param name="PieceCellCounts">
+        /// Cell counts of the strips added in front of the original ribbon, in drive order.
+        /// Cleared when those strips are given back. The original ribbon is not included.
+        /// </param>
         /// <param name="CutLeft">Remaining cut depth. Reduced by what this adds.</param>
         /// <param name="BcyPerDepthM">Bank cubic yards per metre of cut.</param>
         /// <param name="MaximumLoadBcy">Scraper capacity in bank cubic yards.</param>
@@ -1242,10 +1378,16 @@ namespace HaulBuilder
         /// <param name="FlowSlack">
         /// Fraction of the arrow a step may leave. Zero follows the arrow.
         /// </param>
+        /// <param name="BladeUpM">Blade-up already accepted on this bowl. Increased when a strip is kept and the cap is on.</param>
+        /// <param name="JoinTo">
+        /// Prepared first run of the haul a new strip has to reach. Updated when a strip is prepended.
+        /// Null when the cap is off.
+        /// </param>
         /// <returns>The cut volume after the extra strips.</returns>
         private static Double TopUpCut
             (
             List<((Int32 Bx, Int32 By) Cell, Double DepthM)> Cut,
+            List<Int32> PieceCellCounts,
             Double[,] CutLeft,
             Double BcyPerDepthM,
             Double MaximumLoadBcy,
@@ -1258,7 +1400,9 @@ namespace HaulBuilder
             (Double X, Double Y) Fill,
             Boolean[,] FieldEdge,
             Double MinimumRadiusM,
-            Double FlowSlack
+            Double FlowSlack,
+            ref Double BladeUpM,
+            ref RunSequencer.SequencedRun? JoinTo
             )
         {
             if (Cut.Count == 0) return 0.0;
@@ -1313,7 +1457,8 @@ namespace HaulBuilder
                     Already: Taken,
                     MinimumRadiusM,
                     FlowSlack,
-                    CrossRidges: false);
+                    CrossRidges: false,
+                    out _);
                 if (Extra.Count == 0)
                 {
                     Taken.Add(Seed.Value);
@@ -1332,7 +1477,51 @@ namespace HaulBuilder
                     Taken.Add(Seed.Value);
                     continue;
                 }
+
+                // The strip is driven first. Every run of it, and the hop onto the ribbon,
+                // has to fit the cap. A run that does not is put back for another haul.
+                if (SmallLoadRules.MaxBladeUpTransitM > 0.0)
+                {
+                    if (JoinTo == null)
+                    {
+                        Double GapM = BladeUpCap.DrivenBetweenCells(Grid, Extra, Cut);
+                        if (!BladeUpCap.Allows(BladeUpM, GapM))
+                        {
+                            Refund(Extra, CutLeft);
+                            Taken.Add(Seed.Value);
+                            continue;
+                        }
+
+                        BladeUpM += GapM;
+                    }
+                    else
+                    {
+                        BladeUpCap.RunSplit Prefix = BladeUpCap.PrefixThatJoins(Grid, Extra, JoinTo);
+                        if (Prefix.Kept.Count == 0)
+                        {
+                            Refund(Extra, CutLeft);
+                            Taken.Add(Seed.Value);
+                            continue;
+                        }
+
+                        if (Prefix.Declined.Count > 0)
+                        {
+                            Refund(Prefix.Declined, CutLeft);
+                        }
+
+                        Extra.Clear();
+                        Extra.AddRange(Prefix.Kept);
+                        if (Prefix.First != null)
+                        {
+                            // The next strip is prepended in front of this one, so it has to reach this run.
+                            JoinTo = Prefix.First;
+                        }
+                    }
+                }
+
                 Cut.InsertRange(0, Extra);
+                // Drive order is the newest strip first. The original ribbon stays at the end.
+                PieceCellCounts.Insert(0, Extra.Count);
                 AddedCells += Extra.Count;
                 foreach (((Int32 Bx, Int32 By) Cell, Double DepthM) Entry in Extra)
                 {
@@ -1349,6 +1538,8 @@ namespace HaulBuilder
                     Cut.GetRange(0, AddedCells);
                 Refund(Extra, CutLeft);
                 Cut.RemoveRange(0, AddedCells);
+                // The strips are back on the grid. This bowl is the original ribbon only.
+                PieceCellCounts.Clear();
                 Volume = Cut.Sum(Entry => Entry.DepthM * BcyPerDepthM);
             }
             return Volume;
@@ -2347,6 +2538,7 @@ namespace HaulBuilder
             if (InsideObstacle(Grid, Obstacles, Bx, By)) return;
             Double Have = Remaining[By, Bx];
             if (Have <= DEPTH_TOLERANCE_M) return;
+            if (GradeWork.Reject(By, Bx, Have)) return;
             Double DepthM = Math.Min(Have, PassDepthCap(Have, MaxDepthM));
             Double Bcy = DepthM * BcyPerDepthM;
             if (Bcy > LeftBcy)
@@ -3616,6 +3808,7 @@ namespace HaulBuilder
         /// When true, a fill keeps going across a short leftover ridge.
         /// The high cells are left for a later cut.
         /// </param>
+        /// <param name="BladeUpTransitM">Blade-up accepted between lanes of this ribbon, in metres. Zero when the cap is off.</param>
         /// <returns>Cells in drive order. Upstream growth is reversed so the seed is last.</returns>
         private static List<((Int32 Bx, Int32 By) Cell, Double DepthM)> Grow
             (
@@ -3637,9 +3830,11 @@ namespace HaulBuilder
             HashSet<(Int32 Bx, Int32 By)>? Already,
             Double MinimumRadiusM,
             Double FlowSlack,
-            Boolean CrossRidges
+            Boolean CrossRidges,
+            out Double BladeUpTransitM
             )
         {
+            BladeUpTransitM = 0.0;
             HashSet<(Int32 Bx, Int32 By)> Taken = new HashSet<(Int32 Bx, Int32 By)>();
             if (Already != null)
             {
@@ -3672,6 +3867,8 @@ namespace HaulBuilder
             Double OriginX = Seed.Bx + 0.5;
             Double OriginY = Seed.By + 0.5;
             Int32 LaneChanges = 0;
+            // Blade-up already accepted while this ribbon is growing. The cap reads it before the next lane.
+            Double BladeUpM = 0.0;
             // Still-high steps in a row. A finished cell clears the count,
             // so each leftover ridge is judged on its own.
             Int32 RidgeSteps = 0;
@@ -3873,6 +4070,7 @@ namespace HaulBuilder
             FitToQuota(Away, Remaining, BcyPerDepthM, QuotaBcy);
             // Upstream was collected away from the haul. Drive it back toward the seed.
             if (Sign < 0.0) Away.Reverse();
+            BladeUpTransitM = BladeUpM;
             return Away;
         }
 
@@ -3996,7 +4194,8 @@ namespace HaulBuilder
                     Already: null,
                     MinimumRadiusM,
                     FlowSlack,
-                    CrossRidges);
+                    CrossRidges,
+                    out _);
                 if (Ribbon.Count == 0)
                 {
                     Arrival = AdjacentFill(FromCut, FillLeft, Grid, Tried);
@@ -4034,7 +4233,8 @@ namespace HaulBuilder
                     Already: null,
                     MinimumRadiusM,
                     FlowSlack,
-                    CrossRidges);
+                    CrossRidges,
+                    out _);
             }
             return new List<((Int32 Bx, Int32 By) Cell, Double DepthM)>();
         }
@@ -4803,6 +5003,8 @@ namespace HaulBuilder
             if (InsideObstacle(Grid, Obstacles, Bx, By)) return;
             Double Have = Remaining[By, Bx];
             if (Have <= DEPTH_TOLERANCE_M) return;
+            // Under the grade band the cell is done, so the blade does not cut it.
+            if (GradeWork.Reject(By, Bx, Have)) return;
             Double DepthM = Math.Min(Have, PassDepthCap(Have, MaxDepthM));
             Double Bcy = DepthM * BcyPerDepthM;
             if (Bcy > LeftBcy)
@@ -4812,6 +5014,8 @@ namespace HaulBuilder
             }
             if (DepthM <= DEPTH_TOLERANCE_M) return;
             Remaining[By, Bx] = Have - DepthM;
+            // The sliver left inside the band is land-plane work, not the next hit.
+            GradeWork.DropFinished(Remaining, By, Bx);
             LeftBcy -= Bcy;
             Taken.Add((Bx, By));
             Output.Add(((Bx, By), DepthM));

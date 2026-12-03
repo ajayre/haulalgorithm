@@ -198,6 +198,12 @@ namespace HaulBuilder
                     continue;
                 }
 
+                // A cell inside the grade band is a miss. The land plane takes it later.
+                if (GradeWork.Reject(Entry.Key.By, Entry.Key.Bx, Entry.Value))
+                {
+                    continue;
+                }
+
                 (Double X, Double Y) At = Grid.CellCenterXy(Entry.Key.Bx, Entry.Key.By);
                 Double Cross = (At.X * -Uy) + (At.Y * Ux);
                 Int64 Bin = (Int64)Math.Round(Cross / LaneWidthM);
@@ -563,8 +569,11 @@ namespace HaulBuilder
                     Obstacles.EMPTY_OBSTACLES,
                     Ordered: true);
                 Built.RibbonOrder = true;
+                // One sweep is one piece. A split inside it is intra-piece, so the cap can omit the far run.
+                Built.MarkCutPieces(new List<Int32> { Built.CutCells.Count });
                 Built.Stage = HaulStage.Flow;
                 Built.SoilSource = RouteSoilSource.Cleanup;
+                BladeUpCap.NoteCutAssembly(Built, Grid, "cleanup sweep");
                 Built.CutHeadingDeg = Cut.HeadingDeg;
                 Passes.Add(Built);
             }
@@ -710,6 +719,12 @@ namespace HaulBuilder
             foreach (KeyValuePair<(Int32 Bx, Int32 By), Double> Entry in Left)
             {
                 if (!(Entry.Value > DEPTH_EPSILON_M))
+                {
+                    continue;
+                }
+
+                // Scraper-depth leftovers are not land-plane work. They stay unplanned.
+                if (GradeWork.BandIsOn && GradeWork.IsScraperWork(Entry.Key.By, Entry.Key.Bx, Entry.Value))
                 {
                     continue;
                 }

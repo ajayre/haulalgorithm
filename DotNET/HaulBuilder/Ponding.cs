@@ -26,10 +26,10 @@ namespace HaulBuilder
 
     /// <summary>
     /// Options for the optional ponding-aware post-routing stage.
-    /// The in-process analyser implements the fill-until-spill equivalent allowed
-    /// by PONDING-SPEC 7.1.  The documented WhiteBoxTools reference chain is
-    /// breach_depressions_least_cost(flat_increment=0.001m, fill=false), sink,
-    /// max_depth_in_watershed, then depth * cell-area volume integration.
+    /// The in-process analyser is always used. It implements the fill-until-spill
+    /// equivalent allowed by PONDING-SPEC 7.1: breach_depressions_least_cost
+    /// (flat_increment=0.001m, fill=false), sink, max_depth_in_watershed, then
+    /// depth * cell-area volume integration.
     /// </summary>
     public sealed class PondingOptions
     {
@@ -69,10 +69,6 @@ namespace HaulBuilder
         public Double Weight { get; set; }
         /// <summary>Gets or sets the maximum pass gap between optimisation checkpoints.</summary>
         public Int32? CheckpointInterval { get; set; }
-        /// <summary>Gets or sets the WhiteBoxTools executable or install directory.</summary>
-        public String? WhiteBoxToolsPath { get; set; }
-        /// <summary>Gets or sets the scratch directory for external ponding rasters.</summary>
-        public String? WhiteBoxToolsWorkDirectory { get; set; }
         /// <summary>Gets or sets the warning threshold for max pond depth in feet.</summary>
         public Double WarnDepthFt { get; set; }
         /// <summary>Gets or sets the warning threshold for trapped volume in BCY.</summary>
@@ -602,7 +598,7 @@ namespace HaulBuilder
                 Result.Warnings.Add("WARNING: no valid ponding outlets; optimization skipped.");
                 return Result;
             }
-            IPondingAnalyser Analyser = CreateAnalyser(Options);
+            IPondingAnalyser Analyser = CreateAnalyser();
             Routing.TransitionCostEvaluator Transition = new(
                 GradeReturn: true, DirectionAware: true,
                 UnloadedTravelSpeedMph, TurnSpeedMph, TurningCircleFt,
@@ -1163,19 +1159,12 @@ namespace HaulBuilder
                 && Candidate.MaxPondDepthM > Current.MaxPondDepthM + 1e-9;
         }
 
-        static private IPondingAnalyser CreateAnalyser(PondingOptions Options)
+        /// <summary>
+        /// Returns the in-process analyser. An external Whitebox executable is not called.
+        /// </summary>
+        /// <returns>The analyser that scores each checkpoint.</returns>
+        static private IPondingAnalyser CreateAnalyser()
         {
-            if (!String.IsNullOrWhiteSpace(Options.WhiteBoxToolsPath))
-            {
-                String PathValue = Options.WhiteBoxToolsPath!;
-                String Candidate = Directory.Exists(PathValue)
-                    ? Path.Combine(PathValue,
-                        OperatingSystem.IsWindows() ? "whitebox_tools.exe" : "whitebox_tools")
-                    : PathValue;
-                if (!File.Exists(Candidate))
-                    throw new InvalidOperationException(
-                        $"WhiteBoxTools executable was not found: {Candidate}");
-            }
             return new InProcessPondingAnalyser();
         }
 

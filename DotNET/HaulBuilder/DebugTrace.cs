@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -16,6 +17,63 @@ namespace HaulBuilder
     /// </summary>
     internal static class DebugTrace
     {
+        /// <summary>True while the run in progress asked for a trace file.</summary>
+        private static volatile Boolean Recording;
+
+        /// <summary>Notes collected for the machine-quantity section.</summary>
+        private static readonly List<String> Notes = new List<String>();
+
+        /// <summary>Keys already noted, so a hot reader records one line.</summary>
+        private static readonly ConcurrentDictionary<String, Byte> Noted =
+            new ConcurrentDictionary<String, Byte>();
+
+        /// <summary>Guards the note list.</summary>
+        private static readonly Object NoteGate = new Object();
+
+        /// <summary>
+        /// Starts or clears the machine-quantity notes for one run.
+        /// </summary>
+        /// <param name="Options">Options about to be planned.</param>
+        internal static void Begin
+            (
+            HaulBuilderOptions Options
+            )
+        {
+            lock (NoteGate)
+            {
+                Notes.Clear();
+                Noted.Clear();
+                Recording = (Options != null) && Options.EnableDebugTrace;
+            }
+        }
+
+        /// <summary>
+        /// Records one machine quantity the first time a site reads it.
+        /// </summary>
+        /// <param name="Key">Site name. Later reads with the same key are dropped.</param>
+        /// <param name="Line">The value the site used.</param>
+        internal static void NoteOnce
+            (
+            String Key,
+            String Line
+            )
+        {
+            if (!Recording)
+            {
+                return;
+            }
+
+            if (!Noted.TryAdd(Key, 0))
+            {
+                return;
+            }
+
+            lock (NoteGate)
+            {
+                Notes.Add(Line);
+            }
+        }
+
         /// <summary>
         /// Checks the trace path when the trace is on, and creates its folder.
         /// A run with the trace off does not need a path.
@@ -29,6 +87,7 @@ namespace HaulBuilder
             HaulBuilderOptions Options
             )
         {
+            Begin(Options);
             if ((Options == null) || !Options.EnableDebugTrace)
             {
                 return;
@@ -54,9 +113,10 @@ namespace HaulBuilder
         {
             String FullPath = ResolvePath(Options.DebugTracePath);
             StringBuilder Text = new StringBuilder();
-            WriteHeader(Text, FullPath, Failure, Elapsed);
+            WriteHeader(Text, FullPath, Failure, Elapsed, Options, Result);
             WriteLine(Text, 0, "Options");
-            WriteObject(Text, Options, 2);
+            WriteCatalogue(Text, Options);
+            WriteMachineQuantities(Text);
             WriteDecisions(Text, Result);
             WriteStats(Text, Options, Result);
             WriteHauls(Text, Options, Result);
@@ -117,30 +177,150 @@ namespace HaulBuilder
             return FullPath;
         }
 
-        /// <summary>Writes the title, outcome, clock, and file path.</summary>
+        /// <summary>Writes the title, the build identity, the input file, the outcome, and the clock.</summary>
         /// <param name="Text">Trace being built.</param>
         /// <param name="FullPath">Trace file path.</param>
         /// <param name="Failure">Exception that stopped the run, or null.</param>
         /// <param name="Elapsed">Wall-clock time of the run.</param>
+        /// <param name="Options">Options used for the run, including the AGD path.</param>
+        /// <param name="Result">Result that may already hold the plan fingerprint.</param>
         private static void WriteHeader
             (
             StringBuilder Text,
             String FullPath,
             Exception? Failure,
-            TimeSpan Elapsed
+            TimeSpan Elapsed,
+            HaulBuilderOptions Options,
+            HaulBuilderResult Result
             )
         {
             WriteLine(Text, 0, "Haul Builder debug trace");
+            WriteLine(Text, 0, "Build commit: " + PlanFingerprint.BuildCommit);
+            WriteLine(Text, 0, "AGD file: " + AgdFullPath(Options.AgdPath));
+            WriteLine(Text, 0, "AGD SHA-256: " + AgdSha256(Options.AgdPath));
             WriteLine(Text, 0, "Status: " + ((Failure == null) ? "completed" : "failed"));
             WriteLine(Text, 0, "Written: " + DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + " UTC");
             WriteLine(Text, 0, "Wall clock: " + Elapsed.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture) + " s");
             WriteLine(Text, 0, "Trace file: " + FullPath);
+            if (!String.IsNullOrEmpty(Result.PlanFingerprint))
+            {
+                WriteLine(Text, 0, "Plan fingerprint: " + Result.PlanFingerprint);
+            }
+
             if (Failure != null)
             {
                 WriteLine(Text, 0, "Failure: " + Failure.GetType().Name + ": " + Failure.Message);
             }
 
+            WriteProfileSources(Text, Options);
             Text.AppendLine();
+        }
+
+        /// <summary>
+        /// Writes which profile options came from the preset and which the caller set.
+        /// Absent when the preset was not applied.
+        /// </summary>
+        /// <param name="Text">Trace being built.</param>
+        /// <param name="Options">Options the run read, after the preset.</param>
+        private static void WriteProfileSources
+            (
+            StringBuilder Text,
+            HaulBuilderOptions Options
+            )
+        {
+            ProfileSources? Sources = Options.ProfileSources;
+            if (Sources == null)
+            {
+                return;
+            }
+
+            WriteLine(Text, 0, "Plan profile: " + Options.PlanProfile);
+            WriteLine(Text, 0, "Grade tolerance: " + FormatNumber(Options.GradeToleranceMm) + " mm (" + ProfileSources.Word(Sources.GradeToleranceFromProfile) + ")");
+            WriteLine(Text, 0, "Min trip load: " + FormatNumber(Options.MinTripLoadPct * 100.0) + "% (" + ProfileSources.Word(Sources.MinTripLoadFromProfile) + ")");
+            WriteLine(Text, 0, "Residue sweep: " + YesNo(Options.ResidueSweep) + " (" + ProfileSources.Word(Sources.ResidueSweepFromProfile) + ")");
+            WriteLine(Text, 0, "Max blade-up transit: " + FormatNumber(Options.MaxBladeUpTransitM) + " m (" + ProfileSources.Word(Sources.MaxBladeUpFromProfile) + ")");
+            // The same hop the lifecycle drives. Printed beside the cap so a short cap is visible.
+            Double TurnaroundM = GuidancePlanner.MinimumTurnaroundM(Options);
+            WriteLine(Text, 0, "Minimum turnaround: " + FormatNumber(TurnaroundM) + " m");
+            if ((Options.MaxBladeUpTransitM > 0.0) && (Options.MaxBladeUpTransitM < TurnaroundM))
+            {
+                WriteLine(Text, 0, "Turnarounds inside one cut piece cannot be refused at this cap, so gaps over the cap are expected.");
+            }
+            WriteLine(Text, 0, "Entry lineup: " + FormatNumber(LineupLengths.EntryFeet(Options)) + " ft (" + LineupLengths.EntrySource(Options) + ")");
+            WriteLine(Text, 0, "Exit straight: " + FormatNumber(LineupLengths.ExitFeet(Options)) + " ft (" + LineupLengths.ExitSource(Options) + ")");
+            WriteLine(Text, 0, "Allow leave field: " + YesNo(Options.AllowLeaveField) + " (" + ProfileSources.Word(Sources.AllowLeaveFromProfile) + ")");
+        }
+
+        /// <summary>Full path of the AGD, or the original text when it cannot be resolved.</summary>
+        /// <param name="PathText">Path from the options.</param>
+        /// <returns>The path to print.</returns>
+        private static String AgdFullPath
+            (
+            String? PathText
+            )
+        {
+            if (String.IsNullOrWhiteSpace(PathText))
+            {
+                return "not set";
+            }
+
+            try
+            {
+                return Path.GetFullPath(PathText);
+            }
+            catch (Exception Ex) when (Ex is ArgumentException || Ex is NotSupportedException || Ex is PathTooLongException)
+            {
+                return PathText;
+            }
+        }
+
+        /// <summary>SHA-256 of the AGD bytes, or a short reason when the file cannot be hashed.</summary>
+        /// <param name="PathText">Path from the options.</param>
+        /// <returns>Lower-case hex, or an explanation.</returns>
+        private static String AgdSha256
+            (
+            String? PathText
+            )
+        {
+            if (String.IsNullOrWhiteSpace(PathText) || !File.Exists(PathText))
+            {
+                return "not available";
+            }
+
+            try
+            {
+                return PlanFingerprint.HashFile(PathText);
+            }
+            catch (Exception Ex) when (Ex is IOException || Ex is UnauthorizedAccessException)
+            {
+                return "not available";
+            }
+        }
+
+        /// <summary>Writes the machine quantities the scrap-trip and geometry sites actually used.</summary>
+        /// <param name="Text">Trace being built.</param>
+        private static void WriteMachineQuantities
+            (
+            StringBuilder Text
+            )
+        {
+            List<String> Copy;
+            lock (NoteGate)
+            {
+                if (Notes.Count == 0)
+                {
+                    return;
+                }
+
+                Copy = new List<String>(Notes);
+            }
+
+            Text.AppendLine();
+            WriteLine(Text, 0, "Machine quantities");
+            for (Int32 Index = 0; Index < Copy.Count; Index += 1)
+            {
+                WriteLine(Text, 2, Copy[Index]);
+            }
         }
 
         /// <summary>Writes every message the run recorded, in order.</summary>
@@ -231,10 +411,79 @@ namespace HaulBuilder
             WriteLine(Text, 2, "Failed routes: " + Result.FailedRouteCount.ToString(CultureInfo.InvariantCulture));
             WriteLine(Text, 2, "Repacked routes: " + Result.RepackedRouteCount.ToString(CultureInfo.InvariantCulture));
             WriteLine(Text, 2, "Guidance points: " + (Result.GuidancePoints == null ? "0" : Result.GuidancePoints.Count.ToString(CultureInfo.InvariantCulture)));
+            WriteLine(Text, 2, "unrecorded_cut_bcy: " + FormatNumber(Result.UnrecordedCutBcy) + " BCY");
+            WriteLine(Text, 2, "guided_cut_bcy: " + FormatNumber(Result.GuidedCutBcy) + " BCY");
+            Double GuidedPerHour = (Metrics != null) && (Metrics.DeterministicHours > 0.0)
+                ? Result.GuidedCutBcy / Metrics.DeterministicHours
+                : 0.0;
+            WriteLine(Text, 2, "guided_cut_bcy_per_det_hour: " + FormatNumber(GuidedPerHour) + " BCY/h");
+            if (Options.MaxBladeUpTransitM > 0.0)
+            {
+                WriteLine(Text, 2, String.Format(
+                    CultureInfo.InvariantCulture,
+                    "Gaps over cap: {0}, longest {1} m",
+                    Result.BladeUpGapsOverCap.ToString(CultureInfo.InvariantCulture),
+                    FormatNumber(Result.BladeUpMaxM)));
+            }
             WriteLine(Text, 2, "Manual assists: " + (Result.LifecycleGuidance == null ? "not built" : Result.LifecycleGuidance.ManualAssistCount.ToString(CultureInfo.InvariantCulture)));
             WriteGuidanceTime(Text, Result);
             WriteDiesel(Text, Result);
+            WriteSurface(Text, Result);
             WriteIssues(Text, Result);
+        }
+
+        /// <summary>Writes the plan fingerprint and the end-surface deviation when they were built.</summary>
+        /// <param name="Text">Trace being built.</param>
+        /// <param name="Result">Result that may hold the report.</param>
+        private static void WriteSurface
+            (
+            StringBuilder Text,
+            HaulBuilderResult Result
+            )
+        {
+            if (String.IsNullOrEmpty(Result.PlanFingerprint))
+            {
+                WriteLine(Text, 2, "Plan fingerprint: not built");
+            }
+            else
+            {
+                WriteLine(Text, 2, "Plan fingerprint: " + Result.PlanFingerprint);
+            }
+
+            EndSurfaceReport? Surface = Result.EndSurface;
+            if (Surface == null)
+            {
+                WriteLine(Text, 2, "End surface: not built");
+                return;
+            }
+
+            WriteLine(Text, 2, "End surface cells: " + Surface.ValidCells.ToString(CultureInfo.InvariantCulture));
+            WriteLine(Text, 2, "RMS deviation: " + FormatNumber(Surface.RmsDeviationMm) + " mm");
+            WriteLine(Text, 2, "Max absolute deviation: " + FormatNumber(Surface.MaxAbsDeviationMm) + " mm");
+            WriteLine(Text, 2, "Roughness: " + FormatNumber(Surface.RoughnessMm) + " mm");
+            WriteLine(Text, 2, "Cells beyond tolerance: " + Surface.CellsBeyondTolerance.ToString(CultureInfo.InvariantCulture));
+            WriteLine(Text, 2, "Cells beyond 25 mm: " + Surface.CellsBeyond25Mm.ToString(CultureInfo.InvariantCulture));
+            WriteLine(Text, 2, "Cells beyond 61 mm: " + Surface.CellsBeyond61Mm.ToString(CultureInfo.InvariantCulture));
+            WriteLine(Text, 2, "Residue beyond tolerance: " + FormatNumber(Surface.ResidueBeyondToleranceBcy) + " BCY, " + Surface.ResidueBeyondToleranceCells.ToString(CultureInfo.InvariantCulture) + " cells");
+            WriteLine(Text, 2, "Residue cut: " + FormatNumber(Surface.ResidueCutBcy) + " BCY");
+            WriteLine(Text, 2, "Residue fill: " + FormatNumber(Surface.ResidueFillBcy) + " BCY");
+            WriteLine(Text, 2, "Land plane: " + FormatNumber(Surface.LandPlaneBcy) + " BCY, " + Surface.LandPlaneCells.ToString(CultureInfo.InvariantCulture) + " cells");
+            WriteLine(Text, 2, "Land plane cut: " + FormatNumber(Surface.LandPlaneCutBcy) + " BCY");
+            WriteLine(Text, 2, "Land plane fill: " + FormatNumber(Surface.LandPlaneFillBcy) + " BCY");
+            WriteLine(Text, 2, "Land plane max deviation: " + FormatNumber(Surface.LandPlaneMaxDeviationMm) + " mm");
+            WriteLine(Text, 2, "Residue max deviation: " + FormatNumber(Surface.ResidueMaxDeviationMm) + " mm");
+            WriteLine(Text, 2, "Status scraper-done: " + Surface.StatusScraperDone.ToString(CultureInfo.InvariantCulture));
+            WriteLine(Text, 2, "Status land plane: " + Surface.StatusLandPlane.ToString(CultureInfo.InvariantCulture));
+            WriteLine(Text, 2, "Status residue not planned: " + Surface.StatusResidue.ToString(CultureInfo.InvariantCulture));
+            WriteLine(Text, 2, "Status road: " + Surface.StatusRoad.ToString(CultureInfo.InvariantCulture));
+            if (Result.LeaveField != null)
+            {
+                WriteLine(Text, 2, Result.LeaveField.Format());
+            }
+            WriteLine(Text, 2, "Cut: " + FormatNumber(Surface.CutBcy) + " BCY");
+            WriteLine(Text, 2, "Dumped: " + FormatNumber(Surface.DumpedBcy) + " BCY");
+            WriteLine(Text, 2, "Mean load: " + FormatNumber(Surface.MeanLoadPercent) + " %");
+            WriteLine(Text, 2, "Hauls with cut and no dump: " + Surface.HaulsWithCutAndNoDump.ToString(CultureInfo.InvariantCulture));
         }
 
         /// <summary>Writes guidance distance and phase time when guidance was timed.</summary>
@@ -256,8 +505,9 @@ namespace HaulBuilder
             WriteLine(Text, 2, "Guidance distance: " + FormatNumber(Timing.DistanceM) + " m (loaded " + FormatNumber(Timing.LoadedDistanceM) + " m, unloaded " + FormatNumber(Timing.UnloadedDistanceM) + " m)");
             WriteLine(Text, 2, "Guidance time: " + FormatNumber(Timing.TotalSeconds / 3600.0) + " h");
             WriteLine(Text, 2, "Curvature-limited distance: " + FormatNumber(Timing.CurvatureLimitedDistanceM) + " m");
-            WriteLine(Text, 2, "Minimum curve radius: " + FormatNumber(Timing.MinimumObservedCurveRadiusM) + " m");
-            WriteLine(Text, 2, "Curves tighter than the tractor: " + Timing.BelowMinimumRadiusVertexCount.ToString(CultureInfo.InvariantCulture));
+            // The same window the drivability check uses. The timing chord radius is not this number.
+            WriteLine(Text, 2, "Minimum curve radius: " + FormatNumber(Result.WindowMinimumRadiusM) + " m");
+            WriteLine(Text, 2, "Curves tighter than the tractor: " + CountOf(Result.DrivabilityIssues));
             foreach (KeyValuePair<LifecyclePlanner.Phase, Double> Phase in Timing.PhaseSeconds)
             {
                 Timing.PhaseDistanceM.TryGetValue(Phase.Key, out Double DistanceM);
@@ -313,6 +563,15 @@ namespace HaulBuilder
                 foreach (RouteSoilIssue Issue in Result.TinyLoadIssues)
                 {
                     WriteLine(Text, 4, "Haul " + Issue.RouteNumber.ToString(CultureInfo.InvariantCulture) + " " + Issue.Stage + " cut " + FormatNumber(Issue.CutBcy) + " BCY");
+                }
+            }
+
+            WriteLine(Text, 2, "Cycle violations: " + CountOf(Result.CycleViolations));
+            if (Result.CycleViolations != null)
+            {
+                foreach (CycleViolation Violation in Result.CycleViolations)
+                {
+                    WriteLine(Text, 4, Violation.Warning);
                 }
             }
 
@@ -373,6 +632,79 @@ namespace HaulBuilder
         /// <param name="Text">Trace being built.</param>
         /// <param name="Value">Options object, road, or pad.</param>
         /// <param name="Indent">Spaces before each line.</param>
+        /// <summary>
+        /// Writes the options in catalogue order, with a heading for each group.
+        /// </summary>
+        /// <param name="Text">Trace being built.</param>
+        /// <param name="Options">Options of the run.</param>
+        private static void WriteCatalogue
+            (
+            StringBuilder Text,
+            HaulBuilderOptions Options
+            )
+        {
+            SettingGroup? Last = null;
+            foreach (SettingCatalogueEntry Entry in SettingCatalogue.Entries)
+            {
+                if (Last != Entry.Group)
+                {
+                    WriteLine(Text, 2, GroupHeading(Entry.Group));
+                    Last = Entry.Group;
+                }
+
+                Object? Owner = Options;
+                String Name = Entry.Name;
+                Int32 Dot = Name.IndexOf('.');
+                if (Dot > 0)
+                {
+                    // Nested groups are properties of the options, not of the catalogue name.
+                    String ContainerName = Name.Substring(0, Dot);
+                    PropertyInfo? Container = typeof(HaulBuilderOptions).GetProperty(ContainerName);
+                    Owner = Container?.GetValue(Options);
+                    Name = Name.Substring(Dot + 1);
+                }
+
+                if (Owner == null)
+                {
+                    WriteLine(Text, 4, SplitWords(Name) + ": not set");
+                    continue;
+                }
+
+                PropertyInfo? Property = Owner.GetType().GetProperty(Name);
+                if (Property == null)
+                {
+                    WriteLine(Text, 4, SplitWords(Name) + ": not set");
+                    continue;
+                }
+
+                WriteProperty(Text, Owner, Property, 4);
+            }
+        }
+
+        /// <summary>Heading printed before a catalogue group.</summary>
+        /// <param name="Group">Group whose settings follow.</param>
+        /// <returns>The heading text.</returns>
+        private static String GroupHeading
+            (
+            SettingGroup Group
+            )
+        {
+            return Group switch
+            {
+                SettingGroup.Plan => "Plan",
+                SettingGroup.Field => "Field",
+                SettingGroup.Machine => "Machine",
+                SettingGroup.Diesel => "Diesel",
+                SettingGroup.AdvancedOptimisation => "Advanced optimisation",
+                SettingGroup.RoadsAndPads => "Roads and pads",
+                SettingGroup.OutputAndImages => "Output and images",
+                SettingGroup.Debug => "Debug",
+                SettingGroup.Pivot => "Pivot",
+                SettingGroup.Ponding => "Ponding",
+                _ => Group.ToString() ?? String.Empty,
+            };
+        }
+
         private static void WriteObject
             (
             StringBuilder Text,
@@ -599,6 +931,7 @@ namespace HaulBuilder
 
             // These two store a fraction of the bowl. 0.15 is 15 percent, not 0.15 percent.
             if (String.Equals(Name, "MinTripLoadPct", StringComparison.Ordinal)
+                || String.Equals(Name, "PackingMinLoadPct", StringComparison.Ordinal)
                 || String.Equals(Name, "RoadMinTripLoadPct", StringComparison.Ordinal))
             {
                 return (SplitWords(Name.Substring(0, Name.Length - 3)), "%", 100.0);

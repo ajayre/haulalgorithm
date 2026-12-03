@@ -132,7 +132,7 @@ namespace HaulBuilder
 
         /// <summary>
         /// Selects the shortest sampled Dubins connector wholly inside the raw field.
-        /// When <see cref="GuidanceOptions.LeaveFieldAllowed"/> is set, the shortest
+        /// When <see cref="LeaveField.Allowed"/> is set, the shortest
         /// word is kept even if it leaves the field.
         /// </summary>
         /// <param name="Start">Start pose.</param>
@@ -155,14 +155,14 @@ namespace HaulBuilder
             if (Field == null) throw new ArgumentNullException(nameof(Field));
 
             // A lineup may start outside only when this run is allowed to leave.
-            if (!GuidanceOptions.LeaveFieldAllowed
+            if (!LeaveField.Allowed
                 && (!Field.ContainsWorldXy(Start.X, Start.Y) || !Field.ContainsWorldXy(End.X, End.Y)))
             {
                 return new Result(false, String.Empty, new List<(Double X, Double Y)>(), 0.0,
                     "Connector endpoint is outside the raw field.");
             }
 
-            Boolean Leave = GuidanceOptions.LeaveFieldAllowed;
+            Boolean Leave = LeaveField.Allowed;
             List<Candidate> Candidates = BuildCandidates(Start, End, MinimumRadiusM)
                 .OrderBy(Candidate => Candidate.LengthM)
                 .ThenBy(Candidate => Candidate.Word, StringComparer.Ordinal)

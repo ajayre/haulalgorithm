@@ -91,7 +91,7 @@ namespace HaulBuilder.Tests
             ConnectorPlanner.Pose End =
                 new ConnectorPlanner.Pose(17.5, 2.5, 270.0);
 
-            using (GuidanceOptions.PushAllowLeaveField(true))
+            using (LeaveField.Push(true))
             {
                 ConnectorPlanner.Result Result = ConnectorPlanner.Connect(
                     Start, End, 5.0, SAMPLE_SPACING_M, Grid);

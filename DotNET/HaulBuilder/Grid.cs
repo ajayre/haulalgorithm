@@ -1178,6 +1178,103 @@ namespace HaulBuilder
 
             return this.Valid[By, Bx];
         }
+
+        /// <summary>
+        /// Distance from a world point to the nearest valid cell, in metres.
+        /// Zero when the point is already inside the mask. The side is empty at zero.
+        /// A straddling sample is the caller's concern; this method only measures the point.
+        /// </summary>
+        /// <param name="X">Easting in metres.</param>
+        /// <param name="Y">Northing in metres. Increasing Y is north.</param>
+        /// <param name="Side">North, east, south, or west of the nearest cell edge. Empty when the distance is zero.</param>
+        /// <returns>Metres outside the mask.</returns>
+        public Double MetresOutside
+            (
+            Double X,
+            Double Y,
+            out String Side
+            )
+        {
+            Side = String.Empty;
+            if (ContainsWorldXy(X, Y))
+            {
+                return 0.0;
+            }
+
+            Int32 Width = this.Width;
+            Int32 Height = this.Height;
+            if ((Width <= 0) || (Height <= 0) || !(this.GridSizeM > 0.0))
+            {
+                return 0.0;
+            }
+
+            // Rings are centred on the bin that contains the point, even when that bin is off the array.
+            Int32 SeedBx = (Int32)Math.Floor((X - this.MinX) / this.GridSizeM);
+            Int32 SeedBy = (Int32)Math.Floor((Y - this.MinY) / this.GridSizeM);
+            Double Best = Double.PositiveInfinity;
+            Double BestDx = 0.0;
+            Double BestDy = 0.0;
+            Int32 MaxRing = Math.Max(Width, Height) + Math.Max(Math.Abs(SeedBx), Math.Abs(SeedBy)) + 2;
+            for (Int32 Ring = 0; Ring <= MaxRing; Ring += 1)
+            {
+                Int32 Y0 = SeedBy - Ring;
+                Int32 Y1 = SeedBy + Ring;
+                Int32 X0 = SeedBx - Ring;
+                Int32 X1 = SeedBx + Ring;
+                for (Int32 By = Y0; By <= Y1; By += 1)
+                {
+                    for (Int32 Bx = X0; Bx <= X1; Bx += 1)
+                    {
+                        // The open interior of this ring was searched on an earlier pass.
+                        if ((Ring > 0) && (By > Y0) && (By < Y1) && (Bx > X0) && (Bx < X1))
+                        {
+                            continue;
+                        }
+
+                        if ((Bx < 0) || (By < 0) || (Bx >= Width) || (By >= Height) || !this.Valid[By, Bx])
+                        {
+                            continue;
+                        }
+
+                        Double CellX0 = this.MinX + (Bx * this.GridSizeM);
+                        Double CellY0 = this.MinY + (By * this.GridSizeM);
+                        Double NearX = Math.Clamp(X, CellX0, CellX0 + this.GridSizeM);
+                        Double NearY = Math.Clamp(Y, CellY0, CellY0 + this.GridSizeM);
+                        Double Dx = X - NearX;
+                        Double Dy = Y - NearY;
+                        Double Distance = Math.Sqrt((Dx * Dx) + (Dy * Dy));
+                        if (Distance < Best)
+                        {
+                            Best = Distance;
+                            BestDx = Dx;
+                            BestDy = Dy;
+                        }
+                    }
+                }
+
+                // Nothing beyond this ring can be closer than the ring width.
+                if (Best <= (Ring * this.GridSizeM))
+                {
+                    break;
+                }
+            }
+
+            if (Double.IsPositiveInfinity(Best) || !(Best > 0.0))
+            {
+                return 0.0;
+            }
+
+            if (Math.Abs(BestDx) >= Math.Abs(BestDy))
+            {
+                Side = BestDx >= 0.0 ? "east" : "west";
+            }
+            else
+            {
+                Side = BestDy >= 0.0 ? "north" : "south";
+            }
+
+            return Best;
+        }
     }
 
     /// <summary>

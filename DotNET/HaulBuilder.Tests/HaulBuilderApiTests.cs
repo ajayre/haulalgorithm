@@ -24,9 +24,8 @@ namespace HaulBuilder.Tests
             {
                 nameof(HaulBuilderOptions.AccelerationTimeS),
                 nameof(HaulBuilderOptions.AgdPath),
+                nameof(HaulBuilderOptions.AllowLeaveField),
                 nameof(HaulBuilderOptions.AnimationMode),
-                nameof(HaulBuilderOptions.AnimationPixelsPerCell),
-                nameof(HaulBuilderOptions.AnimationStride),
                 nameof(HaulBuilderOptions.BladeShapingHoursPerFt),
                 nameof(HaulBuilderOptions.BladeShapingHoursPerPad),
                 nameof(HaulBuilderOptions.BladeWidthMm),
@@ -36,37 +35,39 @@ namespace HaulBuilder.Tests
                 nameof(HaulBuilderOptions.DecelerationTimeS),
                 nameof(HaulBuilderOptions.Diesel),
                 nameof(HaulBuilderOptions.EnableDebugTrace),
-                nameof(HaulBuilderOptions.EnableMinimumWorkLength),
                 nameof(HaulBuilderOptions.EnablePivot),
                 nameof(HaulBuilderOptions.EquipmentLengthFt),
                 nameof(HaulBuilderOptions.EquipmentWidthFt),
                 nameof(HaulBuilderOptions.ExcludePolygonSpecs),
                 nameof(HaulBuilderOptions.FieldEfficiency),
                 nameof(HaulBuilderOptions.FillSpeedMph),
-                nameof(HaulBuilderOptions.FlowArrowStrideCells),
                 nameof(HaulBuilderOptions.GradeSpeedMph),
+                nameof(HaulBuilderOptions.GradeToleranceMm),
                 nameof(HaulBuilderOptions.GridSizeFt),
-                nameof(HaulBuilderOptions.Guidance),
                 nameof(HaulBuilderOptions.IncludeAnimationFrames),
                 nameof(HaulBuilderOptions.IncludeAnimationGif),
                 nameof(HaulBuilderOptions.IncludeCutFillPairCsv),
                 nameof(HaulBuilderOptions.IncludeCutFillPairPng),
                 nameof(HaulBuilderOptions.IncludeGuidanceCsv),
                 nameof(HaulBuilderOptions.IncludeGuidancePng),
+                nameof(HaulBuilderOptions.EntryLineupFt),
+                nameof(HaulBuilderOptions.ExitStraightFt),
                 nameof(HaulBuilderOptions.IncludePivotAnimationFrames),
                 nameof(HaulBuilderOptions.IncludePivotAnimationGif),
                 nameof(HaulBuilderOptions.LoadedTravelSpeedMph),
+                nameof(HaulBuilderOptions.MaxBladeUpTransitM),
                 nameof(HaulBuilderOptions.MaxDepthMm),
                 nameof(HaulBuilderOptions.MinimumTurningDiameterFt),
                 nameof(HaulBuilderOptions.MinimumWorkLengthFt),
+                nameof(HaulBuilderOptions.MinTripLoadPct),
                 nameof(HaulBuilderOptions.Optimization),
                 nameof(HaulBuilderOptions.PadClearanceFt),
                 nameof(HaulBuilderOptions.PadDesignTurnRadiusFt),
                 nameof(HaulBuilderOptions.PadExclusionRadiusFt),
                 nameof(HaulBuilderOptions.PadSideSlope),
                 nameof(HaulBuilderOptions.PadSlopeAwayPct),
-                nameof(HaulBuilderOptions.PixelsPerCell),
                 nameof(HaulBuilderOptions.Ponding),
+                nameof(HaulBuilderOptions.PredictedSurfaceAgdPath),
                 nameof(HaulBuilderOptions.PivotAnimationStride),
                 nameof(HaulBuilderOptions.PivotCenter),
                 nameof(HaulBuilderOptions.PivotClearanceFt),
@@ -74,11 +75,12 @@ namespace HaulBuilder.Tests
                 nameof(HaulBuilderOptions.PivotMoveCost),
                 nameof(HaulBuilderOptions.PivotPixelsPerCell),
                 nameof(HaulBuilderOptions.PivotWheelbaseFt),
+                nameof(HaulBuilderOptions.PlanProfile),
                 nameof(HaulBuilderOptions.RandomRouteImageCount),
                 nameof(HaulBuilderOptions.RouteGuidanceImageCount),
                 nameof(HaulBuilderOptions.RandomRouteTripletCount),
-                nameof(HaulBuilderOptions.RandomSeed),
                 nameof(HaulBuilderOptions.ReserveMaxDepthFt),
+                nameof(HaulBuilderOptions.ResidueSweep),
                 nameof(HaulBuilderOptions.RoadBladeMoveMaxFt),
                 nameof(HaulBuilderOptions.RoadCrossSlopePct),
                 nameof(HaulBuilderOptions.RoadHeightFt),
@@ -95,9 +97,7 @@ namespace HaulBuilder.Tests
                 nameof(HaulBuilderOptions.ToleranceMm),
                 nameof(HaulBuilderOptions.TurnSpeedMph),
                 nameof(HaulBuilderOptions.UnloadedTravelSpeedMph),
-                nameof(HaulBuilderOptions.WaypointTurnThresholdDeg),
                 nameof(HaulBuilderOptions.WellPads),
-                nameof(HaulBuilderOptions.ZoneCount),
             };
 
             Assert.Equal(
@@ -106,28 +106,26 @@ namespace HaulBuilder.Tests
         }
 
         /// <summary>
-        /// Verifies Dubins guidance defaults are the measured rules.
+        /// Verifies the fixed Dubins rules are the measured defaults.
         /// </summary>
         [Fact]
-        public void GuidanceOptionsMatchTheMeasuredRules
+        public void FixedGuidanceRulesMatchTheMeasuredDefaults
             (
             )
         {
-            GuidanceOptions Rules = new GuidanceOptions();
-            Assert.Equal(4.0, Rules.ShortJointRadii);
-            Assert.Equal(0.02, Rules.ConnectorTieFraction);
-            Assert.Equal(0.5, Rules.ConnectorTieRadii);
-            Assert.Equal(30.0, Rules.SteerHeadingDeg);
-            Assert.Equal(3, Rules.MaxCorrectingLines);
-            Assert.Equal(10.0, Rules.LeftoverRatio);
-            Assert.Equal(2.0, Rules.MergeRouteRadii);
-            Assert.Equal(1.0, Rules.EndFragmentSpanRadii);
-            Assert.Equal(4.0, Rules.EndFragmentGapRadii);
-            Assert.Equal(0.5, Rules.NearEmptyRadii);
-            Assert.Equal(0.01, Rules.NearEmptyBowlFraction);
-            Assert.Equal(TripGuidance.TURN_SPEED_MPH, Rules.ArcSpeedMph);
-            Assert.Equal(Constants.DEFAULT_FILL_SPEED_MPH, Rules.GradeLaneSpeedMph);
-            Assert.False(Rules.AllowLeaveField);
+            Assert.Equal(4.0, HaulSettingConstants.ShortJointRadii);
+            Assert.Equal(0.02, HaulSettingConstants.ConnectorTieFraction);
+            Assert.Equal(0.5, HaulSettingConstants.ConnectorTieRadii);
+            Assert.Equal(30.0, HaulSettingConstants.SteerHeadingDeg);
+            Assert.Equal(3, HaulSettingConstants.MaxCorrectingLines);
+            Assert.Equal(10.0, HaulSettingConstants.LeftoverRatio);
+            Assert.Equal(2.0, HaulSettingConstants.MergeRouteRadii);
+            Assert.Equal(1.0, HaulSettingConstants.EndFragmentSpanRadii);
+            Assert.Equal(4.0, HaulSettingConstants.EndFragmentGapRadii);
+            Assert.Equal(0.5, HaulSettingConstants.NearEmptyRadii);
+            Assert.Equal(0.01, HaulSettingConstants.NearEmptyBowlFraction);
+            // Arc and grade-lane speeds are the user's turn and fill speeds.
+            Assert.False(new HaulBuilderOptions().AllowLeaveField);
         }
 
         /// <summary>
@@ -141,29 +139,14 @@ namespace HaulBuilder.Tests
         {
             String[] Expected =
             {
-                nameof(HaulOptimizationOptions.CycleChainCandidatesPerRoute),
-                nameof(HaulOptimizationOptions.CycleChainMinimumImprovementSeconds),
-                nameof(HaulOptimizationOptions.CycleChainRounds),
-                nameof(HaulOptimizationOptions.EnableCycleChainOptimization),
                 nameof(HaulOptimizationOptions.EnableEarlyFullStripBanding),
-                nameof(HaulOptimizationOptions.EnableMultiRouteExchange),
-                nameof(HaulOptimizationOptions.EnableRouteConsolidation),
-                nameof(HaulOptimizationOptions.MultiRouteExchangeGroupSize),
-                nameof(HaulOptimizationOptions.MultiRouteExchangeMaximumGroups),
-                nameof(HaulOptimizationOptions.MultiRouteExchangeMinimumImprovementM),
-                nameof(HaulOptimizationOptions.MultiRouteExchangeRounds),
                 nameof(HaulOptimizationOptions.OptimizeRouteOrderByDistance),
-                nameof(HaulOptimizationOptions.PairRefinementRounds),
-                nameof(HaulOptimizationOptions.ClusterModeAverageWindow),
                 nameof(HaulOptimizationOptions.ClusterModeLoadFraction),
-                nameof(HaulOptimizationOptions.MinTripLoadPct),
+                nameof(HaulOptimizationOptions.PackingMinLoadPct),
                 nameof(HaulOptimizationOptions.MultiPassReachFt),
                 nameof(HaulOptimizationOptions.BulkMaxDepthPerPassFt),
                 nameof(HaulOptimizationOptions.MaxFragmentsPerTrip),
                 nameof(HaulOptimizationOptions.MaxCleanupSweeps),
-                nameof(HaulOptimizationOptions.LandPlaneMaxMoveMm),
-                nameof(HaulOptimizationOptions.RouteConsolidationGroupSize),
-                nameof(HaulOptimizationOptions.RouteConsolidationMaximumCycles),
                 nameof(HaulOptimizationOptions.RouteReorderWindow),
             };
 
@@ -200,8 +183,6 @@ namespace HaulBuilder.Tests
                 nameof(PondingOptions.WarnDepthFt),
                 nameof(PondingOptions.WarnVolumeBcy),
                 nameof(PondingOptions.Weight),
-                nameof(PondingOptions.WhiteBoxToolsPath),
-                nameof(PondingOptions.WhiteBoxToolsWorkDirectory),
             };
             PondingOptions Options = new PondingOptions();
 
@@ -331,8 +312,7 @@ namespace HaulBuilder.Tests
             HaulBuilderOptions Copy = Source.Clone();
             AssertOptionsEqual(Source, Copy);
             Assert.NotSame(Source.Optimization, Copy.Optimization);
-            Assert.NotSame(Source.Guidance, Copy.Guidance);
-            Assert.NotSame(Source.Ponding, Copy.Ponding);
+                        Assert.NotSame(Source.Ponding, Copy.Ponding);
             Assert.NotSame(Source.Diesel, Copy.Diesel);
             Assert.NotSame(Source.ExcludePolygonSpecs, Copy.ExcludePolygonSpecs);
             Assert.NotSame(Source.Ponding.OutletSpecs, Copy.Ponding.OutletSpecs);

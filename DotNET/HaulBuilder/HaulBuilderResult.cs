@@ -19,6 +19,7 @@ namespace HaulBuilder
             Unroutable = new List<UnroutableWork>();
             FinishingCells = new List<FinishingCell>();
             DrivabilityIssues = new List<DrivabilityIssue>();
+            CycleViolations = new List<CycleViolation>();
             ZoneSteps = new List<ZoneStep>();
             CutFillPairs = new List<CutFillPair>();
             GuidancePoints = new List<GuidancePoint>();
@@ -77,6 +78,91 @@ namespace HaulBuilder
         public List<DrivabilityIssue> DrivabilityIssues { get; set; }
 
         /// <summary>
+        /// Gets or sets how many repaired connectors leave the field, and how many
+        /// drivability warnings would return if those curves were refused.
+        /// Null when the run did not measure them.
+        /// </summary>
+        internal LeaveFieldMeasure.Report? LeaveField { get; set; }
+
+        /// <summary>
+        /// Gets or sets hauls that are not one load, haul, dump, and return,
+        /// or whose cut volume misses the dumped volume. Designer warns from these.
+        /// </summary>
+        public List<CycleViolation> CycleViolations { get; set; }
+
+        /// <summary>
+        /// Gets or sets how many hauls the publish floor left unpublished.
+        /// Zero when the floor is off.
+        /// </summary>
+        public Int32 UnpublishedHaulCount { get; set; }
+
+        /// <summary>
+        /// Gets or sets the load those unpublished hauls were carrying, in bank cubic yards.
+        /// </summary>
+        public Double UnpublishedLoadBcy { get; set; }
+
+        /// <summary>
+        /// Gets or sets how many hauls the residue sweep published.
+        /// Zero when the sweep is off.
+        /// </summary>
+        public Int32 ResidueSweepHaulCount { get; set; }
+
+        /// <summary>
+        /// Gets or sets the load those sweep hauls carry, in bank cubic yards.
+        /// </summary>
+        public Double ResidueSweepBcy { get; set; }
+
+        /// <summary>
+        /// Gets or sets blade-up driven between cut pieces, summed over the published hauls, in metres.
+        /// </summary>
+        public Double BladeUpTotalM { get; set; }
+
+        /// <summary>
+        /// Gets or sets the longest single blade-up hop between two consecutive cut pieces, in metres.
+        /// A haul with several hops can total more than this. The cap is compared with this hop.
+        /// </summary>
+        public Double BladeUpMaxM { get; set; }
+
+        /// <summary>
+        /// Gets or sets the most blade-up one published haul drives between its cut pieces, in metres.
+        /// This is the sum of that haul's hops. It is not the cap.
+        /// </summary>
+        public Double BladeUpHaulMaxM { get; set; }
+
+        /// <summary>
+        /// Gets or sets the tightest radius the drivability window measured, in metres.
+        /// Positive infinity when no window had a heading change.
+        /// </summary>
+        public Double WindowMinimumRadiusM { get; set; } = Double.PositiveInfinity;
+
+        /// <summary>
+        /// Gets or sets how many detached pieces the blade-up cap left for another haul.
+        /// Zero when the cap is off. A finished haul is not split to produce this count.
+        /// </summary>
+        public Int32 PiecesDeclinedByCap { get; set; }
+
+        /// <summary>
+        /// Gets or sets how many published cut-to-cut hops are longer than the cap plus five percent.
+        /// Zero when the cap is off.
+        /// </summary>
+        public Int32 BladeUpGapsOverCap { get; set; }
+
+        /// <summary>
+        /// Gets or sets unrecorded cut summed over every whole_plan block, in bank cubic yards.
+        /// </summary>
+        public Double UnrecordedCutBcy { get; set; }
+
+        /// <summary>
+        /// Gets or sets unrecorded fill summed over every whole_plan block, in bank cubic yards.
+        /// </summary>
+        public Double UnrecordedFillBcy { get; set; }
+
+        /// <summary>
+        /// Gets or sets the cut guidance drove, summed over every whole_plan block, in bank cubic yards.
+        /// </summary>
+        public Double GuidedCutBcy { get; set; }
+
+        /// <summary>
         /// Gets or sets resolved engine options used for this run.
         /// </summary>
         public HaulBuilderOptions? Options { get; set; }
@@ -117,7 +203,7 @@ namespace HaulBuilder
         /// Gets or sets the found-order route where hauling handed off to
         /// clusters. Zero when the trailing mean never falls below the
         /// cluster fraction of bowl capacity. That route is not built.
-        /// The mean covers <see cref="HaulOptimizationOptions.ClusterModeAverageWindow"/>
+        /// The mean covers <see cref="HaulSettingConstants.ClusterModeAverageWindow"/>
         /// loads ending on the haul before it.
         /// </summary>
         public Int32 ClusterModeStartsAtRoute { get; set; }
@@ -183,20 +269,8 @@ namespace HaulBuilder
         /// </summary>
         public Int32 UnsequenceablePassCount { get; set; }
 
-        /// <summary>Gets or sets optional multi-route fragment-exchange diagnostics.</summary>
-        public HaulMultiRouteExchangeOptimizer.Result? HaulMultiRouteExchange { get; set; }
-
         /// <summary>Gets or sets capacity-flexible route-consolidation diagnostics.</summary>
         public HaulRouteConsolidationOptimizer.Result? HaulRouteConsolidation { get; set; }
-
-        /// <summary>Gets or sets optional field-wide cut/fill-chain diagnostics.</summary>
-        public HaulCycleChainOptimizer.Result? HaulCycleChainOptimization { get; set; }
-
-        /// <summary>
-        /// Gets or sets whether the provisional cycle-chain result strictly
-        /// improved full production guidance and became the final route plan.
-        /// </summary>
-        public Boolean HaulCycleChainPromoted { get; set; }
 
         /// <summary>
         /// Gets or sets route sequencing result.
@@ -261,6 +335,18 @@ namespace HaulBuilder
         /// Gets or sets top-level analysis metrics summary.
         /// </summary>
         public HaulAnalysisMetrics? Metrics { get; set; }
+
+        /// <summary>
+        /// Gets or sets the SHA-256 of the published haul list.
+        /// Empty when the route was not fingerprinted. Reporting only: planning does not read it.
+        /// </summary>
+        public String PlanFingerprint { get; set; } = String.Empty;
+
+        /// <summary>
+        /// Gets or sets the end-of-plan deviation and roughness report.
+        /// Null when the grid was not built. Reporting only: planning does not read it.
+        /// </summary>
+        public EndSurfaceReport? EndSurface { get; set; }
 
         /// <summary>
         /// Gets or sets optional pivot geometry.

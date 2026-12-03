@@ -732,6 +732,7 @@ namespace HaulBuilder
             Double Load = Seed.LoadBcy;
             Double EndX = Seed.EndX;
             Double EndY = Seed.EndY;
+            List<((Int32 Bx, Int32 By) Cell, Double DepthM)> PreviousCut = Seed.Cut;
             Double Carry = SmallLoadRules.CARRY_LOAD_FRACTION * BowlBcy;
             Int32 FragmentCap = Math.Max(1, SmallLoadRules.MaxFragmentsPerTrip);
             Double Heading = Seed.HeadingDeg;
@@ -792,11 +793,19 @@ namespace HaulBuilder
                     continue;
                 }
 
+                // The time test uses the straight gap. The cap uses every run whole_plan will cut.
+                if ((SmallLoadRules.MaxBladeUpTransitM > 0.0)
+                    && !BladeUpCap.CandidateRunsFit(Grid, PreviousCut, Candidate.Cut))
+                {
+                    continue;
+                }
+
                 Candidate.Used = true;
                 Members.Add(Candidate);
                 Load += Candidate.LoadBcy;
                 EndX = Candidate.EndX;
                 EndY = Candidate.EndY;
+                PreviousCut = Candidate.Cut;
             }
 
             if ((Members.Count == 1) && (Seed.Source != null))
@@ -860,9 +869,14 @@ namespace HaulBuilder
                 Item => (Item.CentroidX, Item.CentroidY),
                 Heading,
                 Grid.GridSizeM);
+            // Each fragment is a piece the packer chose. The count is taken before balance trims depth.
+            List<Int32> CutPieceCounts = new List<Int32>();
             foreach (Fragment Member in CutSweep)
             {
-                Cut.AddRange(SerpentineCells(Member.Cut, Grid, Heading));
+                List<((Int32 Bx, Int32 By) Cell, Double DepthM)> Piece =
+                    SerpentineCells(Member.Cut, Grid, Heading);
+                CutPieceCounts.Add(Piece.Count);
+                Cut.AddRange(Piece);
             }
 
             List<Fragment> FillSweep = Serpentine(
@@ -890,6 +904,10 @@ namespace HaulBuilder
 
             Double Load = Volume(Cut, CutPer);
             // The serpentine is the drive order. BuildPass must not hop it back together.
+            // The ends are saved first: BuildPass flips that list in place when the fill is nearer the start.
+            (Int32 Bx, Int32 By) BeforeFirst = Cut[0].Cell;
+            (Int32 Bx, Int32 By) BeforeLast = Cut[Cut.Count - 1].Cell;
+            Int32 BeforeCount = Cut.Count;
             Pass Built = Passes.BuildPass(
                 Grid,
                 Cut,
@@ -898,6 +916,15 @@ namespace HaulBuilder
                 Obstacles.EMPTY_OBSTACLES,
                 Ordered: true);
             Built.Stage = Dominant.Stage;
+            Built.MarkCutPieces(CutPieceCounts);
+            if ((BeforeCount >= 2)
+                && (Built.CutCells.Count == BeforeCount)
+                && Built.CutCells[0].Cell.Equals(BeforeLast)
+                && Built.CutCells[Built.CutCells.Count - 1].Cell.Equals(BeforeFirst)
+                && !BeforeFirst.Equals(BeforeLast))
+            {
+                Built.ReverseCutPieces();
+            }
             Built.RibbonOrder = Boundary;
             Built.StackedLifts = Stacked || CellsRepeat(Cut) || CellsRepeat(Fill);
             // The last fragment that still had a route is the one that last touched this soil.
@@ -914,6 +941,7 @@ namespace HaulBuilder
             Built.SoilSource = LastRoute > 0
                 ? RouteSoilSource.Packing
                 : RouteSoilSource.Leftover;
+            BladeUpCap.NoteCutAssembly(Built, Grid, "leftover packer");
             if (Dominant.Source != null)
             {
                 Built.CutHeadingDeg = Dominant.Source.CutHeadingDeg;
@@ -1242,10 +1270,10 @@ namespace HaulBuilder
             )
         {
             Double TurnV = Math.Max(SmallLoadRules.TurnSpeedMps, 0.01);
-            Double LineupM = SmallLoadRules.EquipmentLengthM;
             Double RadiusM = SmallLoadRules.TurningRadiusM;
-            // Two lineups and the half-turn onto the fill. Every separate trip pays this.
-            return ((2.0 * LineupM) + (Math.PI * RadiusM)) / TurnV;
+            // The trip pays the entry and the exit it will actually drive, plus the half-turn.
+            // A 1 m entry and no exit is not priced as two equipment lengths.
+            return (SmallLoadRules.EntryLineupM + SmallLoadRules.ExitStraightM + (Math.PI * RadiusM)) / TurnV;
         }
 
         /// <summary>
@@ -1764,6 +1792,7 @@ namespace HaulBuilder
             Double Load = Seed.LoadBcy;
             Double EndX = Seed.EndX;
             Double EndY = Seed.EndY;
+            List<((Int32 Bx, Int32 By) Cell, Double DepthM)> PreviousCells = Seed.Cells;
             Double Carry = SmallLoadRules.CARRY_LOAD_FRACTION * BowlBcy;
             Int32 FragmentCap = Math.Max(1, SmallLoadRules.MaxFragmentsPerTrip);
             Double Heading = Seed.HeadingDeg;
@@ -1809,11 +1838,19 @@ namespace HaulBuilder
                     continue;
                 }
 
+                // The time test uses the straight gap. The cap uses every run whole_plan will cut.
+                if ((SmallLoadRules.MaxBladeUpTransitM > 0.0)
+                    && !BladeUpCap.CandidateRunsFit(Grid, PreviousCells, Candidate.Cells))
+                {
+                    continue;
+                }
+
                 Candidate.Used = true;
                 Group.Add(Candidate);
                 Load += Candidate.LoadBcy;
                 EndX = Candidate.EndX;
                 EndY = Candidate.EndY;
+                PreviousCells = Candidate.Cells;
             }
 
             return Group;
@@ -1850,9 +1887,14 @@ namespace HaulBuilder
                 Item => (Item.CentroidX, Item.CentroidY),
                 Heading,
                 Grid.GridSizeM);
+            // Each fragment is a piece the packer chose. The count is taken before a shave drops cells.
+            List<Int32> CutPieceCounts = new List<Int32>();
             foreach (CutPiece Piece in Sweep)
             {
-                Cut.AddRange(SerpentineCells(Piece.Cells, Grid, Heading));
+                List<((Int32 Bx, Int32 By) Cell, Double DepthM)> PieceCells =
+                    SerpentineCells(Piece.Cells, Grid, Heading);
+                CutPieceCounts.Add(PieceCells.Count);
+                Cut.AddRange(PieceCells);
                 Boundary = Boundary && Piece.BoundaryRun;
             }
 
@@ -1909,6 +1951,9 @@ namespace HaulBuilder
             Double Load = Volume(Cut, CutPer);
             // Fill follows the same sweep, after every cut cell.
             Fill = SerpentineCells(Fill, Grid, Heading);
+            (Int32 Bx, Int32 By) BeforeFirst = Cut[0].Cell;
+            (Int32 Bx, Int32 By) BeforeLast = Cut[Cut.Count - 1].Cell;
+            Int32 BeforeCount = Cut.Count;
             Pass Built = Passes.BuildPass(
                 Grid,
                 Cut,
@@ -1916,10 +1961,21 @@ namespace HaulBuilder
                 Load,
                 Obstacles.EMPTY_OBSTACLES,
                 Ordered: true);
+            Built.MarkCutPieces(CutPieceCounts);
+            if ((BeforeCount >= 2)
+                && (Built.CutCells.Count == BeforeCount)
+                && Built.CutCells[0].Cell.Equals(BeforeLast)
+                && Built.CutCells[Built.CutCells.Count - 1].Cell.Equals(BeforeFirst)
+                && !BeforeFirst.Equals(BeforeLast))
+            {
+                Built.ReverseCutPieces();
+            }
+
             Built.Stage = HaulStage.Flow;
             Built.RibbonOrder = Boundary;
             Built.StackedLifts = CellsRepeat(Cut) || CellsRepeat(Fill);
             Built.SoilSource = RouteSoilSource.Cleanup;
+            BladeUpCap.NoteCutAssembly(Built, Grid, "leftover packer");
             return Built;
         }
 

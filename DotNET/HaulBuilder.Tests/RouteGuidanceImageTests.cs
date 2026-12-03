@@ -30,9 +30,6 @@ namespace HaulBuilder.Tests
                     // Tiny fixture runs are shorter than production half-equipment length.
                     MinimumWorkLengthFt = 2.0,
                 };
-                Options.Optimization.EnableCycleChainOptimization = false;
-                Options.Optimization.EnableRouteConsolidation = false;
-                Options.Optimization.PairRefinementRounds = 0;
                 Options.Optimization.RouteReorderWindow = 0;
 
                 HaulBuilderResult Result = new HaulBuilderEngine().Run(Options);

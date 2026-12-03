@@ -21,6 +21,7 @@ namespace HaulBuilder.Tests
         /// The cluster loop stops after these 10 trips. The 500-trip cap is left alone.
         /// </summary>
         [Fact]
+        [Trait("Category", "Slow")]
         public void Shop2FirstClusterRoutesAreDrawnClose()
         {
             String AgdPath = Path.Combine(AppContext.BaseDirectory, "Fixtures", "TheShop2_2ft.agd");
@@ -51,7 +52,7 @@ namespace HaulBuilder.Tests
                 false,
                 Options.BladeWidthMm / Constants.MILLIMETERS_PER_METER,
                 Options.MinimumTurningDiameterFt,
-                Options.Optimization.ClusterModeAverageWindow,
+                HaulSettingConstants.ClusterModeAverageWindow,
                 Options.Optimization.ClusterModeLoadFraction,
                 ROUTE_COUNT);
             Assert.Equal(HaulSearchState.Clusters, Result.State);

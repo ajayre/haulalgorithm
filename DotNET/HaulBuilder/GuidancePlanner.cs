@@ -231,7 +231,7 @@ static public class GuidancePlanner
         GeometrySettings? PreviousGeometry = CurrentGeometry.Value;
         CancellationToken PreviousCancellation = CurrentCancellation.Value;
         // A guidance rebuild outside Engine.Run still has to see the same permission.
-        IDisposable LeaveScope = GuidanceOptions.PushAllowLeaveField(Options.Guidance.AllowLeaveField);
+        IDisposable LeaveScope = LeaveField.Push(Options.AllowLeaveField);
         List<LifecyclePlanner.PassPlan> Passes;
         CurrentGeometry.Value = new GeometrySettings(
             Options.MinimumTurningDiameterFt * Constants.HALF_SCALE * Constants.FEET_TO_METERS,
@@ -258,7 +258,7 @@ static public class GuidancePlanner
                     Passes,
                     Grid,
                     BladeM,
-                    Options.Guidance.AllowLeaveField,
+                    Options.AllowLeaveField,
                     Progress,
                     ReportDiagnostic,
                     CancellationToken);
@@ -279,12 +279,14 @@ static public class GuidancePlanner
                         Passes,
                         Grid,
                         BladeM,
-                        Options.Guidance.AllowLeaveField,
+                        Options.AllowLeaveField,
                         Progress,
                         ReportDiagnostic,
                         CancellationToken);
             }
             CancellationToken.ThrowIfCancellationRequested();
+            // Unrecorded above is every block. Guided cut is only the plans about to be published.
+            NoteFinalGuidedCut(Route, Passes, Grid);
             Action<Int32, Int32>? LifecycleProgress = Progress == null
                 ? null
                 : (Completed, Total) => Progress.Invoke(
@@ -396,14 +398,50 @@ static public class GuidancePlanner
         List<LifecyclePlanner.Segment> Segments =
             new List<LifecyclePlanner.Segment>(Head.Lifecycle.Segments);
         Segments.AddRange(Tail.Lifecycle.Segments);
+        // The stitch between the main plan and the cleanup plan is a new join.
+        // Repair it the same way each half was repaired, before the hours are timed.
+        Double DiameterFt = Options.MinimumTurningDiameterFt > 0.0
+            ? Options.MinimumTurningDiameterFt
+            : Constants.DEFAULT_TURNING_CIRCLE_FT;
+        Double StitchRadiusM = DiameterFt * Constants.HALF_SCALE * Constants.FEET_TO_METERS;
+        List<LifecyclePlanner.Segment>? Forbidden = null;
+        if ((Head.Lifecycle.LeavingForbiddenSegments != null)
+            && (Tail.Lifecycle.LeavingForbiddenSegments != null))
+        {
+            // The shadow halves already refused leaving curves. The stitch join is refused the same way.
+            List<LifecyclePlanner.Segment> TailShadow =
+                LifecycleJoinRepair.CloneSegments(Tail.Lifecycle.LeavingForbiddenSegments);
+            for (Int32 Index = 0; Index < TailShadow.Count; Index += 1)
+            {
+                if (TailShadow[Index].RouteNumber > 0)
+                {
+                    TailShadow[Index].RouteNumber += HeadPassCount;
+                }
+            }
+
+            Forbidden = LifecycleJoinRepair.CloneSegments(Head.Lifecycle.LeavingForbiddenSegments);
+            Forbidden.AddRange(TailShadow);
+        }
+
+        LifecycleJoinRepair.Apply(Segments, StitchRadiusM, Grid);
+        if (Forbidden != null)
+        {
+            using (LeaveFieldMeasure.ForbidLeaving())
+            {
+                LifecycleJoinRepair.Apply(Forbidden, StitchRadiusM, Grid);
+            }
+        }
+
+        // The stitch repair can lengthen the join. Hours are checked against the repaired centreline.
         LifecyclePlanner.Result Lifecycle = new LifecyclePlanner.Result(
             Head.Lifecycle.Success && Tail.Lifecycle.Success,
             Segments,
             Head.Lifecycle.ManualAssistCount + Tail.Lifecycle.ManualAssistCount,
-            Head.Lifecycle.DistanceM + Tail.Lifecycle.DistanceM,
+            LifecyclePlanner.TotalDistance(Segments),
             Head.Lifecycle.Success
                 ? Tail.Lifecycle.FailureReason
                 : Head.Lifecycle.FailureReason);
+        Lifecycle.LeavingForbiddenSegments = Forbidden;
         GuidanceTiming.Result Timing = GuidanceTiming.Estimate(
             Lifecycle, new GuidanceTiming.Options(Options));
         GuidanceResult Guidance = BuildGuidanceResult(
@@ -453,6 +491,7 @@ static public class GuidancePlanner
             Routed.Lifecycle, new GuidanceTiming.Options(Options));
         GuidanceResult Guidance = BuildGuidanceResult(
             Routed.Lifecycle, Timing, Route, Grid, Field, HeadingDeg, Options);
+        Routed.Lifecycle.LeavingForbiddenSegments = Source.Lifecycle.LeavingForbiddenSegments;
         BuildResult Rerouted = new BuildResult(
             Routed.Lifecycle,
             Timing,
@@ -523,7 +562,7 @@ static public class GuidancePlanner
             {
                 Double ChangeDeg = HeadingChangeDeg(
                     PreviousPoint, PendingPoint, Point);
-                if (ChangeDeg >= Options.WaypointTurnThresholdDeg)
+                if (ChangeDeg >= HaulSettingConstants.WaypointTurnThresholdDeg)
                 {
                     TurnCount += 1;
                     TurnAngleRad += ChangeDeg * Math.PI / Constants.DEGREES_PER_HALF_TURN;
@@ -951,6 +990,17 @@ static public class GuidancePlanner
             BowlBcy);
         Packed.Passes.AddRange(Swept.Passes);
         Finishing.AddRange(Swept.Finishing);
+
+        if (SmallLoadRules.PublishFloor > 0.0)
+        {
+            // A failed route can pack back into a haul under the floor.
+            // That haul is not guided, and its cells stay on the grid.
+            MinimumLoadGate.DropResult Dropped = MinimumLoadGate.Drop(
+                Packed.Passes,
+                BowlBcy,
+                SmallLoadRules.PublishFloor);
+            SmallLoadRules.AddUnpublished(Dropped.Count, Dropped.LoadBcy);
+        }
 
         Int32 Repacked = 0;
         if (Packed.Passes.Count > 0)
@@ -2555,8 +2605,237 @@ static public class GuidancePlanner
             "whole_plan sequence_failures={0} reported={1}",
             FailureCount,
             ReportedFailures));
+        // The runs are final. The note is which piece each hop joins, and the price the cap used.
+        NoteCutGaps(Route, Grid, Output);
+        Int32 MarkedPieces = 0;
+        Int32 StampedPieces = 0;
+        foreach (Pass MarkedPass in Route.OrderedPasses)
+        {
+            if ((MarkedPass.CutPieceEnds != null) && (MarkedPass.CutPieceEnds.Count > 0))
+            {
+                MarkedPieces += 1;
+            }
+
+            if (MarkedPass.CutPieceStamp > 0)
+            {
+                StampedPieces += 1;
+            }
+            else
+            {
+                Diagnostic?.Invoke(String.Format(
+                    CultureInfo.InvariantCulture,
+                    "cut_piece_unmarked pass={0} stage={1} source={2} cells={3} ribbon={4}",
+                    Route.OrderedPasses.IndexOf(MarkedPass) + 1,
+                    MarkedPass.Stage,
+                    MarkedPass.SoilSource,
+                    MarkedPass.CutCells == null ? 0 : MarkedPass.CutCells.Count,
+                    MarkedPass.RibbonOrder));
+            }
+        }
+
+        Diagnostic?.Invoke(String.Format(
+            CultureInfo.InvariantCulture,
+            "cut_piece_marks at notes {0} of {1} stamped {2}",
+            MarkedPieces,
+            Route.OrderedPasses.Count,
+            StampedPieces));
         RecordUnrecordedCells(Route, Grid, Output, Diagnostic);
         return Output;
+    }
+
+    /// <summary>
+    /// Records every hop between consecutive cut runs.
+    /// A hop is inter-piece when the runs belong to strips the planner chose separately.
+    /// A hop inside one strip is intra-piece: the cells could not be cut in one run.
+    /// </summary>
+    /// <param name="Route">Route whose passes hold the piece marks.</param>
+    /// <param name="Grid">Field grid. The price is measured on cell centres.</param>
+    /// <param name="Output">Final cut sequences, index-aligned with the route.</param>
+    private static void NoteCutGaps
+        (
+        Route Route,
+        Grid Grid,
+        List<LifecyclePlanner.PassPlan> Output
+        )
+    {
+        Int32 Count = Math.Min(Route.OrderedPasses.Count, Output.Count);
+        for (Int32 PassIndex = 0; PassIndex < Count; PassIndex += 1)
+        {
+            Pass Pass = Route.OrderedPasses[PassIndex];
+            RunSequencer.Result Cut = Output[PassIndex].Cut;
+            Pass.CutGapNotes = new List<Pass.CutGapNote>();
+            if ((Cut == null) || (Cut.Runs == null) || (Cut.Runs.Count < 2))
+            {
+                continue;
+            }
+
+            Dictionary<(Int32 Bx, Int32 By, Int64 DepthBits), Queue<Int32>> Pieces =
+                PieceQueues(Pass);
+            Int32[] FirstPiece = new Int32[Cut.Runs.Count];
+            Int32[] LastPiece = new Int32[Cut.Runs.Count];
+            for (Int32 RunIndex = 0; RunIndex < Cut.Runs.Count; RunIndex += 1)
+            {
+                IReadOnlyList<((Int32 Bx, Int32 By) Cell, Double DepthM)> Cells =
+                    Cut.Runs[RunIndex].Run.Cells;
+                // One cell is both ends. Taking it twice would read the next listing.
+                FirstPiece[RunIndex] = PieceOf(Cells, Pieces, FromEnd: false);
+                LastPiece[RunIndex] = (Cells == null) || (Cells.Count <= 1)
+                    ? FirstPiece[RunIndex]
+                    : PieceOf(Cells, Pieces, FromEnd: true);
+            }
+
+            for (Int32 RunIndex = 1; RunIndex < Cut.Runs.Count; RunIndex += 1)
+            {
+                RunSequencer.SequencedRun Previous = Cut.Runs[RunIndex - 1];
+                RunSequencer.SequencedRun Next = Cut.Runs[RunIndex];
+                Int32 PreviousPiece = LastPiece[RunIndex - 1];
+                Int32 NextPiece = FirstPiece[RunIndex];
+                Boolean Inter = (Pass.CutPieceEnds.Count > 1)
+                    && (PreviousPiece >= 0)
+                    && (NextPiece >= 0)
+                    && (PreviousPiece != NextPiece);
+                TransitPlanner.Result? Stored = null;
+                if ((Cut.Connectors != null) && ((RunIndex - 1) < Cut.Connectors.Count))
+                {
+                    Stored = Cut.Connectors[RunIndex - 1];
+                }
+
+                // The note prices the hop these prepared runs will drive, not a second estimate.
+                Double PricedM = LifecyclePlanner.MeasureCutHop(
+                    Previous,
+                    Next,
+                    Stored,
+                    PlanningMinimumRadiusM,
+                    Math.Min(Constants.HALF_SCALE, Grid.GridSizeM),
+                    Grid).Metres;
+                Boolean Showed = false;
+                if (Pass.DecisionRunsRecorded
+                    && (Next.Run.Cells != null)
+                    && (Next.Run.Cells.Count > 0))
+                {
+                    (Int32 Bx, Int32 By) Start = Next.Run.Cells[0].Cell;
+                    for (Int32 End = 0; End < Pass.DecisionRunEnds.Count; End += 1)
+                    {
+                        if ((Pass.DecisionRunEnds[End].Bx == Start.Bx)
+                            && (Pass.DecisionRunEnds[End].By == Start.By))
+                        {
+                            Showed = true;
+                            break;
+                        }
+                    }
+                }
+
+                Double LaterDepthM = 0.0;
+                if (Next.Run.Cells != null)
+                {
+                    foreach (((Int32 Bx, Int32 By) Cell, Double DepthM) Entry in Next.Run.Cells)
+                    {
+                        LaterDepthM += Math.Abs(Entry.DepthM);
+                    }
+                }
+
+                Pass.CutGapNotes.Add(new Pass.CutGapNote
+                {
+                    InterPiece = Inter,
+                    PieceEnds = Pass.CutPieceEnds == null ? 0 : Pass.CutPieceEnds.Count,
+                    PricedM = PricedM,
+                    FromX = Previous.Run.EndXy.X,
+                    FromY = Previous.Run.EndXy.Y,
+                    ToX = Next.Run.StartXy.X,
+                    ToY = Next.Run.StartXy.Y,
+                    AssemblyStep = String.IsNullOrEmpty(Pass.CutAssemblyStep)
+                        ? "unspecified"
+                        : Pass.CutAssemblyStep,
+                    PlanShowedRun = Showed,
+                    PlanRecorded = Pass.DecisionRunsRecorded,
+                    LaterRunBcy = LaterDepthM * Grid.AreaM2 * Constants.M3_TO_CY,
+                });
+            }
+        }
+    }
+
+    /// <summary>
+    /// Piece index of each cut cell, in the order the cells were listed.
+    /// A repeated cell keeps a queue so each listing is used once.
+    /// </summary>
+    /// <param name="Pass">Haul whose cut pieces were marked.</param>
+    /// <returns>Queues keyed by cell and depth bits. Empty when the cut was not marked.</returns>
+    private static Dictionary<(Int32 Bx, Int32 By, Int64 DepthBits), Queue<Int32>> PieceQueues
+        (
+        Pass Pass
+        )
+    {
+        Dictionary<(Int32 Bx, Int32 By, Int64 DepthBits), Queue<Int32>> Pieces =
+            new Dictionary<(Int32 Bx, Int32 By, Int64 DepthBits), Queue<Int32>>();
+        if ((Pass.CutPieceEnds == null) || (Pass.CutPieceEnds.Count == 0))
+        {
+            return Pieces;
+        }
+
+        Int32 Piece = 0;
+        for (Int32 Index = 0; Index < Pass.CutCells.Count; Index += 1)
+        {
+            while ((Piece < Pass.CutPieceEnds.Count) && (Index >= Pass.CutPieceEnds[Piece]))
+            {
+                Piece += 1;
+            }
+
+            if (Piece >= Pass.CutPieceEnds.Count)
+            {
+                break;
+            }
+
+            ((Int32 Bx, Int32 By) Cell, Double DepthM) Entry = Pass.CutCells[Index];
+            (Int32 Bx, Int32 By, Int64 DepthBits) Key = (
+                Entry.Cell.Bx,
+                Entry.Cell.By,
+                BitConverter.DoubleToInt64Bits(Entry.DepthM));
+            if (!Pieces.TryGetValue(Key, out Queue<Int32>? Queue) || (Queue == null))
+            {
+                Queue = new Queue<Int32>();
+                Pieces[Key] = Queue;
+            }
+
+            Queue.Enqueue(Piece);
+        }
+
+        return Pieces;
+    }
+
+    /// <summary>
+    /// Piece index of the first or last cell of a run.
+    /// </summary>
+    /// <param name="Cells">Run cells in drive order.</param>
+    /// <param name="Pieces">Piece queues built from the haul.</param>
+    /// <param name="FromEnd">True reads the last cell. False reads the first.</param>
+    /// <returns>The piece index, or -1 when the cell was not marked.</returns>
+    private static Int32 PieceOf
+        (
+        IReadOnlyList<((Int32 Bx, Int32 By) Cell, Double DepthM)> Cells,
+        Dictionary<(Int32 Bx, Int32 By, Int64 DepthBits), Queue<Int32>> Pieces,
+        Boolean FromEnd
+        )
+    {
+        if ((Cells == null) || (Cells.Count == 0) || (Pieces.Count == 0))
+        {
+            return -1;
+        }
+
+        ((Int32 Bx, Int32 By) Cell, Double DepthM) Entry = FromEnd
+            ? Cells[Cells.Count - 1]
+            : Cells[0];
+        (Int32 Bx, Int32 By, Int64 DepthBits) Key = (
+            Entry.Cell.Bx,
+            Entry.Cell.By,
+            BitConverter.DoubleToInt64Bits(Entry.DepthM));
+        if (!Pieces.TryGetValue(Key, out Queue<Int32>? Queue)
+            || (Queue == null)
+            || (Queue.Count == 0))
+        {
+            return -1;
+        }
+
+        return Queue.Dequeue();
     }
 
     /// <summary>
@@ -2593,6 +2872,7 @@ static public class GuidancePlanner
         Double FillBcyPerDepthM = CutBcyPerDepthM * Grid.Compaction;
         Double UnrecordedCutBcy = 0.0;
         Double UnrecordedFillBcy = 0.0;
+        Double GuidedCutBcy = 0.0;
         Double TwiceHandledCutBcy = 0.0;
         Double TwiceHandledFillBcy = 0.0;
         Int32 UnbalancedPasses = 0;
@@ -2616,6 +2896,8 @@ static public class GuidancePlanner
                     Final.FillShortOmittedCells);
             UnrecordedCutBcy += Cut.Unrecorded.Sum(Entry => Entry.DepthM) * CutBcyPerDepthM;
             UnrecordedFillBcy += Fill.Unrecorded.Sum(Entry => Entry.DepthM) * FillBcyPerDepthM;
+            // Driven depth is the cut guidance actually puts on a blade-down run.
+            GuidedCutBcy += Cut.DrivenDepthM * CutBcyPerDepthM;
             TwiceHandledCutBcy += Cut.TwiceHandledDepthM * CutBcyPerDepthM;
             TwiceHandledFillBcy += Fill.TwiceHandledDepthM * FillBcyPerDepthM;
             Double DrivenDifferenceBcy = (Cut.DrivenDepthM * CutBcyPerDepthM)
@@ -2647,6 +2929,36 @@ static public class GuidancePlanner
             TwiceHandledCutBcy,
             TwiceHandledFillBcy,
             UnbalancedPasses));
+        // Every whole_plan block adds, including a plan that speck settling later replaced.
+        SmallLoadRules.AddWholePlanVolumes(UnrecordedCutBcy, UnrecordedFillBcy, GuidedCutBcy);
+    }
+
+    /// <summary>
+    /// Records the cut the published pass plans drive, replacing the sum of every whole_plan block.
+    /// </summary>
+    /// <param name="Route">Route whose allocations match the plans.</param>
+    /// <param name="Plans">Plans guidance is about to publish.</param>
+    /// <param name="Grid">Field grid for the volume conversion.</param>
+    private static void NoteFinalGuidedCut
+        (
+        Route Route,
+        List<LifecyclePlanner.PassPlan> Plans,
+        Grid Grid
+        )
+    {
+        Double CutBcyPerDepthM = Grid.AreaM2 * Constants.M3_TO_CY;
+        Double GuidedCutBcy = 0.0;
+        Int32 Count = Math.Min(Route.OrderedPasses.Count, Plans.Count);
+        for (Int32 PassIndex = 0; PassIndex < Count; PassIndex += 1)
+        {
+            Double DrivenDepthM = SplitAllocatedDepth(
+                Route.OrderedPasses[PassIndex].CutCells,
+                Plans[PassIndex].Cut,
+                Plans[PassIndex].CutShortOmittedCells).DrivenDepthM;
+            GuidedCutBcy += DrivenDepthM * CutBcyPerDepthM;
+        }
+
+        SmallLoadRules.SetGuidedCutBcy(GuidedCutBcy);
     }
 
     /// <summary>
@@ -2971,6 +3283,90 @@ static public class GuidancePlanner
     }
 
     /// <summary>
+    /// Shortest cut-to-cut hop this machine drives when one run reverses into the next.
+    /// The lineups and the connector are the ones the lifecycle hop builder draws.
+    /// </summary>
+    /// <param name="Options">Machine length, turning diameter, and lineup mode for this run.</param>
+    /// <returns>Hop length in metres, including both lineup straights.</returns>
+    internal static Double MinimumTurnaroundM
+        (
+        HaulBuilderOptions Options
+        )
+    {
+        using (SmallLoadRules.Push(Options))
+        {
+            // Open ground, so the field does not clip the straight the machine asked for.
+            Grid Field = OpenTurnaroundField();
+            Double LineupM = SmallLoadRules.EquipmentLengthM;
+            Double SpacingM = Math.Min(Constants.HALF_SCALE, Field.GridSizeM);
+            (Double X, Double Y) Meet = (
+                Field.MinX + (Field.Width * Field.GridSizeM * Constants.HALF_SCALE),
+                Field.MinY + (Field.Height * Field.GridSizeM * Constants.HALF_SCALE));
+            CoveragePlanner.Run Leaving = new CoveragePlanner.Run(
+                new List<((Int32 Bx, Int32 By) Cell, Double DepthM)>(),
+                (Meet.X, Meet.Y - 20.0),
+                Meet,
+                0.0,
+                0.0);
+            // The next run starts where the first ended and heads back the way it came.
+            CoveragePlanner.Run Entering = new CoveragePlanner.Run(
+                new List<((Int32 Bx, Int32 By) Cell, Double DepthM)>(),
+                Meet,
+                (Meet.X, Meet.Y - 20.0),
+                180.0,
+                0.0);
+            RunSequencer.SequencedRun Previous = PrepareCutRun(Leaving, SpacingM, Field, LineupM);
+            RunSequencer.SequencedRun Next = PrepareCutRun(Entering, SpacingM, Field, LineupM);
+            return LifecyclePlanner.MeasureCutHop(
+                Previous,
+                Next,
+                null,
+                SmallLoadRules.TurningRadiusM,
+                SpacingM,
+                Field).Metres;
+        }
+    }
+
+    /// <summary>
+    /// Flat open field large enough for an equipment-length lineup and one turning circle.
+    /// </summary>
+    /// <returns>A 160 m square of valid cells.</returns>
+    private static Grid OpenTurnaroundField
+        (
+        )
+    {
+        const Int32 Size = 160;
+        Boolean[,] Valid = new Boolean[Size, Size];
+        Double[,] Existing = new Double[Size, Size];
+        Double[,] Target = new Double[Size, Size];
+        for (Int32 By = 0; By < Size; By += 1)
+        {
+            for (Int32 Bx = 0; Bx < Size; Bx += 1)
+            {
+                Valid[By, Bx] = true;
+            }
+        }
+
+        return new Grid(
+            1.0,
+            Size,
+            Size,
+            0.0,
+            0.0,
+            12,
+            true,
+            0.0,
+            0.0,
+            Existing,
+            Target,
+            Valid,
+            1.0,
+            1.0,
+            0.0,
+            new List<List<(Double X, Double Y)>>());
+    }
+
+    /// <summary>
     /// Lineup for one ribbon strip. Entry and exit headings follow the curve,
     /// so a strip that bends does not arrive at the fill facing backwards.
     /// </summary>
@@ -2985,6 +3381,28 @@ static public class GuidancePlanner
         Grid Grid
         )
     {
+        // Guidance is active here, so the lineup is the one this build was given.
+        return PrepareCutRun(Run, SpacingM, Grid, PlanningPreferredLineupM);
+    }
+
+    /// <summary>
+    /// Lineup for one cut run, using an explicit preferred straight.
+    /// The growth-time cap calls this with the same equipment length guidance uses,
+    /// so the priced hop is the hop the lifecycle will draw.
+    /// </summary>
+    /// <param name="Run">Cut run.</param>
+    /// <param name="SpacingM">Lineup sample step.</param>
+    /// <param name="Grid">Field grid.</param>
+    /// <param name="PreferredLineupM">Straight wanted at each end before the field clips it.</param>
+    /// <returns>Prepared run whose poses match the centerline ends.</returns>
+    internal static RunSequencer.SequencedRun PrepareCutRun
+        (
+        CoveragePlanner.Run Run,
+        Double SpacingM,
+        Grid Grid,
+        Double PreferredLineupM
+        )
+    {
         IReadOnlyList<(Double X, Double Y)> Points =
             (Run.DrivePoints != null) && (Run.DrivePoints.Count >= 2)
                 ? Run.DrivePoints
@@ -2993,16 +3411,25 @@ static public class GuidancePlanner
         (Double X, Double Y) Last = Points[Points.Count - 1];
         (Double X, Double Y) Before = Points[Points.Count - 2];
         Double ExitHeadingDeg = RibbonHeading(Before, Last, Run.HeadingDeg);
+        // The configured length is the most this run will draw. A caller that asks for less keeps the shorter request.
+        Double EntryPreferredM = PreferredLineupM;
+        Double ExitPreferredM = PreferredLineupM;
+        if (SmallLoadRules.IsActive)
+        {
+            EntryPreferredM = Math.Min(PreferredLineupM, SmallLoadRules.EntryLineupM);
+            ExitPreferredM = Math.Min(PreferredLineupM, SmallLoadRules.ExitStraightM);
+        }
+
         Double EntryM = LineupRoom(
             Points[0],
             EntryHeadingDeg + Constants.DEGREES_PER_HALF_TURN,
-            PlanningPreferredLineupM,
+            EntryPreferredM,
             SpacingM,
             Grid);
         Double ExitM = LineupRoom(
             Last,
             ExitHeadingDeg,
-            PlanningPreferredLineupM,
+            ExitPreferredM,
             SpacingM,
             Grid);
         Double EntryRad = EntryHeadingDeg * Math.PI / Constants.DEGREES_PER_HALF_TURN;

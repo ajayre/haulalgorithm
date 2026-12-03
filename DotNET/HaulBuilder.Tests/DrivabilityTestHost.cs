@@ -8,11 +8,15 @@ namespace HaulBuilder.Tests
     /// </summary>
     internal static class DrivabilityTestHost
     {
-        /// <summary>Fails the run when a published route exceeds the turning radius or jumps heading.</summary>
+        /// <summary>
+        /// Fails the run when a published route exceeds the turning radius, jumps heading,
+        /// or is not one balanced load-haul-dump cycle.
+        /// </summary>
         [ModuleInitializer]
         internal static void FailUndrivableRoutes()
         {
             DrivabilityCheck.ThrowOnViolation = true;
+            CycleCheck.ThrowOnViolation = true;
         }
     }
 }
