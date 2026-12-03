@@ -84,12 +84,6 @@ namespace HaulBuilder
                 {
                     // These figures are not read by the search. On a run that throws
                     // before bowl close, the fingerprint is the haul list at the throw.
-                    if ((Result.WallSafe != null) && (Result.Route != null) && (Result.Grid != null))
-                    {
-                        Result.WallSafe.SumPlannedVolumes(Result.Route.OrderedPasses, Result.Grid);
-                        Result.Messages.Add(Result.WallSafe.Format());
-                    }
-
                     PlanFingerprint.Attach(Result);
                     EndSurfaceReport.Attach(Result);
                     if (!String.IsNullOrWhiteSpace(Opt.PredictedSurfaceAgdPath))
@@ -1112,7 +1106,6 @@ namespace HaulBuilder
             Result.GuidancePoints.Clear();
             Result.GuidancePoints.AddRange(Guidance.Points);
             Result.LifecycleGuidance = Plan.Lifecycle;
-            Result.WallSafe = Plan.Lifecycle?.WallSafe;
             Result.FailedRouteCount = Plan.FailedRouteCount;
             Result.RepackedRouteCount = Plan.RepackedRouteCount;
             Result.Unroutable = new List<UnroutableWork>(Plan.Unroutable);
@@ -1454,14 +1447,6 @@ namespace HaulBuilder
                 DrivabilityCheck.Inspect(Result.LifecycleGuidance, RadiusM);
             List<DrivabilityIssue> Issues = Curves.Issues;
             Result.DrivabilityIssues = Issues;
-            if (Result.WallSafe != null)
-            {
-                // A join that cannot be rebuilt inside is kept for timing and named here.
-                for (Int32 Index = 0; Index < Result.WallSafe.Issues.Count; Index += 1)
-                {
-                    Issues.Add(Result.WallSafe.Issues[Index]);
-                }
-            }
             Result.WindowMinimumRadiusM = Curves.MinimumRadiusM;
             // Every connector the published guidance drives, including a Current lineup
             // the join repair left in place. A rebuilt connector is not a special case.

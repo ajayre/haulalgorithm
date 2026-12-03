@@ -51,13 +51,6 @@ namespace HaulBuilder
                 Result.LifecycleGuidance.Segments,
                 HalfM);
             AppendGeometry(Text, Geometry);
-            ContinuityReport Continuity = MeasureContinuity(Result.LifecycleGuidance.Segments);
-            AppendContinuity(Text, Continuity);
-            Console.WriteLine(String.Format(
-                CultureInfo.InvariantCulture,
-                "Continuity: gaps {0}, heading jumps {1}.",
-                Continuity.Gaps,
-                Continuity.HeadingJumps));
             Console.WriteLine(String.Format(
                 CultureInfo.InvariantCulture,
                 "Boundary geometry: centreline stretches {0}, footprint stretches {1}.",
@@ -1398,90 +1391,6 @@ namespace HaulBuilder
             )
         {
             return Right.OutsideM.CompareTo(Left.OutsideM);
-        }
-
-        /// <summary>
-        /// Checks that consecutive published segments meet and that each long joint
-        /// stays inside the drivability heading allowance.
-        /// </summary>
-        /// <param name="Segments">Published lifecycle in drive order.</param>
-        /// <returns>The gap and heading-jump counts.</returns>
-        internal static ContinuityReport MeasureContinuity
-            (
-            IReadOnlyList<LifecyclePlanner.Segment>? Segments
-            )
-        {
-            ContinuityReport Report = new ContinuityReport();
-            if (Segments == null)
-            {
-                return Report;
-            }
-
-            Double PreviousHeading = Double.NaN;
-            Boolean HaveHeading = false;
-            for (Int32 Index = 0; Index < Segments.Count; Index += 1)
-            {
-                LifecyclePlanner.Segment Segment = Segments[Index];
-                if ((Segment == null) || (Segment.Points == null) || (Segment.Points.Count == 0))
-                {
-                    continue;
-                }
-
-                if (Index > 0)
-                {
-                    LifecyclePlanner.Segment Previous = Segments[Index - 1];
-                    if ((Previous != null) && (Previous.Points != null) && (Previous.Points.Count > 0))
-                    {
-                        (Double X, Double Y) End = Previous.Points[Previous.Points.Count - 1];
-                        (Double X, Double Y) Start = Segment.Points[0];
-                        Double Gap = Math.Sqrt(Math.Pow(End.X - Start.X, 2.0) + Math.Pow(End.Y - Start.Y, 2.0));
-                        if (Gap > 0.05)
-                        {
-                            Report.Gaps += 1;
-                        }
-                    }
-                }
-
-                if (!DrivabilityCheck.IsLongEnough(Segment.Points))
-                {
-                    continue;
-                }
-
-                Double Arrival = DrivabilityCheck.ArrivalRadians(Segment.Points);
-                if (HaveHeading && DrivabilityCheck.HeadingJumpExceedsAllowance(PreviousHeading, Arrival))
-                {
-                    Report.HeadingJumps += 1;
-                }
-
-                PreviousHeading = DrivabilityCheck.DepartureRadians(Segment.Points);
-                HaveHeading = true;
-            }
-
-            return Report;
-        }
-
-        /// <summary>Writes the continuity lines.</summary>
-        /// <param name="Text">Report being built.</param>
-        /// <param name="Report">Continuity counts.</param>
-        private static void AppendContinuity
-            (
-            StringBuilder Text,
-            ContinuityReport Report
-            )
-        {
-            Text.AppendLine("continuity_gaps=" + Report.Gaps.ToString(CultureInfo.InvariantCulture));
-            Text.AppendLine("continuity_heading_jumps=" + Report.HeadingJumps.ToString(CultureInfo.InvariantCulture));
-            Text.AppendLine("continuity_pass=" + ((Report.Gaps == 0) && (Report.HeadingJumps == 0) ? "true" : "false"));
-        }
-
-        /// <summary>Gap and heading-jump counts for the published path.</summary>
-        internal sealed class ContinuityReport
-        {
-            /// <summary>Gets or sets joints whose ends are more than 0.05 m apart.</summary>
-            internal Int32 Gaps { get; set; }
-
-            /// <summary>Gets or sets long joints whose heading change exceeds the drivability allowance.</summary>
-            internal Int32 HeadingJumps { get; set; }
         }
 
         /// <summary>Writes the stretch tables.</summary>

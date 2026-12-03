@@ -302,8 +302,7 @@ static public class GuidancePlanner
                 Grid,
                 Progress: LifecycleProgress,
                 FillSequencesPrepared: true,
-                CancellationToken: CancellationToken,
-                EquipmentWidthFt: Options.EquipmentWidthFt);
+                CancellationToken: CancellationToken);
             if (!Lifecycle.Success)
             {
                 String Detail = PlanningDiagnostics.LastOrDefault(Message =>
@@ -317,7 +316,6 @@ static public class GuidancePlanner
             }
             GuidanceTiming.Result Timing = GuidanceTiming.Estimate(
                 Lifecycle, new GuidanceTiming.Options(Options));
-            Lifecycle.WallSafe?.AttributeHours(Lifecycle, new GuidanceTiming.Options(Options));
             GuidanceResult Guidance = BuildGuidanceResult(
                 Lifecycle, Timing, Route, Grid, Field, HeadingDeg, Options);
             BuildResult Built = new BuildResult(Lifecycle, Timing, Guidance, Passes);
@@ -434,20 +432,6 @@ static public class GuidancePlanner
             }
         }
 
-        Double WidthFt = Options.EquipmentWidthFt > 0.0 ? Options.EquipmentWidthFt : 14.0;
-        WallSafeGuidance.Report? StitchWall = WallSafeGuidance.Apply(
-            Segments,
-            StitchRadiusM,
-            Math.Min(Constants.HALF_SCALE, Grid.GridSizeM),
-            Grid,
-            WidthFt);
-        WallSafeGuidance.Report MergedWall = new WallSafeGuidance.Report();
-        MergedWall.Absorb(Head.Lifecycle.WallSafe);
-        MergedWall.Absorb(Tail.Lifecycle.WallSafe);
-        MergedWall.Absorb(StitchWall);
-        MergedWall.RecomputeCells(Grid, MergedWall.HalfWidthM);
-        MergedWall.RebuildWithheld();
-
         // The stitch repair can lengthen the join. Hours are checked against the repaired centreline.
         LifecyclePlanner.Result Lifecycle = new LifecyclePlanner.Result(
             Head.Lifecycle.Success && Tail.Lifecycle.Success,
@@ -458,13 +442,8 @@ static public class GuidancePlanner
                 ? Tail.Lifecycle.FailureReason
                 : Head.Lifecycle.FailureReason);
         Lifecycle.LeavingForbiddenSegments = Forbidden;
-        Lifecycle.WallSafe = (MergedWall.Searches > 0) || (MergedWall.Warnings > 0) || (MergedWall.ConnectorSegments > 0)
-            || (MergedWall.EarlyTurnSegments > 0) || (MergedWall.OffsetSegments > 0)
-            ? MergedWall
-            : null;
         GuidanceTiming.Result Timing = GuidanceTiming.Estimate(
             Lifecycle, new GuidanceTiming.Options(Options));
-        Lifecycle.WallSafe?.AttributeHours(Lifecycle, new GuidanceTiming.Options(Options));
         GuidanceResult Guidance = BuildGuidanceResult(
             Lifecycle, Timing, CombinedRoute, Grid, Field, HeadingDeg, Options);
         List<LifecyclePlanner.PassPlan> Passes =

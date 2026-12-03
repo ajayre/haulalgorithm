@@ -85,12 +85,6 @@ namespace HaulBuilder
         internal LeaveFieldMeasure.Report? LeaveField { get; set; }
 
         /// <summary>
-        /// Gets or sets the forward in-field replacement used when leaving is forbidden.
-        /// Null when leaving is allowed. The haul list is unchanged.
-        /// </summary>
-        internal WallSafeGuidance.Report? WallSafe { get; set; }
-
-        /// <summary>
         /// Gets or sets hauls that are not one load, haul, dump, and return,
         /// or whose cut volume misses the dumped volume. Designer warns from these.
         /// </summary>
