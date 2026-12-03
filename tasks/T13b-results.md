@@ -96,4 +96,4 @@ Shop 2's 8 heading jumps equal T13r's 8 drivability warnings. I did not check th
 
 ## Commit
 
-Branch `profiles`. The implementation commit hash is recorded in the following commit.
+Branch `profiles`. Work commit `e58fe9b`, message "Replace field-boundary crossings with forward in-field paths when leave-field is off, without deleting driving or changing the haul list."
