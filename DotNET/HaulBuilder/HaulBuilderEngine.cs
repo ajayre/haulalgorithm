@@ -4108,7 +4108,31 @@ namespace HaulBuilder
                 ? Result.PassResult.Passes
                 : PlannedPasses.Passes;
             RoadPadBuild.RequireRoadBalance(Surface);
-            RoadPadBuild.RequireFinish(Survey, Grid, Surface, Finished, Opt.ToleranceMm, Opt.GradeToleranceMm);
+            // A cell that misses is a warning. The operator still gets the plan and finishes those cells by hand.
+            Result.FieldTargetMiss = RoadPadBuild.MeasureFieldTarget(
+                Survey,
+                Grid,
+                Surface,
+                Finished,
+                Opt.ToleranceMm,
+                Opt.GradeToleranceMm);
+            if (Result.FieldTargetMiss != null)
+            {
+                Result.Messages.Add(Result.FieldTargetMiss.FormatMessage());
+            }
+
+            Result.PanTargetMiss = RoadPadBuild.MeasurePanTarget(
+                Survey,
+                Grid,
+                Surface,
+                Finished,
+                new List<Pass>(),
+                Opt.ToleranceMm);
+            if (Result.PanTargetMiss != null)
+            {
+                Result.Messages.Add("WARNING: " + Result.PanTargetMiss.FormatMessage());
+            }
+
             Result.Messages.Add(RoadPadBuild.FormatReserveLine(Surface));
 
             // Field guidance and its clock were closed before these trips existed.
@@ -4127,8 +4151,9 @@ namespace HaulBuilder
                 Handled));
             if (Handled > 0)
             {
-                throw new InvalidOperationException(
-                    "A cell was cut below the surface it aims at and also filled. Double-handled cells: " + Handled.ToString(CultureInfo.InvariantCulture) + ".");
+                // Wasted work, not a wrong surface. The finish measures above score the surface.
+                Result.Messages.Add(
+                    "WARNING: A cell was cut below the surface it aims at and also filled. Double-handled cells: " + Handled.ToString(CultureInfo.InvariantCulture) + ".");
             }
 
             PublishRoadDesign(Result, Grid, Flow, Surface, Opt);

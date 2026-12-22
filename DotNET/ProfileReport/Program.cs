@@ -542,8 +542,10 @@ namespace ProfileReport
             }
             if (EastRoad && (Error == null))
             {
-                // RequireFinish throws when a pan or field cell misses the tolerance, so a returned run passed.
-                Summary.RoadFinish = "pass";
+                // A miss is a warning on the result, so a returned run may still have failed the finish check.
+                Summary.RoadFinish = (Result.FieldTargetMiss == null) && (Result.PanTargetMiss == null)
+                    ? "pass"
+                    : "fail";
             }
             else if (EastRoad)
             {

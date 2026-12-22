@@ -291,6 +291,13 @@ namespace HaulBuilder
         public PanTargetMiss? PanTargetMiss { get; set; }
 
         /// <summary>
+        /// Gets or sets field cells, off the road and pad, that finished too far from the field design.
+        /// Null when every checked cell is inside its tolerance, or the run built no roads or pads.
+        /// The haul plan is still complete. These cells are left for manual work.
+        /// </summary>
+        public FieldTargetMiss? FieldTargetMiss { get; set; }
+
+        /// <summary>
         /// Gets zone sequencing summary rows.
         /// </summary>
         public List<ZoneStep> ZoneSteps { get; }

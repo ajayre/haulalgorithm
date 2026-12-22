@@ -138,6 +138,51 @@ namespace HaulBuilder.Tests
         }
 
         /// <summary>
+        /// Field cells off the design are reported with their share of the field. Pan cells are not counted here.
+        /// </summary>
+        [Fact]
+        public void MeasureFieldTarget_ReportsMissesWithoutFailing()
+        {
+            const Int32 Size = 3;
+            Grid Grid = CreateGrid(Size, COMPACTION);
+            RoadPadSurface Surface = new RoadPadSurface(Size, Size);
+            for (Int32 By = 0; By < Size; By += 1)
+            {
+                for (Int32 Bx = 0; Bx < Size; Bx += 1)
+                {
+                    Surface.FieldDesignM[By, Bx] = FIELD_M;
+                    Surface.OwnerIndex[By, Bx] = -1;
+                    Grid.Existing[By, Bx] = FIELD_M;
+                }
+            }
+
+            Grid.Existing[0, 0] = FIELD_M + (500.0 / Constants.MILLIMETERS_PER_METER);
+            Grid.Existing[0, 1] = FIELD_M - (30.0 / Constants.MILLIMETERS_PER_METER);
+            // A pan cell is scored against the pan, not the field design.
+            Surface.PanM[2, 2] = PAN_M;
+
+            FieldTargetMiss? Miss = RoadPadBuild.MeasureFieldTarget(
+                Grid.Existing,
+                Grid,
+                Surface,
+                new List<Pass>(),
+                TOLERANCE_MM);
+
+            Assert.NotNull(Miss);
+            Assert.Equal(2, Miss.CellCount);
+            Assert.Equal(8, Miss.CheckedCellCount);
+            Assert.Equal(25.0, Miss.CellPercent, 6);
+            Assert.Equal(0, Miss.WorstColumn);
+            Assert.Equal(0, Miss.WorstRow);
+            Assert.Equal(500.0, Miss.WorstMm, 6);
+            Double CutPer = Grid.AreaM2 * Constants.M3_TO_CY;
+            Assert.Equal(0.5 * CutPer, Miss.AboveBcy, 6);
+            Assert.Equal(0.03 * CutPer * COMPACTION, Miss.BelowBcy, 6);
+            Assert.Contains("2 field cells (25.0%)", Miss.FormatMessage(), StringComparison.Ordinal);
+            Assert.Contains("500.0 mm above", Miss.FormatMessage(), StringComparison.Ordinal);
+        }
+
+        /// <summary>
         /// Builds a valid square grid at zero elevation.
         /// </summary>
         /// <param name="Size">Width and height in cells.</param>

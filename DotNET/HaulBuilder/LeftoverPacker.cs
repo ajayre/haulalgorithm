@@ -195,7 +195,7 @@ namespace HaulBuilder
             }
 
             // Edge scraps that touch become one run before nearest-neighbour packing.
-            List<Fragment> Merged = MergeBoundaryRuns(Pool, Grid);
+            List<Fragment> Merged = MergeBoundaryRuns(Pool, Grid, BowlBcy);
             Fragment[] Slot = new Fragment[Passes.Count];
             foreach (Fragment Frag in Merged)
             {
@@ -388,21 +388,25 @@ namespace HaulBuilder
         /// </summary>
         /// <param name="Fragments">Pool before the merge.</param>
         /// <param name="Grid">Field grid.</param>
+        /// <param name="BowlBcy">Bowl capacity. Fragments are not joined past one bowl.</param>
         /// <returns>The pool, with touching edge fragments combined.</returns>
         private static List<Fragment> MergeBoundaryRuns
             (
             List<Fragment> Fragments,
-            Grid Grid
+            Grid Grid,
+            Double BowlBcy
             )
         {
             Int32 Count = Fragments.Count;
             Boolean[] Edge = new Boolean[Count];
+            Double[] RunBcy = new Double[Count];
             Int32[] Parent = new Int32[Count];
             for (Int32 Index = 0; Index < Count; Index += 1)
             {
                 Edge[Index] = IsEdgeFragment(Fragments[Index], Grid);
                 Fragments[Index].BoundaryRun = Edge[Index];
                 Parent[Index] = Index;
+                RunBcy[Index] = Fragments[Index].LoadBcy;
             }
 
             for (Int32 Left = 0; Left < Count; Left += 1)
@@ -426,9 +430,11 @@ namespace HaulBuilder
 
                     Int32 A = FindRoot(Parent, Left);
                     Int32 B = FindRoot(Parent, Right);
-                    if (A != B)
+                    // A run becomes one trip. Soil past one bowl would be shaved off and never hauled.
+                    if ((A != B) && ((RunBcy[A] + RunBcy[B]) <= (BowlBcy + BALANCE_TOLERANCE_BCY)))
                     {
                         Parent[B] = A;
+                        RunBcy[A] += RunBcy[B];
                     }
                 }
             }

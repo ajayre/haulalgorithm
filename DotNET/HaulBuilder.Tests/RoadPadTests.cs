@@ -579,6 +579,97 @@ namespace HaulBuilder.Tests
         }
 
         /// <summary>
+        /// One reserve layer at this cap holds about a third of the soil the road needs.
+        /// The reserve goes deeper, so the road is filled and the field is not left high.
+        /// </summary>
+        [Fact]
+        public void ThinReserveLayerStillCoversTheRoad()
+        {
+            (String Path, Double MinX, Double MinY, Double MaxX, Double MaxY) Field = WriteCrossSlope();
+            try
+            {
+                Double Inset = Math.Min(Field.MaxX - Field.MinX, Field.MaxY - Field.MinY) * 0.30;
+                Double MidY = (Field.MinY + Field.MaxY) * Constants.HALF_SCALE;
+                HaulBuilderOptions Options = new HaulBuilderOptions
+                {
+                    AgdPath = Field.Path,
+                    SkipGuidance = true,
+                    IncludeGuidanceCsv = false,
+                    IncludeGuidancePng = false,
+                    GridSizeFt = 10.0,
+                    ReserveMaxDepthFt = 0.02,
+                };
+                Options.Optimization.RouteReorderWindow = 0;
+                Options.Roads.Add(new RoadCentreline(new List<(Double X, Double Y)>
+                {
+                    (Field.MinX + Inset, MidY),
+                    (Field.MaxX - Inset, MidY),
+                }));
+
+                HaulBuilderResult Result = new HaulBuilderEngine().Run(Options);
+
+                Assert.DoesNotContain(
+                    Result.Messages,
+                    Message => Message.Contains("Reserved cut is short", StringComparison.Ordinal));
+                Assert.Null(Result.FieldTargetMiss);
+                Assert.Null(Result.PanTargetMiss);
+            }
+            finally
+            {
+                File.Delete(Field.Path);
+            }
+        }
+
+        /// <summary>
+        /// A run that cannot meet the design still returns the plan and warns about the cells it left.
+        /// </summary>
+        [Fact]
+        public void CellsOffTheDesignWarnAndKeepThePlan()
+        {
+            (String Path, Double MinX, Double MinY, Double MaxX, Double MaxY) Field = WriteCrossSlope();
+            try
+            {
+                Double Inset = Math.Min(Field.MaxX - Field.MinX, Field.MaxY - Field.MinY) * 0.30;
+                Double MidY = (Field.MinY + Field.MaxY) * Constants.HALF_SCALE;
+                HaulBuilderOptions Options = new HaulBuilderOptions
+                {
+                    AgdPath = Field.Path,
+                    SkipGuidance = true,
+                    IncludeGuidanceCsv = false,
+                    IncludeGuidancePng = false,
+                    GridSizeFt = 10.0,
+                    // Far tighter than the planner can finish, so some cell must miss.
+                    ToleranceMm = 0.001,
+                };
+                Options.Optimization.RouteReorderWindow = 0;
+                Options.Roads.Add(new RoadCentreline(new List<(Double X, Double Y)>
+                {
+                    (Field.MinX + Inset, MidY),
+                    (Field.MaxX - Inset, MidY),
+                }));
+
+                HaulBuilderResult Result = new HaulBuilderEngine().Run(Options);
+
+                Assert.NotNull(Result.PassResult);
+                Assert.NotEmpty(Result.PassResult.Passes);
+                Assert.True((Result.FieldTargetMiss != null) || (Result.PanTargetMiss != null));
+                if (Result.FieldTargetMiss != null)
+                {
+                    Assert.Contains(Result.FieldTargetMiss.FormatMessage(), Result.Messages);
+                }
+
+                if (Result.PanTargetMiss != null)
+                {
+                    Assert.Contains("WARNING: " + Result.PanTargetMiss.FormatMessage(), Result.Messages);
+                }
+            }
+            finally
+            {
+                File.Delete(Field.Path);
+            }
+        }
+
+        /// <summary>
         /// Grade, a tight bend, an unreached pad, and disagreeing crowns are warnings.
         /// </summary>
         [Fact]

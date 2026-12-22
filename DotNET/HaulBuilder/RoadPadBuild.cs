@@ -46,6 +46,15 @@ namespace HaulBuilder
         /// <summary>A reserve lane is this many turning radii long. A shorter run is not reserved.</summary>
         private const Double RESERVE_LANE_RADII = 4.0;
 
+        /// <summary>
+        /// Cut and fill of one correcting trip agree to this, in BCY.
+        /// The ledger rejects the whole plan when a trip is out by more than 1e-8.
+        /// </summary>
+        private const Double TRIP_BALANCE_BCY = 1e-9;
+
+        /// <summary>Borrow still unreserved that is too small to deepen the reserve for or to warn about, in BCY.</summary>
+        private const Double RESERVE_SHORT_BCY = 0.05;
+
         /// <summary>A slope flatter than this, in metres per metre, has no downhill cut direction.</summary>
         private const Double FLAT_SLOPE = 0.001;
 
@@ -2691,7 +2700,7 @@ namespace HaulBuilder
 
                 // The fill may be short of the cut. Put the extra cut back, from the last cells.
                 Double CutLeftBank = (Bowl - Room) - (Bowl - Room - Need);
-                while ((CutLeftBank > 1e-4) && (Cuts.Count > 0))
+                while ((CutLeftBank > TRIP_BALANCE_BCY) && (Cuts.Count > 0))
                 {
                     Int32 Last = Cuts.Count - 1;
                     ((Int32 Bx, Int32 By) Cell, Double DepthM) Cut = Cuts[Last];
@@ -2761,8 +2770,9 @@ namespace HaulBuilder
         }
 
         /// <summary>
-        /// Moves soil from field cells that finished high to field cells that finished low.
-        /// The trips are correcting trips. A cell is not cut below its design or filled above it.
+        /// Moves soil from cells that finished high to cells that finished low.
+        /// A road or pad cell is levelled to its pan target, so field surplus can close a gap the road stage left.
+        /// The trips are correcting trips. A cell is not cut below its target or filled above it.
         /// </summary>
         /// <param name="Grid">Survey in <see cref="Grid.Existing"/>, cell centres, and the yard factors.</param>
         /// <param name="Surface">Field design, the road passes, and the blade moves.</param>
@@ -2803,12 +2813,12 @@ namespace HaulBuilder
                 {
                     for (Int32 Bx = 0; Bx < Grid.Width; Bx += 1)
                     {
-                        if (!Grid.Valid[By, Bx] || Surface.Excluded[By, Bx] || (Surface.PanM[By, Bx] > LIFT_EPSILON_M))
+                        if (!Grid.Valid[By, Bx] || Surface.Excluded[By, Bx])
                         {
                             continue;
                         }
 
-                        Double Off = Elevation[By, Bx] - Surface.FieldDesignM[By, Bx];
+                        Double Off = Elevation[By, Bx] - (Surface.FieldDesignM[By, Bx] + Surface.PanM[By, Bx]);
                         if (Math.Abs(Off) > (ToleranceM + FINISH_COMPARE_SLACK_M))
                         {
                             OffDesign = true;
@@ -2884,7 +2894,7 @@ namespace HaulBuilder
 
                 // The fill may be short of the cut. Put the extra cut back, from the last cells.
                 Double Spare = Need;
-                while ((Spare > 1e-4) && (Cuts.Count > 0))
+                while ((Spare > TRIP_BALANCE_BCY) && (Cuts.Count > 0))
                 {
                     Int32 Last = Cuts.Count - 1;
                     ((Int32 Bx, Int32 By) Cell, Double DepthM) Cut = Cuts[Last];
@@ -2939,7 +2949,7 @@ namespace HaulBuilder
 
         /// <summary>
         /// Fails when a field cell finished off the design or a pan cell missed its pan target.
-        /// Open ends and the well casing are not required to meet the pan.
+        /// Tests use this. A run reports the same misses as warnings and keeps the plan.
         /// </summary>
         /// <param name="Survey">Existing ground before any pass.</param>
         /// <param name="Grid">Grid size, the valid mask, and the cell area.</param>
@@ -2958,6 +2968,40 @@ namespace HaulBuilder
             Double GradeBandMm = 0.0
             )
         {
+            FieldTargetMiss? FieldMiss = MeasureFieldTarget(Survey, Grid, Surface, Passes, ToleranceMm, GradeBandMm);
+            if (FieldMiss != null)
+            {
+                throw new InvalidOperationException(FieldMiss.FormatMessage());
+            }
+
+            PanTargetMiss? PanMiss = MeasurePanTarget(Survey, Grid, Surface, Passes, new List<Pass>(), ToleranceMm);
+            if (PanMiss != null)
+            {
+                throw new InvalidOperationException(PanMiss.FormatMessage());
+            }
+        }
+
+        /// <summary>
+        /// Measures field cells that finished too far from the field design.
+        /// The haul plan continues. Pan cells are scored by <see cref="MeasurePanTarget"/>.
+        /// </summary>
+        /// <param name="Survey">Existing ground before any pass.</param>
+        /// <param name="Grid">Grid size, the valid mask, and the cell area.</param>
+        /// <param name="Surface">Pan target, field design, open ends, casing, and the blade moves.</param>
+        /// <param name="Passes">Every pass, including the road stage and correcting.</param>
+        /// <param name="ToleranceMm">Finish tolerance in millimetres. Pan and owned road cells always use this.</param>
+        /// <param name="GradeBandMm">Grade band in millimetres. Zero holds every field cell to <paramref name="ToleranceMm"/>.</param>
+        /// <returns>The miss, or null when every checked cell is inside its tolerance.</returns>
+        internal static FieldTargetMiss? MeasureFieldTarget
+            (
+            Double[,] Survey,
+            Grid Grid,
+            RoadPadSurface Surface,
+            IReadOnlyList<Pass> Passes,
+            Double ToleranceMm,
+            Double GradeBandMm = 0.0
+            )
+        {
             Double ToleranceM = ToleranceMm / Constants.MILLIMETERS_PER_METER;
             // A band at or under the finish tolerance does not loosen the check.
             Double GradeBandM = GradeBandMm > ToleranceMm
@@ -2967,10 +3011,16 @@ namespace HaulBuilder
             ApplyPasses(Elevation, Passes);
             ApplyCells(Elevation, Surface.BladeCuts, -1.0);
             ApplyCells(Elevation, Surface.BladeFills, 1.0);
-            Int32 HighCount = 0;
-            Double WorstHigh = 0.0;
-            Int32 WorstHighBx = 0;
-            Int32 WorstHighBy = 0;
+            // Above is bank cut still in the field. Below is bank fill still missing, compaction included.
+            Double CutPer = Grid.AreaM2 * Constants.M3_TO_CY;
+            Double FillPer = CutPer * Grid.Compaction;
+            List<PanTargetMiss.Cell> Cells = new List<PanTargetMiss.Cell>();
+            Int32 Checked = 0;
+            Double AboveBcy = 0.0;
+            Double BelowBcy = 0.0;
+            Double WorstSigned = 0.0;
+            Int32 WorstBx = 0;
+            Int32 WorstBy = 0;
             Double WorstField = 0.0;
             for (Int32 By = 0; By < Grid.Height; By += 1)
             {
@@ -2981,6 +3031,7 @@ namespace HaulBuilder
                         continue;
                     }
 
+                    Checked += 1;
                     Double Off = Elevation[By, Bx] - Surface.FieldDesignM[By, Bx];
                     Double AbsOff = Math.Abs(Off);
                     if (AbsOff > WorstField)
@@ -2996,40 +3047,40 @@ namespace HaulBuilder
                         continue;
                     }
 
-                    HighCount += 1;
-                    if (Math.Abs(Off) > Math.Abs(WorstHigh))
+                    Cells.Add(new PanTargetMiss.Cell(Bx, By));
+                    if (Off > 0.0)
                     {
-                        WorstHigh = Off;
-                        WorstHighBx = Bx;
-                        WorstHighBy = By;
+                        AboveBcy += Off * CutPer;
+                    }
+                    else
+                    {
+                        BelowBcy += AbsOff * FillPer;
+                    }
+
+                    if (AbsOff > Math.Abs(WorstSigned))
+                    {
+                        WorstSigned = Off;
+                        WorstBx = Bx;
+                        WorstBy = By;
                     }
                 }
             }
 
-            Surface.FieldCellsOffDesign = HighCount;
+            Surface.FieldCellsOffDesign = Cells.Count;
             Surface.MaxFieldAbsErrorMm = WorstField * Constants.MILLIMETERS_PER_METER;
-            if (HighCount > 0)
+            if (Cells.Count == 0)
             {
-                throw new InvalidOperationException(String.Format(
-                    CultureInfo.InvariantCulture,
-                    "A field cell is more than the finish tolerance from the design. {0} cells, worst {1:F1} mm at ({2}, {3}).",
-                    HighCount,
-                    WorstHigh * Constants.MILLIMETERS_PER_METER,
-                    WorstHighBx,
-                    WorstHighBy));
+                return null;
             }
 
-            PanTargetMiss? Miss = MeasurePanTarget(
-                Survey,
-                Grid,
-                Surface,
-                Passes,
-                new List<Pass>(),
-                ToleranceMm);
-            if (Miss != null)
-            {
-                throw new InvalidOperationException(Miss.FormatMessage());
-            }
+            return new FieldTargetMiss(
+                WorstBx,
+                WorstBy,
+                WorstSigned * Constants.MILLIMETERS_PER_METER,
+                AboveBcy,
+                BelowBcy,
+                Cells,
+                Checked);
         }
 
         /// <summary>
@@ -3269,6 +3320,7 @@ namespace HaulBuilder
         /// Holds the pan deficit back as depth on blade-width lanes.
         /// A lane runs with the local cut, is at least four turning radii long, and an isolated cell is never reserved.
         /// Each cell gives at most <see cref="HaulBuilderOptions.ReserveMaxDepthFt"/> and keeps enough cut to stay a flow source.
+        /// Further layers of that depth are taken only when the first one cannot cover the borrow.
         /// </summary>
         /// <param name="Grid">Existing elevations.</param>
         /// <param name="Surface">Field design that receives the reserved depth and the lanes.</param>
@@ -3385,7 +3437,28 @@ namespace HaulBuilder
                 Need = ApplyLaneDepth(Surface, DepthM, BankPerM, CapM, Need, false);
             }
 
-            if (Need > 0.05)
+            // One capped layer can be too thin for a long road or two roads. The soil it leaves behind has no
+            // fill to go to, so the field finishes high and the road low. Take deeper layers, nearest lanes first.
+            // A zero cap is a request for no reserve and is left alone.
+            Double DeepestM = 0.0;
+            foreach (Double Depth in DepthM)
+            {
+                DeepestM = Math.Max(DeepestM, Depth);
+            }
+
+            Double LayerM = CapM;
+            while ((Need > RESERVE_SHORT_BCY) && (CapM > LIFT_EPSILON_M) && (LayerM < DeepestM))
+            {
+                LayerM += CapM;
+                Need = ApplyLaneDepth(Surface, DepthM, BankPerM, LayerM, Need, true);
+            }
+
+            if ((Need > RESERVE_SHORT_BCY) && (LayerM > CapM))
+            {
+                Need = ApplyLaneDepth(Surface, DepthM, BankPerM, LayerM, Need, false);
+            }
+
+            if (Need > RESERVE_SHORT_BCY)
             {
                 Surface.Warnings.Add(String.Format(
                     CultureInfo.InvariantCulture,
