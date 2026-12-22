@@ -657,14 +657,16 @@ namespace HaulBuilder
                     CancellationToken);
             }
 
-            // Guidance numbered these hauls. Road trips inserted next are not in that numbering.
-            Dictionary<Pass, Int32> GuidedRouteNumber = GuidedNumbers(Result.Route);
             if (Roads != null)
             {
                 // Field guidance has already run. FinishRoads inserts the road and pad
-                // trips ahead of correcting and copies their courses onto the guidance.
+                // trips ahead of correcting, moves the later hauls' numbers past them,
+                // and copies the road courses onto the guidance.
                 FinishRoads(Result, Grid, Flow, Roads, Opt, PassResult, Route);
             }
+
+            // The guidance numbers now follow the published route.
+            Dictionary<Pass, Int32> GuidedRouteNumber = GuidedNumbers(Result.Route);
 
             // Balance before the clock so hours are for routes that end empty.
             // The cycle check reads the closed bowls, which is the published plan.
@@ -726,8 +728,8 @@ namespace HaulBuilder
         /// <param name="Result">Run that receives the warning list.</param>
         /// <param name="Grid">Field grid for the bank-volume conversion.</param>
         /// <param name="GuidedRouteNumber">
-        /// Guidance route number of each haul, taken before road trips were inserted.
-        /// The cycle check uses it so a later insert does not pair a haul with another haul's path.
+        /// Guidance route number of each haul on the published route.
+        /// The cycle check uses it to pair a haul with its own path.
         /// </param>
         private static void PublishRouteSoilBalance
             (
@@ -1750,12 +1752,14 @@ namespace HaulBuilder
             HashSet<Pass> SweepPasses = SweepTail(Cleanup);
             Int32 HeadPassCount = Route.OrderedPasses.Count;
             List<Pass> OneSided;
+            List<Int32> RemovedMain;
             List<Pass> StrippedMain = StripAllocatedCellsFromPasses(
                 Route.OrderedPasses,
                 Cleanup.CutCells,
                 Cleanup.FillCells,
                 Grid,
-                out OneSided);
+                out OneSided,
+                out RemovedMain);
             // The side that stayed travels with the side cleanup already took.
             RouteSoilBalance.GiveRemainder(Cleanup.Passes, OneSided, Grid);
             if (Cleanup.Passes.Count == 0)
@@ -1918,7 +1922,8 @@ namespace HaulBuilder
                 Field,
                 HeadingDeg,
                 Options,
-                HeadPassCount);
+                HeadPassCount,
+                RemovedMain);
             Result.Messages.Add(String.Format(
                 CultureInfo.InvariantCulture,
                 "Appended {0} end-of-job cleanup haul route(s) grouping deferred scraps by area ({1:F3} BCY).",
@@ -1988,6 +1993,7 @@ namespace HaulBuilder
         /// <param name="OneSided">
         /// Routes that kept only cut or only fill. Empty when both sides survived or both were stripped.
         /// </param>
+        /// <param name="Removed">1-based numbers of the routes that are not returned, ascending.</param>
         /// <returns>Passes that still have both cut and fill.</returns>
         private static List<Pass> StripAllocatedCellsFromPasses
             (
@@ -1995,7 +2001,8 @@ namespace HaulBuilder
             IReadOnlyList<((Int32 Bx, Int32 By) Cell, Double DepthM)> CutCells,
             IReadOnlyList<((Int32 Bx, Int32 By) Cell, Double DepthM)> FillCells,
             Grid Grid,
-            out List<Pass> OneSided
+            out List<Pass> OneSided,
+            out List<Int32> Removed
             )
         {
             Dictionary<(Int32 Bx, Int32 By), Double> CutRemaining =
@@ -2005,6 +2012,7 @@ namespace HaulBuilder
             Double CutBcyPerDepthM = Grid.AreaM2 * Constants.M3_TO_CY;
             List<Pass> Output = new List<Pass>();
             OneSided = new List<Pass>();
+            Removed = new List<Int32>();
             for (Int32 Index = 0; Index < Passes.Count; Index += 1)
             {
                 Pass Pass = Passes[Index];
@@ -2014,6 +2022,7 @@ namespace HaulBuilder
                     SubtractDepths(Pass.FillCells, FillRemaining);
                 if ((NextCut.Count == 0) && (NextFill.Count == 0))
                 {
+                    Removed.Add(Index + 1);
                     continue;
                 }
 
@@ -2042,6 +2051,7 @@ namespace HaulBuilder
                     // Cells removed for a later sweep are a new list. The old step did not write it.
                     BladeUpCap.RetagIfCutChanged(Pass, Rebuilt, Grid, "other (strip)");
                     OneSided.Add(Rebuilt);
+                    Removed.Add(Index + 1);
                     continue;
                 }
 
@@ -3835,7 +3845,7 @@ namespace HaulBuilder
 
         /// <summary>
         /// Zero-based index of the first road trip in the published route.
-        /// When field guidance already used that pass number, the road routes start after it.
+        /// When the trips are not on that route, they are numbered after the last guided haul.
         /// </summary>
         /// <param name="Result">Run whose route and guidance points are already published.</param>
         /// <param name="RoadPasses">Road and pad trips appended to that route.</param>
@@ -3876,8 +3886,7 @@ namespace HaulBuilder
 
             for (Int32 Index = 0; Index < Result.Route.OrderedPasses.Count; Index += 1)
             {
-                if (ReferenceEquals(Result.Route.OrderedPasses[Index], RoadPasses[0])
-                    && ((Index + 1) >= NextPass))
+                if (ReferenceEquals(Result.Route.OrderedPasses[Index], RoadPasses[0]))
                 {
                     return Index;
                 }
@@ -4104,6 +4113,7 @@ namespace HaulBuilder
                 InsertRoadPasses(Result, Result.PassResult, Result.Route, RoadPasses);
             }
 
+            ShiftGuidancePastRoads(Result, RoadPasses);
             List<Pass> Finished = (Result.PassResult != null)
                 ? Result.PassResult.Passes
                 : PlannedPasses.Passes;
@@ -4267,6 +4277,126 @@ namespace HaulBuilder
             for (Int32 Index = 0; Index < Route.OrderedPasses.Count; Index += 1)
             {
                 Route.Order.Add(Passes.Passes.IndexOf(Route.OrderedPasses[Index]));
+            }
+        }
+
+        /// <summary>
+        /// Moves the guidance number of every haul behind the inserted road trips.
+        /// Guidance was numbered before those trips existed, so without this a haul is shown with another haul's path.
+        /// </summary>
+        /// <param name="Result">Run whose waypoints, lifecycle, clock, and warnings are renumbered.</param>
+        /// <param name="RoadPasses">Road trips, already inserted into the published route as one block.</param>
+        internal static void ShiftGuidancePastRoads
+            (
+            HaulBuilderResult Result,
+            IReadOnlyList<Pass> RoadPasses
+            )
+        {
+            if ((Result.Route == null) || (RoadPasses.Count == 0))
+            {
+                return;
+            }
+
+            Int32 InsertedAt = Result.Route.OrderedPasses.IndexOf(RoadPasses[0]);
+            if (InsertedAt < 0)
+            {
+                return;
+            }
+
+            Int32 Added = RoadPasses.Count;
+            Int32 Moved(Int32 Number)
+            {
+                return Number > InsertedAt ? Number + Added : Number;
+            }
+
+            MoveWaypoints(Result.GuidancePoints, Moved);
+            if ((Result.Guidance != null) && !ReferenceEquals(Result.Guidance.Points, Result.GuidancePoints))
+            {
+                MoveWaypoints(Result.Guidance.Points, Moved);
+            }
+
+            if (Result.LifecycleGuidance != null)
+            {
+                // The refused-leaving copy can share segments with the published list. Each moves once.
+                HashSet<LifecyclePlanner.Segment> Segments =
+                    new HashSet<LifecyclePlanner.Segment>(Result.LifecycleGuidance.Segments);
+                if (Result.LifecycleGuidance.LeavingForbiddenSegments != null)
+                {
+                    Segments.UnionWith(Result.LifecycleGuidance.LeavingForbiddenSegments);
+                }
+
+                foreach (LifecyclePlanner.Segment Segment in Segments)
+                {
+                    Segment.RouteNumber = Moved(Segment.RouteNumber);
+                }
+            }
+
+            if (Result.DetailedGuidanceTime != null)
+            {
+                MoveKeys(Result.DetailedGuidanceTime.RouteSeconds, Moved);
+                MoveKeys(Result.DetailedGuidanceTime.RouteDistanceM, Moved);
+            }
+
+            for (Int32 Index = 0; Index < Result.DrivabilityIssues.Count; Index += 1)
+            {
+                DrivabilityIssue Issue = Result.DrivabilityIssues[Index];
+                Result.DrivabilityIssues[Index] = new DrivabilityIssue(Moved(Issue.RouteNumber), Issue.Warning);
+            }
+        }
+
+        /// <summary>
+        /// Rewrites the haul number on each waypoint. Everything else on the waypoint is kept.
+        /// </summary>
+        /// <param name="Points">Waypoints, updated in place.</param>
+        /// <param name="Moved">New number for an old one.</param>
+        private static void MoveWaypoints
+            (
+            List<GuidancePoint> Points,
+            Func<Int32, Int32> Moved
+            )
+        {
+            for (Int32 Index = 0; Index < Points.Count; Index += 1)
+            {
+                GuidancePoint Point = Points[Index];
+                Int32 Number = Moved(Point.PassNo);
+                if (Number == Point.PassNo)
+                {
+                    continue;
+                }
+
+                Points[Index] = new GuidancePoint(
+                    Point.Seq,
+                    Number,
+                    Point.Action,
+                    Point.Blade,
+                    Point.X,
+                    Point.Y,
+                    Point.Lat,
+                    Point.Lon,
+                    Point.DepthMm,
+                    Point.HeadingDeg,
+                    Point.SegDistM,
+                    Point.CumDistM,
+                    Point.Instruction);
+            }
+        }
+
+        /// <summary>
+        /// Rewrites the haul number each value is stored under.
+        /// </summary>
+        /// <param name="Values">Values by haul number, updated in place.</param>
+        /// <param name="Moved">New number for an old one.</param>
+        private static void MoveKeys
+            (
+            Dictionary<Int32, Double> Values,
+            Func<Int32, Int32> Moved
+            )
+        {
+            List<KeyValuePair<Int32, Double>> Old = new List<KeyValuePair<Int32, Double>>(Values);
+            Values.Clear();
+            foreach (KeyValuePair<Int32, Double> Entry in Old)
+            {
+                Values[Moved(Entry.Key)] = Entry.Value;
             }
         }
 

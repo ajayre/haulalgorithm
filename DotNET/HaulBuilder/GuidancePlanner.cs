@@ -344,7 +344,11 @@ static public class GuidancePlanner
     /// <param name="Field">AGD field model.</param>
     /// <param name="HeadingDeg">Lane axis heading.</param>
     /// <param name="Options">Production options for retiming.</param>
-    /// <param name="HeadPassCount">Number of main-job passes before cleanup.</param>
+    /// <param name="HeadPassCount">Number of main-job passes the head plan was guided with.</param>
+    /// <param name="RemovedHeadPasses">
+    /// 1-based main-job passes, ascending, whose soil cleanup took. They are not on <paramref name="CombinedRoute"/>,
+    /// so their driving is removed and the passes after them move up.
+    /// </param>
     /// <returns>Merged guidance build result.</returns>
     static public BuildResult Concatenate
         (
@@ -355,7 +359,8 @@ static public class GuidancePlanner
         AgdField Field,
         Double HeadingDeg,
         HaulBuilderOptions Options,
-        Int32 HeadPassCount
+        Int32 HeadPassCount,
+        IReadOnlyList<Int32> RemovedHeadPasses
         )
     {
         if (Head == null)
@@ -386,24 +391,30 @@ static public class GuidancePlanner
         {
             throw new ArgumentOutOfRangeException(nameof(HeadPassCount));
         }
+        if (RemovedHeadPasses == null)
+        {
+            throw new ArgumentNullException(nameof(RemovedHeadPasses));
+        }
 
+        Double DiameterFt = Options.MinimumTurningDiameterFt > 0.0
+            ? Options.MinimumTurningDiameterFt
+            : Constants.DEFAULT_TURNING_CIRCLE_FT;
+        Double StitchRadiusM = DiameterFt * Constants.HALF_SCALE * Constants.FEET_TO_METERS;
+        List<LifecyclePlanner.Segment> Segments =
+            new List<LifecyclePlanner.Segment>(Head.Lifecycle.Segments);
+        LifecycleJoinRepair.RemoveHauls(Segments, RemovedHeadPasses, StitchRadiusM, Grid);
+        Int32 TailOffset = HeadPassCount - RemovedHeadPasses.Count;
         // Intent: cleanup was planned as its own 1..N route; renumber onto the job tail.
         foreach (LifecyclePlanner.Segment Segment in Tail.Lifecycle.Segments)
         {
             if (Segment.RouteNumber > 0)
             {
-                Segment.RouteNumber += HeadPassCount;
+                Segment.RouteNumber += TailOffset;
             }
         }
-        List<LifecyclePlanner.Segment> Segments =
-            new List<LifecyclePlanner.Segment>(Head.Lifecycle.Segments);
         Segments.AddRange(Tail.Lifecycle.Segments);
         // The stitch between the main plan and the cleanup plan is a new join.
         // Repair it the same way each half was repaired, before the hours are timed.
-        Double DiameterFt = Options.MinimumTurningDiameterFt > 0.0
-            ? Options.MinimumTurningDiameterFt
-            : Constants.DEFAULT_TURNING_CIRCLE_FT;
-        Double StitchRadiusM = DiameterFt * Constants.HALF_SCALE * Constants.FEET_TO_METERS;
         List<LifecyclePlanner.Segment>? Forbidden = null;
         if ((Head.Lifecycle.LeavingForbiddenSegments != null)
             && (Tail.Lifecycle.LeavingForbiddenSegments != null))
@@ -415,11 +426,16 @@ static public class GuidancePlanner
             {
                 if (TailShadow[Index].RouteNumber > 0)
                 {
-                    TailShadow[Index].RouteNumber += HeadPassCount;
+                    TailShadow[Index].RouteNumber += TailOffset;
                 }
             }
 
             Forbidden = LifecycleJoinRepair.CloneSegments(Head.Lifecycle.LeavingForbiddenSegments);
+            using (LeaveFieldMeasure.ForbidLeaving())
+            {
+                LifecycleJoinRepair.RemoveHauls(Forbidden, RemovedHeadPasses, StitchRadiusM, Grid);
+            }
+
             Forbidden.AddRange(TailShadow);
         }
 
@@ -448,6 +464,11 @@ static public class GuidancePlanner
             Lifecycle, Timing, CombinedRoute, Grid, Field, HeadingDeg, Options);
         List<LifecyclePlanner.PassPlan> Passes =
             new List<LifecyclePlanner.PassPlan>(Head.Passes);
+        for (Int32 Index = RemovedHeadPasses.Count - 1; Index >= 0; Index -= 1)
+        {
+            Passes.RemoveAt(RemovedHeadPasses[Index] - 1);
+        }
+
         Passes.AddRange(Tail.Passes);
         BuildResult Merged = new BuildResult(Lifecycle, Timing, Guidance, Passes);
         Merged.FailedRouteCount = Head.FailedRouteCount + Tail.FailedRouteCount;

@@ -2600,6 +2600,7 @@ namespace HaulBuilder
         /// Cuts the reserve the road stage left and fills the pan gap it left.
         /// Field cells still outside the finish tolerance are then levelled against each other.
         /// The trips are correcting trips. A cell is cut or filled at most one lift deep.
+        /// Each trip works one area. Soil too thin or too scattered for a trip is left for finishing.
         /// </summary>
         /// <param name="Grid">Cell centres and the yard factors.</param>
         /// <param name="Surface">Unused reserve and the pan gap. The unused figure is updated.</param>
@@ -2621,136 +2622,43 @@ namespace HaulBuilder
             }
 
             Double CutPer = Grid.AreaM2 * Constants.M3_TO_CY;
-            Double FillPer = CutPer * Grid.Compaction;
-            Double Bowl = Options.ScraperCapacityLcy / Options.SwellFactor;
             Double MaxDepth = Options.MaxDepthMm / Constants.MILLIMETERS_PER_METER;
             Int32 Guard = 0;
-            while (Guard < 10000)
+            while (Guard < 1000)
             {
                 Guard += 1;
                 List<((Int32 Bx, Int32 By) Cell, Double DepthM)> Cuts =
                     new List<((Int32 Bx, Int32 By) Cell, Double DepthM)>();
                 List<((Int32 Bx, Int32 By) Cell, Double DepthM)> Fills =
                     new List<((Int32 Bx, Int32 By) Cell, Double DepthM)>();
-                Double Room = Bowl;
-                for (Int32 By = 0; (By < Grid.Height) && (Room > 1e-4); By += 1)
+                for (Int32 By = 0; By < Grid.Height; By += 1)
                 {
-                    for (Int32 Bx = 0; (Bx < Grid.Width) && (Room > 1e-4); Bx += 1)
+                    for (Int32 Bx = 0; Bx < Grid.Width; Bx += 1)
                     {
-                        if (Surface.UnusedDepthM[By, Bx] <= LIFT_EPSILON_M)
+                        if (Surface.UnusedDepthM[By, Bx] > LIFT_EPSILON_M)
                         {
-                            continue;
+                            Cuts.Add(((Bx, By), Math.Min(Surface.UnusedDepthM[By, Bx], MaxDepth)));
                         }
 
-                        Double Depth = Math.Min(Surface.UnusedDepthM[By, Bx], Math.Min(MaxDepth, Room / Math.Max(CutPer, 1e-9)));
-                        if (Depth <= LIFT_EPSILON_M)
+                        if ((Surface.PanGapM[By, Bx] > LIFT_EPSILON_M) && !Surface.Excluded[By, Bx])
                         {
-                            continue;
+                            Fills.Add(((Bx, By), Math.Min(Surface.PanGapM[By, Bx], MaxDepth)));
                         }
-
-                        Cuts.Add(((Bx, By), Depth));
-                        Surface.UnusedDepthM[By, Bx] -= Depth;
-                        Room -= Depth * CutPer;
                     }
                 }
 
-                if (Cuts.Count == 0)
+                List<Pass> Trips = PackNearbyTrips(Grid, Cuts, Fills, Options);
+                if (Trips.Count == 0)
                 {
                     break;
                 }
 
-                Double Need = (Bowl - Room);
-                for (Int32 By = 0; (By < Grid.Height) && (Need > 1e-4); By += 1)
+                AppendCorrectingTrips(Trips, Passes, Ledger);
+                foreach (Pass Trip in Trips)
                 {
-                    for (Int32 Bx = 0; (Bx < Grid.Width) && (Need > 1e-4); Bx += 1)
-                    {
-                        if ((Surface.PanGapM[By, Bx] <= LIFT_EPSILON_M) || Surface.Excluded[By, Bx])
-                        {
-                            continue;
-                        }
-
-                        Double Depth = Math.Min(Surface.PanGapM[By, Bx], Math.Min(MaxDepth, Need / Math.Max(FillPer, 1e-9)));
-                        if (Depth <= LIFT_EPSILON_M)
-                        {
-                            continue;
-                        }
-
-                        Fills.Add(((Bx, By), Depth));
-                        Surface.PanGapM[By, Bx] -= Depth;
-                        Need -= Depth * FillPer;
-                    }
+                    ApplyCells(Surface.UnusedDepthM, Trip.CutCells, -1.0);
+                    ApplyCells(Surface.PanGapM, Trip.FillCells, -1.0);
                 }
-
-                Double Placed = Bowl - Room - Need;
-                if ((Fills.Count == 0) || (Placed <= 1e-4))
-                {
-                    // No pan gap left for this cut. Put the depth back and stop.
-                    foreach (((Int32 Bx, Int32 By) Cell, Double DepthM) Cut in Cuts)
-                    {
-                        Surface.UnusedDepthM[Cut.Cell.By, Cut.Cell.Bx] += Cut.DepthM;
-                    }
-
-                    foreach (((Int32 Bx, Int32 By) Cell, Double DepthM) Fill in Fills)
-                    {
-                        Surface.PanGapM[Fill.Cell.By, Fill.Cell.Bx] += Fill.DepthM;
-                    }
-
-                    break;
-                }
-
-                // The fill may be short of the cut. Put the extra cut back, from the last cells.
-                Double CutLeftBank = (Bowl - Room) - (Bowl - Room - Need);
-                while ((CutLeftBank > TRIP_BALANCE_BCY) && (Cuts.Count > 0))
-                {
-                    Int32 Last = Cuts.Count - 1;
-                    ((Int32 Bx, Int32 By) Cell, Double DepthM) Cut = Cuts[Last];
-                    Double Bank = Cut.DepthM * CutPer;
-                    if (Bank <= (CutLeftBank + 1e-9))
-                    {
-                        Surface.UnusedDepthM[Cut.Cell.By, Cut.Cell.Bx] += Cut.DepthM;
-                        Cuts.RemoveAt(Last);
-                        CutLeftBank -= Bank;
-                    }
-                    else
-                    {
-                        Double Give = CutLeftBank / Math.Max(CutPer, 1e-9);
-                        Surface.UnusedDepthM[Cut.Cell.By, Cut.Cell.Bx] += Give;
-                        Cuts[Last] = (Cut.Cell, Cut.DepthM - Give);
-                        CutLeftBank = 0.0;
-                    }
-                }
-
-                if (Cuts.Count == 0)
-                {
-                    foreach (((Int32 Bx, Int32 By) Cell, Double DepthM) Fill in Fills)
-                    {
-                        Surface.PanGapM[Fill.Cell.By, Fill.Cell.Bx] += Fill.DepthM;
-                    }
-
-                    break;
-                }
-
-                Double Load = 0.0;
-                foreach (((Int32 Bx, Int32 By) Cell, Double DepthM) Cut in Cuts)
-                {
-                    Load += Cut.DepthM * CutPer;
-                    Ledger.AddRequiredCut(Cut.Cell.By, Cut.Cell.Bx, Cut.DepthM);
-                }
-
-                foreach (((Int32 Bx, Int32 By) Cell, Double DepthM) Fill in Fills)
-                {
-                    Ledger.AddRequiredFill(Fill.Cell.By, Fill.Cell.Bx, Fill.DepthM);
-                }
-
-                (Double X, Double Y) CutStart = (Grid.CenterX[Cuts[0].Cell.By, Cuts[0].Cell.Bx], Grid.CenterY[Cuts[0].Cell.By, Cuts[0].Cell.Bx]);
-                (Double X, Double Y) CutEnd = (Grid.CenterX[Cuts[Cuts.Count - 1].Cell.By, Cuts[Cuts.Count - 1].Cell.Bx], Grid.CenterY[Cuts[Cuts.Count - 1].Cell.By, Cuts[Cuts.Count - 1].Cell.Bx]);
-                (Double X, Double Y) FillStart = (Grid.CenterX[Fills[0].Cell.By, Fills[0].Cell.Bx], Grid.CenterY[Fills[0].Cell.By, Fills[0].Cell.Bx]);
-                (Double X, Double Y) FillEnd = (Grid.CenterX[Fills[Fills.Count - 1].Cell.By, Fills[Fills.Count - 1].Cell.Bx], Grid.CenterY[Fills[Fills.Count - 1].Cell.By, Fills[Fills.Count - 1].Cell.Bx]);
-                Double Haul = Distance(CutEnd.X, CutEnd.Y, FillStart.X, FillStart.Y);
-                Pass Trip = new Pass(Cuts, Fills, Load, Haul, CutStart, CutEnd, FillStart, FillEnd);
-                Trip.Stage = HaulStage.Correcting;
-                Trip.RibbonOrder = true;
-                Passes.Add(Trip);
             }
 
             Double Left = 0.0;
@@ -2773,6 +2681,8 @@ namespace HaulBuilder
         /// Moves soil from cells that finished high to cells that finished low.
         /// A road or pad cell is levelled to its pan target, so field surplus can close a gap the road stage left.
         /// The trips are correcting trips. A cell is not cut below its target or filled above it.
+        /// Only cells the finish check would report are moved, and each trip works one area.
+        /// What is left is too little for the scraper and goes to finishing.
         /// </summary>
         /// <param name="Grid">Survey in <see cref="Grid.Existing"/>, cell centres, and the yard factors.</param>
         /// <param name="Surface">Field design, the road passes, and the blade moves.</param>
@@ -2798,17 +2708,16 @@ namespace HaulBuilder
 
             ApplyCells(Elevation, Surface.BladeCuts, -1.0);
             ApplyCells(Elevation, Surface.BladeFills, 1.0);
-            Double CutPer = Grid.AreaM2 * Constants.M3_TO_CY;
-            Double FillPer = CutPer * Grid.Compaction;
-            Double Bowl = Options.ScraperCapacityLcy / Options.SwellFactor;
             Double MaxDepth = Options.MaxDepthMm / Constants.MILLIMETERS_PER_METER;
+            Double BandM = Math.Max(ToleranceM, Options.GradeToleranceMm / Constants.MILLIMETERS_PER_METER);
             Int32 Guard = 0;
             while (Guard < 1000)
             {
                 Guard += 1;
-                Boolean OffDesign = false;
-                List<(Int32 Bx, Int32 By, Double ExcessM)> Donors = new List<(Int32 Bx, Int32 By, Double ExcessM)>();
-                List<(Int32 Bx, Int32 By, Double HoleM)> Holes = new List<(Int32 Bx, Int32 By, Double HoleM)>();
+                List<((Int32 Bx, Int32 By) Cell, Double DepthM)> Cuts =
+                    new List<((Int32 Bx, Int32 By) Cell, Double DepthM)>();
+                List<((Int32 Bx, Int32 By) Cell, Double DepthM)> Fills =
+                    new List<((Int32 Bx, Int32 By) Cell, Double DepthM)>();
                 for (Int32 By = 0; By < Grid.Height; By += 1)
                 {
                     for (Int32 Bx = 0; Bx < Grid.Width; Bx += 1)
@@ -2818,131 +2727,93 @@ namespace HaulBuilder
                             continue;
                         }
 
+                        // The same limits the finish check uses. A cell inside them is land-plane work.
+                        Boolean RoadCell = (Surface.PanM[By, Bx] > LIFT_EPSILON_M) || (Surface.OwnerIndex[By, Bx] >= 0);
+                        Double LimitM = (RoadCell ? ToleranceM : BandM) + FINISH_COMPARE_SLACK_M;
                         Double Off = Elevation[By, Bx] - (Surface.FieldDesignM[By, Bx] + Surface.PanM[By, Bx]);
-                        if (Math.Abs(Off) > (ToleranceM + FINISH_COMPARE_SLACK_M))
+                        if (Off > LimitM)
                         {
-                            OffDesign = true;
+                            Cuts.Add(((Bx, By), Math.Min(Off, MaxDepth)));
                         }
-
-                        if (Off > LIFT_EPSILON_M)
+                        else if (Off < -LimitM)
                         {
-                            Donors.Add((Bx, By, Off));
-                        }
-                        else if (Off < -LIFT_EPSILON_M)
-                        {
-                            Holes.Add((Bx, By, -Off));
+                            Fills.Add(((Bx, By), Math.Min(-Off, MaxDepth)));
                         }
                     }
                 }
 
-                if (!OffDesign || (Donors.Count == 0) || (Holes.Count == 0))
+                List<Pass> Trips = PackNearbyTrips(Grid, Cuts, Fills, Options);
+                if (Trips.Count == 0)
                 {
                     break;
                 }
 
-                Donors.Sort((Left, Right) => Right.ExcessM.CompareTo(Left.ExcessM));
-                Holes.Sort((Left, Right) => Right.HoleM.CompareTo(Left.HoleM));
-                List<((Int32 Bx, Int32 By) Cell, Double DepthM)> Cuts =
-                    new List<((Int32 Bx, Int32 By) Cell, Double DepthM)>();
-                List<((Int32 Bx, Int32 By) Cell, Double DepthM)> Fills =
-                    new List<((Int32 Bx, Int32 By) Cell, Double DepthM)>();
-                Double Room = Bowl;
-                for (Int32 Index = 0; (Index < Donors.Count) && (Room > 1e-4); Index += 1)
+                AppendCorrectingTrips(Trips, Passes, Ledger);
+                ApplyPasses(Elevation, Trips);
+            }
+        }
+
+        /// <summary>
+        /// Packs leftover cut and fill into trips that each work one area.
+        /// A trip under the short-trip load is not worth a haul. Its cells are left for finishing.
+        /// </summary>
+        /// <param name="Grid">Field grid.</param>
+        /// <param name="Cuts">Cells that are high, each at most one lift deep.</param>
+        /// <param name="Fills">Cells that are low, each at most one lift deep.</param>
+        /// <param name="Options">Bowl, turning diameter, reach, and the short-trip load.</param>
+        /// <returns>The trips. Empty when nothing nearby is worth a haul.</returns>
+        private static List<Pass> PackNearbyTrips
+            (
+            Grid Grid,
+            List<((Int32 Bx, Int32 By) Cell, Double DepthM)> Cuts,
+            List<((Int32 Bx, Int32 By) Cell, Double DepthM)> Fills,
+            HaulBuilderOptions Options
+            )
+        {
+            if ((Cuts.Count == 0) || (Fills.Count == 0))
+            {
+                return new List<Pass>();
+            }
+
+            Double Bowl = Options.ScraperCapacityLcy / Options.SwellFactor;
+            Double FloorBcy = Options.Optimization.PackingMinLoadPct * Bowl;
+            LeftoverPacker.CellPackResult Packed = LeftoverPacker.PackCells(
+                Grid,
+                Cuts,
+                Fills,
+                Bowl,
+                SmallLoadRules.ReachMetres(
+                    Options.Optimization.MultiPassReachFt,
+                    Options.MinimumTurningDiameterFt));
+            return Packed.Passes.FindAll(Trip => (Trip.LoadBcy > TRIP_BALANCE_BCY) && (Trip.LoadBcy >= FloorBcy));
+        }
+
+        /// <summary>
+        /// Adds packed trips to the plan as correcting trips and records the soil they move.
+        /// </summary>
+        /// <param name="Trips">Trips from <see cref="PackNearbyTrips"/>.</param>
+        /// <param name="Passes">Plan the trips are appended to.</param>
+        /// <param name="Ledger">Required depths for the soil these trips move.</param>
+        private static void AppendCorrectingTrips
+            (
+            List<Pass> Trips,
+            List<Pass> Passes,
+            HaulWorkLedger Ledger
+            )
+        {
+            foreach (Pass Trip in Trips)
+            {
+                Trip.Stage = HaulStage.Correcting;
+                foreach (((Int32 Bx, Int32 By) Cell, Double DepthM) Cut in Trip.CutCells)
                 {
-                    (Int32 Bx, Int32 By, Double ExcessM) Donor = Donors[Index];
-                    Double Depth = Math.Min(Donor.ExcessM, Math.Min(MaxDepth, Room / Math.Max(CutPer, 1e-9)));
-                    if (Depth <= LIFT_EPSILON_M)
-                    {
-                        continue;
-                    }
-
-                    Cuts.Add(((Donor.Bx, Donor.By), Depth));
-                    Elevation[Donor.By, Donor.Bx] -= Depth;
-                    Room -= Depth * CutPer;
-                }
-
-                Double Need = Bowl - Room;
-                for (Int32 Index = 0; (Index < Holes.Count) && (Need > 1e-4); Index += 1)
-                {
-                    (Int32 Bx, Int32 By, Double HoleM) Hole = Holes[Index];
-                    Double Depth = Math.Min(Hole.HoleM, Math.Min(MaxDepth, Need / Math.Max(FillPer, 1e-9)));
-                    if (Depth <= LIFT_EPSILON_M)
-                    {
-                        continue;
-                    }
-
-                    Fills.Add(((Hole.Bx, Hole.By), Depth));
-                    Elevation[Hole.By, Hole.Bx] += Depth;
-                    Need -= Depth * FillPer;
-                }
-
-                Double Placed = (Bowl - Room) - Need;
-                if ((Fills.Count == 0) || (Placed <= 1e-4))
-                {
-                    foreach (((Int32 Bx, Int32 By) Cell, Double DepthM) Cut in Cuts)
-                    {
-                        Elevation[Cut.Cell.By, Cut.Cell.Bx] += Cut.DepthM;
-                    }
-
-                    foreach (((Int32 Bx, Int32 By) Cell, Double DepthM) Fill in Fills)
-                    {
-                        Elevation[Fill.Cell.By, Fill.Cell.Bx] -= Fill.DepthM;
-                    }
-
-                    break;
-                }
-
-                // The fill may be short of the cut. Put the extra cut back, from the last cells.
-                Double Spare = Need;
-                while ((Spare > TRIP_BALANCE_BCY) && (Cuts.Count > 0))
-                {
-                    Int32 Last = Cuts.Count - 1;
-                    ((Int32 Bx, Int32 By) Cell, Double DepthM) Cut = Cuts[Last];
-                    Double Bank = Cut.DepthM * CutPer;
-                    if (Bank <= (Spare + 1e-9))
-                    {
-                        Elevation[Cut.Cell.By, Cut.Cell.Bx] += Cut.DepthM;
-                        Cuts.RemoveAt(Last);
-                        Spare -= Bank;
-                    }
-                    else
-                    {
-                        Double Give = Spare / Math.Max(CutPer, 1e-9);
-                        Elevation[Cut.Cell.By, Cut.Cell.Bx] += Give;
-                        Cuts[Last] = (Cut.Cell, Cut.DepthM - Give);
-                        Spare = 0.0;
-                    }
-                }
-
-                if (Cuts.Count == 0)
-                {
-                    foreach (((Int32 Bx, Int32 By) Cell, Double DepthM) Fill in Fills)
-                    {
-                        Elevation[Fill.Cell.By, Fill.Cell.Bx] -= Fill.DepthM;
-                    }
-
-                    break;
-                }
-
-                Double Load = 0.0;
-                foreach (((Int32 Bx, Int32 By) Cell, Double DepthM) Cut in Cuts)
-                {
-                    Load += Cut.DepthM * CutPer;
                     Ledger.AddRequiredCut(Cut.Cell.By, Cut.Cell.Bx, Cut.DepthM);
                 }
 
-                foreach (((Int32 Bx, Int32 By) Cell, Double DepthM) Fill in Fills)
+                foreach (((Int32 Bx, Int32 By) Cell, Double DepthM) Fill in Trip.FillCells)
                 {
                     Ledger.AddRequiredFill(Fill.Cell.By, Fill.Cell.Bx, Fill.DepthM);
                 }
 
-                (Double X, Double Y) CutStart = (Grid.CenterX[Cuts[0].Cell.By, Cuts[0].Cell.Bx], Grid.CenterY[Cuts[0].Cell.By, Cuts[0].Cell.Bx]);
-                (Double X, Double Y) CutEnd = (Grid.CenterX[Cuts[Cuts.Count - 1].Cell.By, Cuts[Cuts.Count - 1].Cell.Bx], Grid.CenterY[Cuts[Cuts.Count - 1].Cell.By, Cuts[Cuts.Count - 1].Cell.Bx]);
-                (Double X, Double Y) FillStart = (Grid.CenterX[Fills[0].Cell.By, Fills[0].Cell.Bx], Grid.CenterY[Fills[0].Cell.By, Fills[0].Cell.Bx]);
-                (Double X, Double Y) FillEnd = (Grid.CenterX[Fills[Fills.Count - 1].Cell.By, Fills[Fills.Count - 1].Cell.Bx], Grid.CenterY[Fills[Fills.Count - 1].Cell.By, Fills[Fills.Count - 1].Cell.Bx]);
-                Pass Trip = new Pass(Cuts, Fills, Load, Distance(CutEnd.X, CutEnd.Y, FillStart.X, FillStart.Y), CutStart, CutEnd, FillStart, FillEnd);
-                Trip.Stage = HaulStage.Correcting;
-                Trip.RibbonOrder = true;
                 Passes.Add(Trip);
             }
         }

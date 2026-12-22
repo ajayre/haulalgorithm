@@ -183,6 +183,52 @@ namespace HaulBuilder.Tests
         }
 
         /// <summary>
+        /// Specks all over the field and two worthwhile patches. The patches are hauled.
+        /// The specks inside the finish tolerance stay for the land plane, and no trip gathers cells from the whole field.
+        /// </summary>
+        [Fact]
+        public void CloseUnusedReserve_LeavesScatteredSpecksForFinishing()
+        {
+            const Int32 Size = 30;
+            const Double SPECK_M = 4.0 / Constants.MILLIMETERS_PER_METER;
+            const Double PATCH_M = 60.0 / Constants.MILLIMETERS_PER_METER;
+            Grid Grid = CreateGrid(Size, COMPACTION);
+            RoadPadSurface Surface = new RoadPadSurface(Size, Size);
+            for (Int32 By = 0; By < Size; By += 1)
+            {
+                for (Int32 Bx = 0; Bx < Size; Bx += 1)
+                {
+                    Surface.FieldDesignM[By, Bx] = FIELD_M;
+                    Surface.OwnerIndex[By, Bx] = -1;
+                    Double Off = ((Bx + By) % 2) == 0 ? SPECK_M : -SPECK_M;
+                    if ((By >= 4) && (By < 16) && (Bx >= 4) && (Bx < 8))
+                    {
+                        Off = PATCH_M;
+                    }
+                    else if ((By >= 4) && (By < 16) && (Bx >= 12) && (Bx < 16))
+                    {
+                        Off = -PATCH_M;
+                    }
+
+                    Grid.Existing[By, Bx] = FIELD_M + Off;
+                }
+            }
+
+            HaulBuilderOptions Options = new HaulBuilderOptions { ToleranceMm = TOLERANCE_MM };
+            List<Pass> Trips = new List<Pass>();
+            RoadPadBuild.CloseUnusedReserve(Grid, Surface, Trips, HaulWorkLedger.Build(Grid, TOLERANCE_MM), Options);
+
+            Assert.NotEmpty(Trips);
+            foreach (Pass Trip in Trips)
+            {
+                Assert.All(Trip.CutCells, Cut => Assert.InRange(Cut.Cell.Bx, 4, 7));
+                Assert.All(Trip.CutCells, Cut => Assert.InRange(Cut.Cell.By, 4, 15));
+                Assert.All(Trip.FillCells, Fill => Assert.InRange(Fill.Cell.Bx, 12, 15));
+                Assert.All(Trip.FillCells, Fill => Assert.InRange(Fill.Cell.By, 4, 15));
+            }
+        }
+
+        /// <summary>
         /// Builds a valid square grid at zero elevation.
         /// </summary>
         /// <param name="Size">Width and height in cells.</param>

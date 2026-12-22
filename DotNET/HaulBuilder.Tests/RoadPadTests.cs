@@ -515,8 +515,8 @@ namespace HaulBuilder.Tests
 
         /// <summary>
         /// Two roads cross a slope, so each has a high end and a low end.
-        /// No field cell finishes above the design, every pan cell finishes on its pan target,
-        /// and the road reserve balances the pan deficit.
+        /// Every pan cell finishes on its pan target, the field keeps less than a yard of leftover
+        /// for finishing, and the road reserve balances the pan deficit.
         /// </summary>
         [Fact]
         public void CrossedRoadsOnASlopeFinishOnThePan()
@@ -564,13 +564,10 @@ namespace HaulBuilder.Tests
                     Message => Message.StartsWith("Road reserve:", StringComparison.Ordinal));
                 RoadPadBuild.RequireRoadBalance(Result.RoadPads);
                 Assert.True(Result.RoadPads.UnusedReserveBcy <= 0.05);
-                Assert.Equal(0, Result.RoadPads.FieldCellsOffDesign);
-                RoadPadBuild.RequireFinish(
-                    Result.Grid.Existing,
-                    Result.Grid,
-                    Result.RoadPads,
-                    Result.PassResult.Passes,
-                    Options.ToleranceMm);
+                Assert.Null(Result.PanTargetMiss);
+                // A cell or two too small for a haul is left for the land plane.
+                FieldTargetMiss? Left = Result.FieldTargetMiss;
+                Assert.True((Left == null) || ((Left.AboveBcy + Left.BelowBcy) < 1.0), Left?.FormatMessage());
             }
             finally
             {
@@ -616,6 +613,96 @@ namespace HaulBuilder.Tests
             }
             finally
             {
+                File.Delete(Field.Path);
+            }
+        }
+
+        /// <summary>
+        /// Leftover specks across the field are not gathered into one haul, and each haul
+        /// number on the guidance is the haul that path drives.
+        /// </summary>
+        [Fact]
+        public void GuidedHaulsStayLocalAndKeepTheirOwnPath()
+        {
+            (String Path, Double MinX, Double MinY, Double MaxX, Double MaxY) Field = WriteCrossSlope();
+            // This checks paths and numbers. Load balance and turn limits have their own tests.
+            Boolean PreviousBalance = RouteSoilBalance.ThrowOnImbalance;
+            Boolean PreviousDrivable = DrivabilityCheck.ThrowOnViolation;
+            Boolean PreviousCycle = CycleCheck.ThrowOnViolation;
+            RouteSoilBalance.ThrowOnImbalance = false;
+            DrivabilityCheck.ThrowOnViolation = false;
+            CycleCheck.ThrowOnViolation = false;
+            try
+            {
+                Double Inset = Math.Min(Field.MaxX - Field.MinX, Field.MaxY - Field.MinY) * 0.30;
+                Double MidX = (Field.MinX + Field.MaxX) * Constants.HALF_SCALE;
+                Double MidY = (Field.MinY + Field.MaxY) * Constants.HALF_SCALE;
+                HaulBuilderOptions Options = new HaulBuilderOptions
+                {
+                    AgdPath = Field.Path,
+                    IncludeGuidanceCsv = false,
+                    IncludeGuidancePng = false,
+                    GridSizeFt = 10.0,
+                    AllowLeaveField = true,
+                };
+                Options.Optimization.RouteReorderWindow = 0;
+                Options.Roads.Add(new RoadCentreline(new List<(Double X, Double Y)>
+                {
+                    (MidX, Field.MinY + Inset),
+                    (MidX, Field.MaxY - Inset),
+                }));
+                Options.Roads.Add(new RoadCentreline(new List<(Double X, Double Y)>
+                {
+                    (Field.MinX + Inset, MidY),
+                    (Field.MaxX - Inset, MidY),
+                }));
+
+                HaulBuilderResult Result = new HaulBuilderEngine().Run(Options);
+
+                Grid Grid = Result.Grid;
+                List<Pass> Hauls = Result.Route.OrderedPasses;
+                Assert.Contains(Hauls, Haul => Haul.Stage == HaulStage.Road);
+                HashSet<Int32> Seen = new HashSet<Int32>();
+                Dictionary<Int32, Double> LengthM = new Dictionary<Int32, Double>();
+                foreach (GuidancePoint Point in Result.GuidancePoints)
+                {
+                    Assert.InRange(Point.PassNo, 1, Hauls.Count);
+                    LengthM.TryGetValue(Point.PassNo, out Double Have);
+                    LengthM[Point.PassNo] = Have + Point.SegDistM;
+                    if ((Point.Action != "CUT") || !Seen.Add(Point.PassNo))
+                    {
+                        continue;
+                    }
+
+                    // The first cut waypoint sits on or beside one of the cells this haul cuts.
+                    Double Nearest = Double.MaxValue;
+                    foreach (((Int32 Bx, Int32 By) Cell, Double DepthM) Cut in Hauls[Point.PassNo - 1].CutCells)
+                    {
+                        (Double X, Double Y) At = Grid.CellCenterXy(Cut.Cell.Bx, Cut.Cell.By);
+                        Double Dx = At.X - Point.X;
+                        Double Dy = At.Y - Point.Y;
+                        Nearest = Math.Min(Nearest, Math.Sqrt((Dx * Dx) + (Dy * Dy)));
+                    }
+
+                    Assert.True(
+                        Nearest <= (3.0 * Grid.GridSizeM),
+                        "Haul " + Point.PassNo + " starts cutting " + Nearest.ToString("F1") + " m from its own cells.");
+                }
+
+                Assert.NotEmpty(Seen);
+                foreach (KeyValuePair<Int32, Double> Entry in LengthM)
+                {
+                    // The field is about 100 m across. A single load never needs kilometres of driving.
+                    Assert.True(
+                        Entry.Value < 3000.0,
+                        "Haul " + Entry.Key + " drives " + Entry.Value.ToString("F0") + " m.");
+                }
+            }
+            finally
+            {
+                RouteSoilBalance.ThrowOnImbalance = PreviousBalance;
+                DrivabilityCheck.ThrowOnViolation = PreviousDrivable;
+                CycleCheck.ThrowOnViolation = PreviousCycle;
                 File.Delete(Field.Path);
             }
         }

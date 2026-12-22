@@ -104,6 +104,45 @@ namespace HaulBuilder
         }
 
         /// <summary>
+        /// Takes whole hauls out of the lifecycle, rejoins the path across each gap, and renumbers the hauls that stay.
+        /// The starting pose is kept. A gap with no drivable curve is left for the stitch repair and the warning list.
+        /// </summary>
+        /// <param name="Segments">Lifecycle in drive order. Updated in place.</param>
+        /// <param name="Removed">1-based haul numbers to take out, ascending.</param>
+        /// <param name="RadiusM">Minimum turning radius in metres.</param>
+        /// <param name="Field">Field mask.</param>
+        internal static void RemoveHauls
+            (
+            List<LifecyclePlanner.Segment> Segments,
+            IReadOnlyList<Int32> Removed,
+            Double RadiusM,
+            Grid Field
+            )
+        {
+            // The last haul goes first, so the numbers still to be removed do not move.
+            for (Int32 Item = Removed.Count - 1; Item >= 0; Item -= 1)
+            {
+                Int32 Number = Removed[Item];
+                Int32 First = Segments.FindIndex(Segment =>
+                    (Segment.RouteNumber == Number) && (Segment.Phase != LifecyclePlanner.Phase.Start));
+                Segments.RemoveAll(Segment =>
+                    (Segment.RouteNumber == Number) && (Segment.Phase != LifecyclePlanner.Phase.Start));
+                foreach (LifecyclePlanner.Segment Segment in Segments)
+                {
+                    if (Segment.RouteNumber > Number)
+                    {
+                        Segment.RouteNumber -= 1;
+                    }
+                }
+
+                if ((First > 0) && (First < Segments.Count))
+                {
+                    TryRepair(Segments, WidenToAnchors(Segments, First - 1, First), RadiusM, Field);
+                }
+            }
+        }
+
+        /// <summary>
         /// One undrivable gap between two sampled segments the check will compare.
         /// </summary>
         private readonly struct JoinSpan
