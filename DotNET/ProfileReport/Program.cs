@@ -47,10 +47,31 @@ namespace ProfileReport
                 return SettingsSweep.Run(Args.Skip(1).ToArray());
             }
 
-            Console.Error.WriteLine("Use: ProfileReport run --name <field> --agd <path> --out <dir> [--settings <file> | --library-defaults] [--east-road] [--max-depth-mm <mm>] [--grade-tolerance-mm <mm>] [--min-trip-load-pct <fraction>] [--residue-sweep] [--max-blade-up-m <m>] [--lineup-mode Current|Join1m] [--entry-lineup-ft <ft>] [--exit-straight-ft <ft>] [--plan-profile Finish|Intermediate] [--repeat] [--expect <summary.json>]");
+            if (String.Equals(Args[0], "gridsize", StringComparison.OrdinalIgnoreCase))
+            {
+                // Measurement only. Bins the survey and does not plan.
+                return GridSizeMeasure.Sample(Args.Skip(1).ToArray());
+            }
+
+            if (String.Equals(Args[0], "survey", StringComparison.OrdinalIgnoreCase))
+            {
+                // Measurement only. Reads a predicted surface and does not plan.
+                return GridSizeMeasure.Survey(Args.Skip(1).ToArray());
+            }
+
+            if (String.Equals(Args[0], "bladegeom", StringComparison.OrdinalIgnoreCase))
+            {
+                // Measurement only. No field and no plan.
+                return BladeCoverageMeasure.Geometry(Args.Skip(1).ToArray());
+            }
+
+            Console.Error.WriteLine("Use: ProfileReport run --name <field> --agd <path> --out <dir> [--settings <file> | --library-defaults] [--east-road] [--max-depth-mm <mm>] [--grade-tolerance-mm <mm>] [--min-trip-load-pct <fraction>] [--residue-sweep] [--max-blade-up-m <m>] [--lineup-mode Current|Join1m] [--entry-lineup-ft <ft>] [--exit-straight-ft <ft>] [--plan-profile Finish|Intermediate] [--grid-size-ft <ft>] [--repeat] [--expect <summary.json>] [--blade-coverage] [--heading-best <file>] [--blade-images <dir>]");
             Console.Error.WriteLine("  or: ProfileReport sequence --agd <path> --settings <file> --out <dir> --grade-tolerance-mm <mm> [--expect-first <summary>] [--expect-second <summary>]");
             Console.Error.WriteLine("  or: ProfileReport baseline --out <baseline.json> --shop2 <summary> --shop2-repeat <summary> --area-b <summary> --cross-road <summary> --area-c <summary>");
             Console.Error.WriteLine("  or: ProfileReport sweep --name <field> --agd <path> --out <dir> [--settings <file>] [--plan-profile Finish|Intermediate] [--expect-fingerprint <hex>]");
+            Console.Error.WriteLine("  or: ProfileReport gridsize --agd <path> --out <file> [--sizes 2,3,4.25,6,8.5,12]");
+            Console.Error.WriteLine("  or: ProfileReport survey --agd <path> --predicted <predicted.agd> --grid-ft <ft> --out <file>");
+            Console.Error.WriteLine("  or: ProfileReport bladegeom --out <file> [--heading-best <file>]");
             return 1;
         }
 
@@ -79,8 +100,12 @@ namespace ProfileReport
             String? EntryLineupText = Optional(Args, "--entry-lineup-ft");
             String? ExitStraightText = Optional(Args, "--exit-straight-ft");
             String? ProfileText = Optional(Args, "--plan-profile");
+            String? GridSizeText = Optional(Args, "--grid-size-ft");
             Boolean Repeat = Has(Args, "--repeat");
             String? Expect = Optional(Args, "--expect");
+            Boolean BladeCoverage = Has(Args, "--blade-coverage");
+            String? HeadingBest = Optional(Args, "--heading-best");
+            String? BladeImages = Optional(Args, "--blade-images");
             if (LibraryDefaults && !String.IsNullOrWhiteSpace(SettingsPath))
             {
                 Console.Error.WriteLine("Pass either --settings or --library-defaults.");
@@ -176,6 +201,12 @@ namespace ProfileReport
                 Options.PlanProfile = Profile;
             }
 
+            if (!String.IsNullOrWhiteSpace(GridSizeText))
+            {
+                // Measurement override. Omitted, the settings file and the library default are unchanged.
+                Options.GridSizeFt = Double.Parse(GridSizeText, CultureInfo.InvariantCulture);
+            }
+
             if (EastRoad)
             {
                 EastRoadField.Apply(Options);
@@ -262,6 +293,13 @@ namespace ProfileReport
                 // After the summary is on disk. The measure reads the published path and does not rewrite it.
                 Console.WriteLine("Measuring field-boundary crossings.");
                 BoundaryCrossingMeasure.Write(Result, OutDir);
+            }
+
+            if (BladeCoverage && (Result != null) && (Result.Grid != null))
+            {
+                // Re-scores the published lanes. The engine options are unchanged.
+                Console.WriteLine("Measuring blade coverage. The plan is not rewritten.");
+                BladeCoverageMeasure.Write(Result, Agd, OutDir, HeadingBest, BladeImages, Name);
             }
             Console.WriteLine(String.Format(
                 CultureInfo.InvariantCulture,
