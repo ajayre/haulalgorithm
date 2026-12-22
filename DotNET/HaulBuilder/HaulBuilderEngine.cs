@@ -1103,6 +1103,7 @@ namespace HaulBuilder
                 Options,
                 PlannerProgress,
                 CancellationToken);
+            Plan = PublishLoadedHauls(Result, Plan, Grid, Field, HeadingDeg, Options);
             GuidanceResult Guidance = Plan.Guidance;
             Result.Guidance = Guidance;
             Result.GuidancePoints.Clear();
@@ -1147,6 +1148,62 @@ namespace HaulBuilder
             BuildPairSamples(Result, Grid, Guidance.Points, Options);
             BuildRouteGuidanceImages(Result, Grid, Options);
             BuildRouteTriplets(Result, Grid, Options);
+        }
+
+        /// <summary>
+        /// Drops hauls whose cut or fill could not be driven, so no route fills without cutting first.
+        /// </summary>
+        /// <param name="Result">Run whose route and pass list lose those hauls.</param>
+        /// <param name="Plan">Final guidance plan, aligned with the published route.</param>
+        /// <param name="Grid">Field grid.</param>
+        /// <param name="Field">AGD field model.</param>
+        /// <param name="HeadingDeg">Lane axis heading.</param>
+        /// <param name="Options">Production options.</param>
+        /// <returns>The plan for the hauls that stay.</returns>
+        private static GuidancePlanner.BuildResult PublishLoadedHauls
+            (
+            HaulBuilderResult Result,
+            GuidancePlanner.BuildResult Plan,
+            Grid Grid,
+            AgdField Field,
+            Double HeadingDeg,
+            HaulBuilderOptions Options
+            )
+        {
+            if (Result.Route == null)
+            {
+                return Plan;
+            }
+
+            Route Before = Result.Route;
+            (GuidancePlanner.BuildResult Kept, Route After) = GuidancePlanner.RemoveHalfDrivenHauls(
+                Plan,
+                Before,
+                Grid,
+                Field,
+                HeadingDeg,
+                Options);
+            if (ReferenceEquals(Before, After))
+            {
+                return Plan;
+            }
+
+            Result.Route = After;
+            if (Result.PassResult != null)
+            {
+                Result.PassResult = new PassResult(
+                    new List<Pass>(After.OrderedPasses),
+                    Result.PassResult.Rounds,
+                    Result.PassResult.UnmatchedCutBcy,
+                    Result.PassResult.UnmatchedFillBcy);
+            }
+
+            Result.Messages.Add(String.Format(
+                CultureInfo.InvariantCulture,
+                "Left {0} haul(s) ({1:F1} BCY) for finishing because the scraper could not drive both the cut and the fill.",
+                Before.OrderedPasses.Count - After.OrderedPasses.Count,
+                Before.OrderedPasses.Sum(Pass => Pass.LoadBcy) - After.OrderedPasses.Sum(Pass => Pass.LoadBcy)));
+            return Kept;
         }
 
         /// <summary>

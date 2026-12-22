@@ -64,6 +64,60 @@ namespace HaulBuilder
         }
 
         /// <summary>
+        /// True when only one side of a haul can be driven, or neither.
+        /// A fill with no cut spreads soil the bowl never picked up. A cut with no fill never empties the bowl.
+        /// </summary>
+        /// <param name="Plan">Sequenced pass.</param>
+        /// <param name="Pass">The haul the plan was built from. It says which sides were meant to be worked.</param>
+        /// <returns>True when the haul must not be published.</returns>
+        internal static Boolean CannotCarryALoad
+            (
+            LifecyclePlanner.PassPlan Plan,
+            Pass Pass
+            )
+        {
+            if (WasNotBuilt(Plan))
+            {
+                return true;
+            }
+
+            // The land plane works one side at a time. It carries no load.
+            if (Pass.Finishing)
+            {
+                return false;
+            }
+
+            return ((Plan.Cut.Runs.Count == 0) && HasDepth(Pass.CutCells))
+                || ((Plan.Fill.Runs.Count == 0) && HasDepth(Pass.FillCells));
+        }
+
+        /// <summary>
+        /// Tells whether a side of a haul has soil to move.
+        /// </summary>
+        /// <param name="Cells">Cut or fill cells.</param>
+        /// <returns>True when a cell has depth.</returns>
+        private static Boolean HasDepth
+            (
+            IReadOnlyList<((Int32 Bx, Int32 By) Cell, Double DepthM)> Cells
+            )
+        {
+            if (Cells == null)
+            {
+                return false;
+            }
+
+            foreach (((Int32 Bx, Int32 By) Cell, Double DepthM) Entry in Cells)
+            {
+                if (Entry.DepthM > 0.0)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>
         /// Splits a sequenced plan into routes that have a path and cells that do not.
         /// </summary>
         /// <param name="Route">Route whose passes line up with <paramref name="Plans"/>.</param>

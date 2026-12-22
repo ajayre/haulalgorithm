@@ -689,6 +689,11 @@ namespace HaulBuilder.Tests
                         "Haul " + Point.PassNo + " starts cutting " + Nearest.ToString("F1") + " m from its own cells.");
                 }
 
+                // A haul with only one side drawn would spread soil it never picked up, or never empty its bowl.
+                HashSet<Int32> Filled = new HashSet<Int32>(
+                    Result.GuidancePoints.Where(Point => Point.Action == "FILL").Select(Point => Point.PassNo));
+                Assert.Equal(Enumerable.Range(1, Hauls.Count), Seen.OrderBy(Number => Number));
+                Assert.Equal(Enumerable.Range(1, Hauls.Count), Filled.OrderBy(Number => Number));
                 Assert.NotEmpty(Seen);
                 foreach (KeyValuePair<Int32, Double> Entry in LengthM)
                 {

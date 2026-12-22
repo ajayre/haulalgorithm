@@ -481,6 +481,75 @@ static public class GuidancePlanner
     }
 
     /// <summary>
+    /// Takes hauls that cannot carry a load out of a finished plan. Their cells go to finishing.
+    /// </summary>
+    /// <param name="Source">Finished guidance plan, aligned with <paramref name="Route"/>.</param>
+    /// <param name="Route">Published route. Not changed.</param>
+    /// <param name="Grid">Field grid.</param>
+    /// <param name="Field">AGD field model.</param>
+    /// <param name="HeadingDeg">Lane axis heading.</param>
+    /// <param name="Options">Production options for retiming.</param>
+    /// <returns>The plan and the route without those hauls. The inputs when every haul carries a load.</returns>
+    static internal (BuildResult Plan, Route Route) RemoveHalfDrivenHauls
+        (
+        BuildResult Source,
+        Route Route,
+        Grid Grid,
+        AgdField Field,
+        Double HeadingDeg,
+        HaulBuilderOptions Options
+        )
+    {
+        List<Int32> Removed = new List<Int32>();
+        List<Pass> Kept = new List<Pass>();
+        for (Int32 Index = 0; Index < Route.OrderedPasses.Count; Index += 1)
+        {
+            Pass Pass = Route.OrderedPasses[Index];
+            if ((Index < Source.Passes.Count)
+                && FailedRouteRepacker.CannotCarryALoad(Source.Passes[Index], Pass))
+            {
+                Removed.Add(Index + 1);
+                continue;
+            }
+
+            Kept.Add(Pass);
+        }
+
+        if (Removed.Count == 0)
+        {
+            return (Source, Route);
+        }
+
+        Route KeptRoute = new Route(
+            Enumerable.Range(0, Kept.Count).ToList(),
+            Kept,
+            Route.TotalDeadheadM);
+        // An empty tail reuses the removal and retiming the cleanup join already does.
+        LifecyclePlanner.Result NoTail = new LifecyclePlanner.Result(
+            true, new List<LifecyclePlanner.Segment>(), 0, 0.0, String.Empty);
+        NoTail.LeavingForbiddenSegments = new List<LifecyclePlanner.Segment>();
+        BuildResult Output = Concatenate(
+            Source,
+            new BuildResult(NoTail, Source.Timing, Source.Guidance, new List<LifecyclePlanner.PassPlan>()),
+            KeptRoute,
+            Grid,
+            Field,
+            HeadingDeg,
+            Options,
+            Route.OrderedPasses.Count,
+            Removed);
+        Double CutPer = Grid.AreaM2 * Constants.M3_TO_CY;
+        foreach (Int32 Number in Removed)
+        {
+            Pass Pass = Route.OrderedPasses[Number - 1];
+            HandToFinishing(Output.FinishingCells, HaulLaneBuilder.WorkKind.Cut, Pass.CutCells, CutPer);
+            HandToFinishing(Output.FinishingCells, HaulLaneBuilder.WorkKind.Fill, Pass.FillCells, CutPer * Grid.Compaction);
+        }
+
+        return (Output, KeptRoute);
+    }
+
+    /// <summary>
     /// Applies buffered static and per-route obstacles to an existing exact
     /// guidance plan, then retimes the resulting final geometry.
     /// </summary>
