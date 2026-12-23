@@ -28,24 +28,24 @@ namespace HaulBuilder
         /// <param name="CountDecline">
         /// True when a refusal is a piece left off a haul. A volume probe passes false so it does not count.
         /// </param>
+        /// <param name="StraightM">
+        /// Straight distance to that piece, in metres. Only the detour limit reads it. The default is never a detour.
+        /// </param>
         /// <returns>True when the piece may be added.</returns>
         internal static Boolean Allows
             (
             Double UsedM,
             Double GapM,
-            Boolean CountDecline = true
+            Boolean CountDecline = true,
+            Double StraightM = Double.PositiveInfinity
             )
         {
             Double CapM = SmallLoadRules.MaxBladeUpTransitM;
-            // Off is unlimited. The caller adds the piece exactly as it does today.
-            if (!(CapM > 0.0))
-            {
-                return true;
-            }
-
             // One hop. Earlier hops stay on the haul; they do not consume this piece's allowance.
             Double HopM = GapM > 0.0 ? GapM : 0.0;
-            if (HopM <= (CapM + 1e-6))
+            // Off is unlimited. The caller adds the piece exactly as it does today.
+            Boolean UnderCap = !(CapM > 0.0) || (HopM <= (CapM + 1e-6));
+            if (UnderCap && !IsLongDetour(HopM, StraightM))
             {
                 return true;
             }
@@ -57,6 +57,70 @@ namespace HaulBuilder
             }
 
             return false;
+        }
+
+        /// <summary>
+        /// True when the drive to the next piece is far longer than the piece is away.
+        /// Two lineups and a half turn are always allowed, or no nearby piece could ever join.
+        /// </summary>
+        /// <param name="HopM">Driven distance in metres.</param>
+        /// <param name="StraightM">Straight distance in metres.</param>
+        /// <returns>True when the detour limit refuses the hop.</returns>
+        private static Boolean IsLongDetour
+            (
+            Double HopM,
+            Double StraightM
+            )
+        {
+            Double Ratio = SmallLoadRules.MaxLoadedDetourRatio;
+            if (!(Ratio > 0.0))
+            {
+                return false;
+            }
+
+            Double AlwaysM = SmallLoadRules.EntryLineupM + SmallLoadRules.ExitStraightM
+                + (Math.PI * SmallLoadRules.TurningRadiusM);
+            return HopM > (Math.Max(AlwaysM, Ratio * Math.Max(StraightM, 0.0)) + 1e-6);
+        }
+
+        /// <summary>Straight distance from the end of one run to the start of the next.</summary>
+        /// <param name="From">Run being left.</param>
+        /// <param name="To">Run being entered.</param>
+        /// <returns>Metres.</returns>
+        private static Double Straight
+            (
+            RunSequencer.SequencedRun From,
+            RunSequencer.SequencedRun To
+            )
+        {
+            Double Dx = To.Run.StartXy.X - From.Run.EndXy.X;
+            Double Dy = To.Run.StartXy.Y - From.Run.EndXy.Y;
+            return Math.Sqrt((Dx * Dx) + (Dy * Dy));
+        }
+
+        /// <summary>Straight distance between the last cell of one piece and the first cell of the next.</summary>
+        /// <param name="Grid">Field grid.</param>
+        /// <param name="FromCells">Piece being left.</param>
+        /// <param name="ToCells">Piece being entered.</param>
+        /// <returns>Metres. Zero when either piece is empty.</returns>
+        internal static Double StraightBetweenCells
+            (
+            Grid Grid,
+            IReadOnlyList<((Int32 Bx, Int32 By) Cell, Double DepthM)> FromCells,
+            IReadOnlyList<((Int32 Bx, Int32 By) Cell, Double DepthM)> ToCells
+            )
+        {
+            if ((FromCells.Count == 0) || (ToCells.Count == 0))
+            {
+                return 0.0;
+            }
+
+            (Double X, Double Y) From = Grid.CellCenterXy(
+                FromCells[FromCells.Count - 1].Cell.Bx, FromCells[FromCells.Count - 1].Cell.By);
+            (Double X, Double Y) To = Grid.CellCenterXy(ToCells[0].Cell.Bx, ToCells[0].Cell.By);
+            Double Dx = To.X - From.X;
+            Double Dy = To.Y - From.Y;
+            return Math.Sqrt((Dx * Dx) + (Dy * Dy));
         }
 
         /// <summary>
@@ -191,7 +255,7 @@ namespace HaulBuilder
             )
         {
             List<((Int32 Bx, Int32 By) Cell, Double DepthM)> All = CopyCells(Cells);
-            if (!(SmallLoadRules.MaxBladeUpTransitM > 0.0) || (All.Count == 0))
+            if (!SmallLoadRules.HopLimitIsOn || (All.Count == 0))
             {
                 return new RunSplit(
                     All,
@@ -235,7 +299,7 @@ namespace HaulBuilder
                     SmallLoadRules.TurningRadiusM,
                     Spacing(Grid),
                     Grid).Metres;
-                if (!Allows(0.0, HopM))
+                if (!Allows(0.0, HopM, StraightM: Straight(Previous, Prepared)))
                 {
                     // The run stays on the grid. The next run is priced from the last one we kept.
                     Declined.AddRange(Run.Cells);
@@ -307,7 +371,7 @@ namespace HaulBuilder
                         Spacing(Grid),
                         Grid).Metres;
                     // The search must not count. The refused tail is counted once, below.
-                    if (!Allows(0.0, BetweenM, CountDecline: false))
+                    if (!Allows(0.0, BetweenM, StraightM: Straight(Prepared[Index - 1], Prepared[Index]), CountDecline: false))
                     {
                         Fits = false;
                         break;
@@ -323,7 +387,7 @@ namespace HaulBuilder
                         SmallLoadRules.TurningRadiusM,
                         Spacing(Grid),
                         Grid).Metres;
-                    if (!Allows(0.0, JoinM, CountDecline: false))
+                    if (!Allows(0.0, JoinM, StraightM: Straight(Prepared[Count - 1], JoinTo), CountDecline: false))
                     {
                         Fits = false;
                     }
@@ -380,7 +444,7 @@ namespace HaulBuilder
             IReadOnlyList<((Int32 Bx, Int32 By) Cell, Double DepthM)> CandidateCells
             )
         {
-            if (!(SmallLoadRules.MaxBladeUpTransitM > 0.0))
+            if (!SmallLoadRules.HopLimitIsOn)
             {
                 return true;
             }
@@ -418,7 +482,7 @@ namespace HaulBuilder
                         SmallLoadRules.TurningRadiusM,
                         Spacing(Grid),
                         Grid).Metres;
-                    if (!Allows(0.0, HopM))
+                    if (!Allows(0.0, HopM, StraightM: Straight(Previous, Prepared)))
                     {
                         return false;
                     }
@@ -701,7 +765,7 @@ namespace HaulBuilder
             Pass.CutAssemblyStep = String.IsNullOrEmpty(Step) ? "other" : Step;
             Pass.DecisionRunEnds = new List<(Int32 Bx, Int32 By)>();
             Pass.DecisionRunsRecorded = false;
-            if (!(SmallLoadRules.MaxBladeUpTransitM > 0.0)
+            if (!SmallLoadRules.HopLimitIsOn
                 || (Grid == null)
                 || (Pass.CutCells == null)
                 || (Pass.CutCells.Count == 0))

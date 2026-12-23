@@ -95,6 +95,12 @@ namespace ProfileReport
         /// <summary>Gets or sets the tractor and price inputs. Null leaves diesel unset.</summary>
         public DieselSettings? Diesel { get; set; }
 
+        /// <summary>Gets or sets the roads Designer placed on this field.</summary>
+        public List<RoadSetting> Roads { get; set; } = new List<RoadSetting>();
+
+        /// <summary>Gets or sets the wells Designer placed on this field.</summary>
+        public List<PadSetting> Pads { get; set; } = new List<PadSetting>();
+
         /// <summary>Gets or sets trace options that HEAD cannot apply.</summary>
         public List<IgnoredOption> IgnoredAtHead { get; set; } = new List<IgnoredOption>();
 
@@ -206,6 +212,16 @@ namespace ProfileReport
                 Options.Diesel.MaxDrawbarHp = Diesel.MaxDrawbarHp;
                 Options.Diesel.PricePerGallon = Diesel.PricePerGallon;
             }
+
+            foreach (RoadSetting Road in Roads)
+            {
+                Options.Roads.Add(Road.ToCentreline());
+            }
+
+            foreach (PadSetting Pad in Pads)
+            {
+                Options.WellPads.Add(Pad.ToPad(Options.PadClearanceFt));
+            }
         }
 
         /// <summary>JSON options for the settings files.</summary>
@@ -222,6 +238,116 @@ namespace ProfileReport
                 ReadCommentHandling = JsonCommentHandling.Skip,
                 AllowTrailingCommas = true,
             };
+        }
+    }
+
+    /// <summary>One placed road, in the units a Designer project stores.</summary>
+    internal sealed class RoadSetting
+    {
+        /// <summary>Gets or sets the vertices, each latitude then longitude in degrees.</summary>
+        public List<Double[]> LatLon { get; set; } = new List<Double[]>();
+
+        /// <summary>Gets or sets the roadbed width in metres.</summary>
+        public Double BedWidthM { get; set; }
+
+        /// <summary>Gets or sets the shoulder height in metres.</summary>
+        public Double HeightM { get; set; }
+
+        /// <summary>Gets or sets the side slope, run over rise.</summary>
+        public Double SideSlope { get; set; }
+
+        /// <summary>Builds the centreline the way Designer builds a placed road.</summary>
+        /// <returns>The centreline in UTM metres.</returns>
+        public RoadCentreline ToCentreline
+            (
+            )
+        {
+            List<(Double X, Double Y)> Points = new List<(Double X, Double Y)>();
+            foreach (Double[] Vertex in LatLon)
+            {
+                Points.Add(FeatureProjection.ToUtm(Vertex[0], Vertex[1]));
+            }
+
+            return new RoadCentreline(Points)
+            {
+                MinLanes = 1,
+                MinRoadbedFt = BedWidthM / 0.3048,
+                HeightFt = HeightM / 0.3048,
+                SideSlope = SideSlope,
+            };
+        }
+    }
+
+    /// <summary>One well, in the units a Designer project stores.</summary>
+    internal sealed class PadSetting
+    {
+        /// <summary>Gets or sets the latitude in degrees.</summary>
+        public Double Lat { get; set; }
+
+        /// <summary>Gets or sets the longitude in degrees.</summary>
+        public Double Lon { get; set; }
+
+        /// <summary>Gets or sets the pad top diameter in metres.</summary>
+        public Double PadDiameterM { get; set; }
+
+        /// <summary>Builds the pad the way Designer builds a placed well.</summary>
+        /// <param name="ClearanceFt">Pad clearance from the options, in feet.</param>
+        /// <returns>The pad in UTM metres.</returns>
+        public WellPad ToPad
+            (
+            Double ClearanceFt
+            )
+        {
+            (Double X, Double Y) At = FeatureProjection.ToUtm(Lat, Lon);
+            WellPad Pad = new WellPad(At.X, At.Y);
+            Double RadiusFt = PadDiameterM / 0.3048 * 0.5;
+            if (RadiusFt > ClearanceFt)
+            {
+                Pad.DesignTurnRadiusFt = RadiusFt - ClearanceFt;
+                return Pad;
+            }
+
+            Pad.ClearanceFt = 0.0;
+            Pad.DesignTurnRadiusFt = RadiusFt;
+            return Pad;
+        }
+    }
+
+    /// <summary>Projects feature vertices to WGS 84 UTM metres.</summary>
+    internal static class FeatureProjection
+    {
+        /// <summary>Converts one point.</summary>
+        /// <param name="LatDeg">Latitude in degrees.</param>
+        /// <param name="LonDeg">Longitude in degrees.</param>
+        /// <returns>Easting and northing in metres.</returns>
+        internal static (Double X, Double Y) ToUtm
+            (
+            Double LatDeg,
+            Double LonDeg
+            )
+        {
+            const Double A = 6378137.0;
+            const Double F = 1.0 / 298.257223563;
+            const Double K0 = 0.9996;
+            Double E2 = F * (2.0 - F);
+            Double Ep2 = E2 / (1.0 - E2);
+            Int32 Zone = (Int32)Math.Floor((LonDeg + 180.0) / 6.0) + 1;
+            Double Lat = LatDeg * Math.PI / 180.0;
+            Double Dl = (LonDeg - ((Zone * 6.0) - 183.0)) * Math.PI / 180.0;
+            Double N = A / Math.Sqrt(1.0 - (E2 * Math.Sin(Lat) * Math.Sin(Lat)));
+            Double T = Math.Tan(Lat) * Math.Tan(Lat);
+            Double C = Ep2 * Math.Cos(Lat) * Math.Cos(Lat);
+            Double Q = Math.Cos(Lat) * Dl;
+            Double M = A * (((1.0 - (E2 / 4.0) - (3.0 * E2 * E2 / 64.0) - (5.0 * E2 * E2 * E2 / 256.0)) * Lat)
+                - (((3.0 * E2 / 8.0) + (3.0 * E2 * E2 / 32.0) + (45.0 * E2 * E2 * E2 / 1024.0)) * Math.Sin(2.0 * Lat))
+                + (((15.0 * E2 * E2 / 256.0) + (45.0 * E2 * E2 * E2 / 1024.0)) * Math.Sin(4.0 * Lat))
+                - ((35.0 * E2 * E2 * E2 / 3072.0) * Math.Sin(6.0 * Lat)));
+            Double X = (K0 * N * (Q + ((1.0 - T + C) * Math.Pow(Q, 3.0) / 6.0)
+                + ((5.0 - (18.0 * T) + (T * T) + (72.0 * C) - (58.0 * Ep2)) * Math.Pow(Q, 5.0) / 120.0))) + 500000.0;
+            Double Y = K0 * (M + (N * Math.Tan(Lat) * ((Q * Q / 2.0)
+                + ((5.0 - T + (9.0 * C) + (4.0 * C * C)) * Math.Pow(Q, 4.0) / 24.0)
+                + ((61.0 - (58.0 * T) + (T * T) + (600.0 * C) - (330.0 * Ep2)) * Math.Pow(Q, 6.0) / 720.0))));
+            return (X, LatDeg < 0.0 ? Y + 10000000.0 : Y);
         }
     }
 

@@ -501,7 +501,6 @@ static public class GuidancePlanner
         )
     {
         List<Int32> Removed = new List<Int32>();
-        List<Pass> Kept = new List<Pass>();
         for (Int32 Index = 0; Index < Route.OrderedPasses.Count; Index += 1)
         {
             Pass Pass = Route.OrderedPasses[Index];
@@ -509,15 +508,47 @@ static public class GuidancePlanner
                 && FailedRouteRepacker.CannotCarryALoad(Source.Passes[Index], Pass))
             {
                 Removed.Add(Index + 1);
-                continue;
             }
-
-            Kept.Add(Pass);
         }
 
+        return RemoveHauls(Source, Route, Removed, Grid, Field, HeadingDeg, Options);
+    }
+
+    /// <summary>
+    /// Takes hauls off a guided plan, joins the drive over each gap, and hands their soil to finishing.
+    /// </summary>
+    /// <param name="Source">Guided plan aligned with the route.</param>
+    /// <param name="Route">Route the plan was built for.</param>
+    /// <param name="Removed">1-based hauls to take off, ascending.</param>
+    /// <param name="Grid">Field grid.</param>
+    /// <param name="Field">AGD field model.</param>
+    /// <param name="HeadingDeg">Lane axis heading.</param>
+    /// <param name="Options">Production options for retiming.</param>
+    /// <returns>The plan and route that remain. The same objects when nothing is removed.</returns>
+    static internal (BuildResult Plan, Route Route) RemoveHauls
+        (
+        BuildResult Source,
+        Route Route,
+        List<Int32> Removed,
+        Grid Grid,
+        AgdField Field,
+        Double HeadingDeg,
+        HaulBuilderOptions Options
+        )
+    {
         if (Removed.Count == 0)
         {
             return (Source, Route);
+        }
+
+        HashSet<Int32> Gone = new HashSet<Int32>(Removed);
+        List<Pass> Kept = new List<Pass>();
+        for (Int32 Index = 0; Index < Route.OrderedPasses.Count; Index += 1)
+        {
+            if (!Gone.Contains(Index + 1))
+            {
+                Kept.Add(Route.OrderedPasses[Index]);
+            }
         }
 
         Route KeptRoute = new Route(

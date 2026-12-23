@@ -276,7 +276,10 @@ namespace HaulBuilder
                             Opt.FieldEfficiency,
                             Opt.TurnSpeedMph),
                         BeforeCorrecting: PlaceRoad,
-                        AfterCorrecting: CloseReserve);
+                        AfterCorrecting: CloseReserve,
+                        CostBaselineTrips: Opt.Optimization.ScaleCostBaseline
+                            ? FinishStop.CostBaselineTrips(Ledger.TotalCutBcy, ScraperBcy)
+                            : 0);
                 List<Pass> OptimizedPasses = Optimized.PassResult.Passes;
                 Result.Messages.Add(CutPieceMarkMessage("after flow", OptimizedPasses));
                 HaulPairDistanceRefiner.Result? PairRefinement = null;
@@ -654,7 +657,8 @@ namespace HaulBuilder
                     Opt,
                     PrecomputedGuidancePlan,
                     GuidanceProgress,
-                    CancellationToken);
+                    CancellationToken,
+                    Roads);
             }
 
             if (Roads != null)
@@ -718,6 +722,7 @@ namespace HaulBuilder
                     Result.PiecesDeclinedByCap));
             }
 
+            AddDragPass(Result, Grid, Roads, Opt);
             return Result;
         }
 
@@ -1018,7 +1023,8 @@ namespace HaulBuilder
             HaulBuilderOptions Options,
             GuidancePlanner.BuildResult? PrecomputedPlan = null,
             IProgress<GuidanceBuildProgress>? GuidanceProgress = null,
-            CancellationToken CancellationToken = default
+            CancellationToken CancellationToken = default,
+            RoadPadSurface? Roads = null
             )
         {
             // Exact production guidance is mandatory for every completed haul plan.
@@ -1104,6 +1110,7 @@ namespace HaulBuilder
                 PlannerProgress,
                 CancellationToken);
             Plan = PublishLoadedHauls(Result, Plan, Grid, Field, HeadingDeg, Options);
+            Plan = StopFinishing(Result, Plan, Grid, Field, HeadingDeg, Options, Roads, CancellationToken);
             GuidanceResult Guidance = Plan.Guidance;
             Result.Guidance = Guidance;
             Result.GuidancePoints.Clear();
@@ -1148,6 +1155,211 @@ namespace HaulBuilder
             BuildPairSamples(Result, Grid, Guidance.Points, Options);
             BuildRouteGuidanceImages(Result, Grid, Options);
             BuildRouteTriplets(Result, Grid, Options);
+        }
+
+        /// <summary>
+        /// Leaves out hauls that cost too much for the soil they move, then hauls any spot too deep to leave.
+        /// </summary>
+        /// <param name="Result">Run whose route and pass list change.</param>
+        /// <param name="Plan">Final guidance plan, aligned with the published route.</param>
+        /// <param name="Grid">Field grid.</param>
+        /// <param name="Field">AGD field model.</param>
+        /// <param name="HeadingDeg">Lane axis heading.</param>
+        /// <param name="Options">Production options.</param>
+        /// <param name="Roads">Road surface. Null when the field has none.</param>
+        /// <param name="CancellationToken">Cancellation token.</param>
+        /// <returns>The plan for the hauls that stay. The same plan when every rule is off.</returns>
+        private static GuidancePlanner.BuildResult StopFinishing
+            (
+            HaulBuilderResult Result,
+            GuidancePlanner.BuildResult Plan,
+            Grid Grid,
+            AgdField Field,
+            Double HeadingDeg,
+            HaulBuilderOptions Options,
+            RoadPadSurface? Roads,
+            CancellationToken CancellationToken
+            )
+        {
+            if (!FinishStop.IsOn(Options.Optimization) || (Result.Route == null))
+            {
+                return Plan;
+            }
+
+            if ((Roads != null) && (Roads.StagePasses == null))
+            {
+                // The road stage has not taken its soil yet, so what is left on the field is not known.
+                Result.Messages.Add("Finishing stop was skipped. The road stage had not run.");
+                return Plan;
+            }
+
+            Route Before = Result.Route;
+            Double[,] LeftM = FinishStop.ResidualM(Grid, Before.OrderedPasses, Roads, AddRoadStage: true);
+            FinishStop.Choice Choice = FinishStop.Choose(
+                Before.OrderedPasses,
+                Plan.Timing.RouteSeconds,
+                LeftM,
+                Grid,
+                Roads,
+                Options);
+            Route After = Before;
+            if (Choice.Hauls.Count > 0)
+            {
+                (Plan, After) = GuidancePlanner.RemoveHauls(
+                    Plan, Before, Choice.Hauls, Grid, Field, HeadingDeg, Options);
+            }
+
+            Result.FinishStopHaulCount = Choice.Hauls.Count;
+            Result.FinishStopBcy = Choice.LoadBcy;
+            Result.Messages.Add(String.Format(
+                CultureInfo.InvariantCulture,
+                "Finishing stop left {0} haul(s), {1:F1} BCY and {2:F2} h. Median load cost {3:F1} s/BCY. Cut left outside the band {4:F1} BCY/acre.",
+                Choice.Hauls.Count,
+                Choice.LoadBcy,
+                Choice.Seconds / Constants.SECONDS_PER_HOUR,
+                Choice.MedianSecondsPerBcy,
+                Choice.LeftPerAcre));
+
+            List<Pass> Deep = FinishStop.DeepTrips((Double[,])LeftM.Clone(), Grid, Options);
+            if (Deep.Count > 0)
+            {
+                Int32 Planned = Deep.Count;
+                Route DeepRoute = new Route(Enumerable.Range(0, Deep.Count).ToList(), Deep, 0.0);
+                GuidancePlanner.BuildResult DeepPlan = GuidancePlanner.Build(
+                    DeepRoute,
+                    Grid,
+                    Field,
+                    HeadingDeg,
+                    CloneOptions(Options),
+                    Progress: null,
+                    Diagnostic: Message => Result.Messages.Add(Message),
+                    CancellationToken: CancellationToken);
+                (DeepPlan, DeepRoute) = GuidancePlanner.RemoveHalfDrivenHauls(
+                    DeepPlan, DeepRoute, Grid, Field, HeadingDeg, Options);
+                if (DeepRoute.OrderedPasses.Count > 0)
+                {
+                    Int32 HeadCount = After.OrderedPasses.Count;
+                    List<Pass> Combined = After.OrderedPasses.Concat(DeepRoute.OrderedPasses).ToList();
+                    After = new Route(
+                        Enumerable.Range(0, Combined.Count).ToList(),
+                        Combined,
+                        After.TotalDeadheadM);
+                    Plan = GuidancePlanner.Concatenate(
+                        Plan, DeepPlan, After, Grid, Field, HeadingDeg, Options, HeadCount, new List<Int32>());
+                }
+
+                Result.DeepSpotHaulCount = DeepRoute.OrderedPasses.Count;
+                Result.DeepSpotBcy = DeepRoute.OrderedPasses.Sum(Pass => Pass.LoadBcy);
+                Result.Messages.Add(String.Format(
+                    CultureInfo.InvariantCulture,
+                    "Added {0} haul(s), {1:F1} BCY, for spots more than {2:F0} mm off the target. {3} were planned before guidance.",
+                    Result.DeepSpotHaulCount,
+                    Result.DeepSpotBcy,
+                    Options.Optimization.DeepSpotMm,
+                    Planned));
+            }
+
+            LeftM = FinishStop.ResidualM(Grid, After.OrderedPasses, Roads, AddRoadStage: true);
+            // The list was built haul by haul. After these changes the surface is the honest source.
+            Plan.FinishingCells.Clear();
+            Plan.FinishingCells.AddRange(FinishStop.FinishingCells(LeftM, Grid, FinishStop.BandMetres(Options)));
+            if (!ReferenceEquals(Before, After))
+            {
+                Result.Route = After;
+                if (Result.PassResult != null)
+                {
+                    Result.PassResult = new PassResult(
+                        new List<Pass>(After.OrderedPasses),
+                        Result.PassResult.Rounds,
+                        Result.PassResult.UnmatchedCutBcy,
+                        Result.PassResult.UnmatchedFillBcy);
+                }
+            }
+
+            return Plan;
+        }
+
+        /// <summary>
+        /// Ends the job with one drag coverage of the open field, and reports the spots it leaves deep.
+        /// It runs after the haul clock is built, so its hours are reported on their own.
+        /// </summary>
+        /// <param name="Result">Finished run. The coverage is added as its last finishing pass.</param>
+        /// <param name="Grid">Field grid.</param>
+        /// <param name="Roads">Road surface. The blade stays up on it. Null when the field has none.</param>
+        /// <param name="Options">Production options.</param>
+        private static void AddDragPass
+            (
+            HaulBuilderResult Result,
+            Grid Grid,
+            RoadPadSurface? Roads,
+            HaulBuilderOptions Options
+            )
+        {
+            if (Result.Route == null)
+            {
+                return;
+            }
+
+            // Road trips are on the published route now, so the stage is not added again.
+            Double[,] LeftM = FinishStop.ResidualM(Grid, Result.Route.OrderedPasses, Roads, AddRoadStage: false);
+            if (Options.Optimization.FinishDragPass)
+            {
+                Boolean[,] Blocked = new Boolean[Grid.Height, Grid.Width];
+                for (Int32 By = 0; By < Grid.Height; By += 1)
+                {
+                    for (Int32 Bx = 0; Bx < Grid.Width; Bx += 1)
+                    {
+                        Blocked[By, Bx] = FinishStop.IsRoadCell(Roads, By, Bx);
+                    }
+                }
+
+                DragPass? Drag = DragPass.Plan(LeftM, Blocked, Grid, FinishStop.BandMetres(Options), Options);
+                Result.DragPass = Drag;
+                if (Drag != null)
+                {
+                    if (Drag.Work != null)
+                    {
+                        Result.Route.OrderedPasses.Add(Drag.Work);
+                        Result.Route.Order = Enumerable.Range(0, Result.Route.OrderedPasses.Count).ToList();
+                        if ((Result.PassResult != null)
+                            && !ReferenceEquals(Result.PassResult.Passes, Result.Route.OrderedPasses))
+                        {
+                            Result.PassResult.Passes.Add(Drag.Work);
+                        }
+
+                        FinishStop.Apply(LeftM, new[] { Drag.Work });
+                    }
+
+                    Result.Messages.Add(String.Format(
+                        CultureInfo.InvariantCulture,
+                        "Drag coverage: {0} lines at {1:F0} deg, {2:F0} m, {3:F2} h, {4:F1} BCY moved. Cut left outside the band {5:F1} BCY/acre.",
+                        Drag.Lines.Count,
+                        Drag.HeadingDeg,
+                        Drag.DistanceM,
+                        Drag.Hours,
+                        Drag.MovedBcy,
+                        FinishStop.CutLeftPerAcre(LeftM, Grid, Roads, FinishStop.BandMetres(Options))));
+                }
+            }
+
+            if (Options.Optimization.DeepSpotMm > 0.0)
+            {
+                (Int32 Cells, Double WorstM, Int32 Bx, Int32 By) Deep = FinishStop.DeepLeft(
+                    LeftM, Options.Optimization.DeepSpotMm / Constants.MILLIMETERS_PER_METER);
+                Result.DeepSpotCellCount = Deep.Cells;
+                if (Deep.Cells > 0)
+                {
+                    Result.Messages.Add(String.Format(
+                        CultureInfo.InvariantCulture,
+                        "WARNING: {0} cell(s) are still more than {1:F0} mm off the target. Worst {2:F0} mm {3} at ({4},{5}). No haul reached them.",
+                        Deep.Cells,
+                        Options.Optimization.DeepSpotMm,
+                        Math.Abs(Deep.WorstM) * Constants.MILLIMETERS_PER_METER,
+                        Deep.WorstM > 0.0 ? "high" : "low",
+                        Deep.Bx,
+                        Deep.By));
+                }
+            }
         }
 
         /// <summary>
@@ -4747,6 +4959,12 @@ namespace HaulBuilder
             Destination.BulkMaxDepthPerPassFt = Source.BulkMaxDepthPerPassFt;
             Destination.MaxFragmentsPerTrip = Source.MaxFragmentsPerTrip;
             Destination.MaxCleanupSweeps = Source.MaxCleanupSweeps;
+            Destination.ScaleCostBaseline = Source.ScaleCostBaseline;
+            Destination.LateCostRatio = Source.LateCostRatio;
+            Destination.StopHaulingBcyPerAcre = Source.StopHaulingBcyPerAcre;
+            Destination.DeepSpotMm = Source.DeepSpotMm;
+            Destination.FinishDragPass = Source.FinishDragPass;
+            Destination.MaxLoadedDetourRatio = Source.MaxLoadedDetourRatio;
         }
 
         /// <summary>
@@ -4946,6 +5164,25 @@ namespace HaulBuilder
             if (Optimization.MaxCleanupSweeps < 0)
                 throw new ArgumentOutOfRangeException(
                     nameof(Optimization.MaxCleanupSweeps));
+            // Under one, a haul at the median price would be too dear, or every detour too long.
+            if (!Double.IsFinite(Optimization.LateCostRatio)
+                || (Optimization.LateCostRatio < 0.0)
+                || ((Optimization.LateCostRatio > 0.0) && (Optimization.LateCostRatio < 1.0)))
+                throw new ArgumentOutOfRangeException(
+                    nameof(Optimization.LateCostRatio));
+            if (!Double.IsFinite(Optimization.StopHaulingBcyPerAcre)
+                || (Optimization.StopHaulingBcyPerAcre < 0.0))
+                throw new ArgumentOutOfRangeException(
+                    nameof(Optimization.StopHaulingBcyPerAcre));
+            if (!Double.IsFinite(Optimization.DeepSpotMm)
+                || (Optimization.DeepSpotMm < 0.0))
+                throw new ArgumentOutOfRangeException(
+                    nameof(Optimization.DeepSpotMm));
+            if (!Double.IsFinite(Optimization.MaxLoadedDetourRatio)
+                || (Optimization.MaxLoadedDetourRatio < 0.0)
+                || ((Optimization.MaxLoadedDetourRatio > 0.0) && (Optimization.MaxLoadedDetourRatio < 1.0)))
+                throw new ArgumentOutOfRangeException(
+                    nameof(Optimization.MaxLoadedDetourRatio));
         }
 
         /// <summary>Retains stable reasons for work deferred before compact preflight.</summary>

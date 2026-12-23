@@ -207,6 +207,25 @@ namespace ProfileReport
                 Options.GridSizeFt = Double.Parse(GridSizeText, CultureInfo.InvariantCulture);
             }
 
+            HaulOptimizationOptions Finish = Options.Optimization;
+            if (Has(Args, "--finish-stop"))
+            {
+                // Every finishing rule at the values the task tested. A flag below replaces its value.
+                Finish.ScaleCostBaseline = true;
+                Finish.LateCostRatio = 3.0;
+                Finish.StopHaulingBcyPerAcre = 20.0;
+                Finish.DeepSpotMm = 91.44;
+                Finish.FinishDragPass = true;
+                Finish.MaxLoadedDetourRatio = 3.0;
+            }
+
+            Finish.ScaleCostBaseline |= Has(Args, "--scale-cost-baseline");
+            Finish.FinishDragPass |= Has(Args, "--drag-pass");
+            Finish.LateCostRatio = Number(Args, "--late-cost-ratio", Finish.LateCostRatio);
+            Finish.StopHaulingBcyPerAcre = Number(Args, "--stop-bcy-per-acre", Finish.StopHaulingBcyPerAcre);
+            Finish.DeepSpotMm = Number(Args, "--deep-spot-mm", Finish.DeepSpotMm);
+            Finish.MaxLoadedDetourRatio = Number(Args, "--max-detour-ratio", Finish.MaxLoadedDetourRatio);
+
             if (EastRoad)
             {
                 EastRoadField.Apply(Options);
@@ -288,7 +307,7 @@ namespace ProfileReport
             WriteTexts(OutDir, Result, Summary);
             String SummaryPath = Path.Combine(OutDir, "summary.json");
             File.WriteAllText(SummaryPath, JsonSerializer.Serialize(Summary, JsonOptions()), new UTF8Encoding(false));
-            if (Result != null)
+            if ((Result != null) && !Has(Args, "--no-boundary"))
             {
                 // After the summary is on disk. The measure reads the published path and does not rewrite it.
                 Console.WriteLine("Measuring field-boundary crossings.");
@@ -338,6 +357,42 @@ namespace ProfileReport
             }
 
             return 0;
+        }
+
+        /// <summary>True when a run used any finishing rule.</summary>
+        /// <param name="Options">Options the run used.</param>
+        /// <returns>True when a rule was on.</returns>
+        private static Boolean FinishRulesOn
+            (
+            HaulBuilderOptions? Options
+            )
+        {
+            HaulOptimizationOptions? Rules = Options?.Optimization;
+            return (Rules != null)
+                && (Rules.ScaleCostBaseline
+                    || Rules.FinishDragPass
+                    || (Rules.LateCostRatio > 0.0)
+                    || (Rules.StopHaulingBcyPerAcre > 0.0)
+                    || (Rules.DeepSpotMm > 0.0)
+                    || (Rules.MaxLoadedDetourRatio > 0.0));
+        }
+
+        /// <summary>Reads a numeric flag, or keeps the value when the flag is absent.</summary>
+        /// <param name="Args">Command flags.</param>
+        /// <param name="Name">Flag name.</param>
+        /// <param name="Fallback">Value kept when the flag is absent.</param>
+        /// <returns>The number.</returns>
+        private static Double Number
+            (
+            String[] Args,
+            String Name,
+            Double Fallback
+            )
+        {
+            String? Text = Optional(Args, Name);
+            return String.IsNullOrWhiteSpace(Text)
+                ? Fallback
+                : Double.Parse(Text, CultureInfo.InvariantCulture);
         }
 
         /// <summary>
@@ -724,6 +779,21 @@ namespace ProfileReport
             Stats.AppendLine("hauls=" + Summary.Hauls.ToString(CultureInfo.InvariantCulture));
             Stats.AppendLine("deterministic_hours=" + Summary.DeterministicHours.ToString("0.000", CultureInfo.InvariantCulture));
             Stats.AppendLine("scheduled_hours=" + Summary.ScheduledHours.ToString("0.000", CultureInfo.InvariantCulture));
+            if ((Result != null) && FinishRulesOn(Result.Options))
+            {
+                // Only on a run that used them, so an older stats file still compares line for line.
+                Double DragHours = Result.DragPass?.Hours ?? 0.0;
+                Stats.AppendLine("finish_stop_hauls=" + Result.FinishStopHaulCount.ToString(CultureInfo.InvariantCulture));
+                Stats.AppendLine("finish_stop_bcy=" + Result.FinishStopBcy.ToString("0.000", CultureInfo.InvariantCulture));
+                Stats.AppendLine("deep_spot_hauls=" + Result.DeepSpotHaulCount.ToString(CultureInfo.InvariantCulture));
+                Stats.AppendLine("deep_spot_bcy=" + Result.DeepSpotBcy.ToString("0.000", CultureInfo.InvariantCulture));
+                Stats.AppendLine("deep_spot_cells_left=" + Result.DeepSpotCellCount.ToString(CultureInfo.InvariantCulture));
+                Stats.AppendLine("drag_hours=" + DragHours.ToString("0.000", CultureInfo.InvariantCulture));
+                Stats.AppendLine("drag_m=" + (Result.DragPass?.DistanceM ?? 0.0).ToString("0.0", CultureInfo.InvariantCulture));
+                Stats.AppendLine("drag_bcy=" + (Result.DragPass?.MovedBcy ?? 0.0).ToString("0.000", CultureInfo.InvariantCulture));
+                Stats.AppendLine("haul_plus_drag_hours=" + (Summary.DeterministicHours + DragHours).ToString("0.000", CultureInfo.InvariantCulture));
+            }
+
             Stats.AppendLine("diesel_cost=" + (Summary.DieselCost.HasValue ? Summary.DieselCost.Value.ToString("0.00", CultureInfo.InvariantCulture) : "not calculated"));
             Stats.AppendLine("mean_load_percent=" + Summary.MeanLoadPercent.ToString("0.0", CultureInfo.InvariantCulture));
             Stats.AppendLine("cut_bcy=" + Summary.CutBcy.ToString("0.000", CultureInfo.InvariantCulture));

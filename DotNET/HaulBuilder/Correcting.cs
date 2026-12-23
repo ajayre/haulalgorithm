@@ -268,6 +268,22 @@ namespace HaulBuilder
                     Residual[Row, Col] = Mm;
                 }
             }
+            if (SmallLoadRules.FinishDragPass && IsLight(CutLeft, FillLeft, Grid, Ledger))
+            {
+                // One drag coverage at the end moves this soil. Hauls for it would chase scraps across the field.
+                return new CorrectingResult(
+                    new List<CorrectingCoverage>(),
+                    true,
+                    new List<CorrectingGroup>(),
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0,
+                    STOP_PLANING,
+                    false);
+            }
+
             CorrectingResult Coverage = Run(
                 Residual,
                 Grid.Valid,
@@ -301,7 +317,22 @@ namespace HaulBuilder
                     }
                 }
             }
-            EmitPasses(Start, Residual, Grid, Ledger, BowlBcy, Passes);
+            List<List<(Int32 Row, Int32 Col)>>? DriveOrder = null;
+            if (SmallLoadRules.FinishDragPass)
+            {
+                // Loads follow the coverage lines, so one load stays in one strip of the field.
+                DriveOrder = LinesAcrossField(
+                    Grid.Valid,
+                    Flow.Fx,
+                    Flow.Fy,
+                    Flow.HasArrow,
+                    Rows,
+                    Cols,
+                    Grid.GridSizeM,
+                    PanWidthM);
+            }
+
+            EmitPasses(Start, Residual, Grid, Ledger, BowlBcy, Passes, DriveOrder);
             return Coverage;
         }
 
@@ -1806,7 +1837,8 @@ namespace HaulBuilder
             Grid Grid,
             HaulWorkLedger Ledger,
             Double BowlBcy,
-            List<Pass> Passes
+            List<Pass> Passes,
+            List<List<(Int32 Row, Int32 Col)>>? DriveOrder = null
             )
         {
             Double MaxDepthM = Grid.MaxDepthMm / Constants.MILLIMETERS_PER_METER;
@@ -1852,6 +1884,12 @@ namespace HaulBuilder
                     }
                 }
             }
+            if (DriveOrder != null)
+            {
+                SortByDrive(Cuts, DriveOrder);
+                SortByDrive(Fills, DriveOrder);
+            }
+
             // Surplus spread on a high cell is omitted on both sides, so the pass stays balanced.
             Double Budget = Math.Min(CutBcy, FillBcy);
             Int32 CutIndex = 0;
@@ -1950,6 +1988,67 @@ namespace HaulBuilder
                 CutUsed += Balanced;
                 FillUsed += Balanced;
             }
+        }
+
+        /// <summary>
+        /// True when the soil left is light enough for one drag coverage.
+        /// </summary>
+        /// <param name="CutLeft">Remaining cut in metres.</param>
+        /// <param name="FillLeft">Remaining fill in metres.</param>
+        /// <param name="Grid">Valid mask and cell area.</param>
+        /// <param name="Ledger">Yard factors.</param>
+        /// <returns>True when neither side is over the per-acre limit.</returns>
+        private static Boolean IsLight
+            (
+            Double[,] CutLeft,
+            Double[,] FillLeft,
+            Grid Grid,
+            HaulWorkLedger Ledger
+            )
+        {
+            Double Cut = 0.0;
+            Double Fill = 0.0;
+            Int32 Cells = 0;
+            for (Int32 Row = 0; Row < Grid.Height; Row += 1)
+            {
+                for (Int32 Col = 0; Col < Grid.Width; Col += 1)
+                {
+                    if (!Grid.Valid[Row, Col])
+                    {
+                        continue;
+                    }
+
+                    Cells += 1;
+                    Cut += CutLeft[Row, Col] * Ledger.CutBcyPerDepthM;
+                    Fill += FillLeft[Row, Col] * Ledger.FillBcyPerDepthM;
+                }
+            }
+
+            Double Acres = Cells * Grid.AreaM2 / FinishStop.M2_PER_ACRE;
+            return Math.Max(Cut, Fill) <= (SmallLoadRules.DragBcyPerAcre * Acres);
+        }
+
+        /// <summary>
+        /// Orders lifts the way the coverage lines reach them.
+        /// </summary>
+        /// <param name="Lifts">Cut or fill lifts. Sorted in place.</param>
+        /// <param name="DriveOrder">Coverage lines in drive order.</param>
+        private static void SortByDrive
+            (
+            List<(Int32 Col, Int32 Row, Double DepthM)> Lifts,
+            List<List<(Int32 Row, Int32 Col)>> DriveOrder
+            )
+        {
+            Dictionary<(Int32 Row, Int32 Col), Int32> Rank = new Dictionary<(Int32 Row, Int32 Col), Int32>();
+            foreach (List<(Int32 Row, Int32 Col)> Line in DriveOrder)
+            {
+                foreach ((Int32 Row, Int32 Col) Cell in Line)
+                {
+                    Rank[Cell] = Rank.Count;
+                }
+            }
+
+            Lifts.Sort((Left, Right) => Rank[(Left.Row, Left.Col)].CompareTo(Rank[(Right.Row, Right.Col)]));
         }
 
         /// <summary>

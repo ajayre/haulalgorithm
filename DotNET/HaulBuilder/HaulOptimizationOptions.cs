@@ -64,6 +64,42 @@ namespace HaulBuilder
         /// </summary>
         public Int32 MaxCleanupSweeps { get; set; } = SmallLoadRules.DEFAULT_MAX_CLEANUP_SWEEPS;
 
+        /// <summary>
+        /// Gets or sets whether the haul cost limit is fixed from a share of this job's loads.
+        /// Off uses the first 500 flow trips, so a field with fewer never gets a limit.
+        /// </summary>
+        public Boolean ScaleCostBaseline { get; set; }
+
+        /// <summary>
+        /// Gets or sets the guided cost, as a multiple of the median load, above which a finished haul is left out.
+        /// It is checked after guidance, so every stage is held to it. Zero is off. The haul search uses 3.
+        /// </summary>
+        public Double LateCostRatio { get; set; }
+
+        /// <summary>
+        /// Gets or sets the cut outside the grade band, in bank cubic yards per acre, that may be left to finishing.
+        /// The dearest hauls are left first. Zero is off.
+        /// </summary>
+        public Double StopHaulingBcyPerAcre { get; set; }
+
+        /// <summary>
+        /// Gets or sets the miss, in millimetres, that is never left to finishing.
+        /// A deeper spot is hauled, or reported when no haul reaches it. Zero is off.
+        /// </summary>
+        public Double DeepSpotMm { get; set; }
+
+        /// <summary>
+        /// Gets or sets whether the job ends with one drag coverage, blade at the target.
+        /// The correcting stage then leaves light work to that coverage instead of turning it into hauls.
+        /// </summary>
+        public Boolean FinishDragPass { get; set; }
+
+        /// <summary>
+        /// Gets or sets how far a loaded scraper may drive to its next cut piece, as a multiple of the straight distance.
+        /// A piece past the limit waits for another haul. Zero is off.
+        /// </summary>
+        public Double MaxLoadedDetourRatio { get; set; }
+
         /// <summary>Copies the tuning the caller can still set.</summary>
         /// <returns>A new options object with the same values.</returns>
         internal HaulOptimizationOptions Clone() => new HaulOptimizationOptions
@@ -77,6 +113,12 @@ namespace HaulBuilder
             BulkMaxDepthPerPassFt = BulkMaxDepthPerPassFt,
             MaxFragmentsPerTrip = MaxFragmentsPerTrip,
             MaxCleanupSweeps = MaxCleanupSweeps,
+            ScaleCostBaseline = ScaleCostBaseline,
+            LateCostRatio = LateCostRatio,
+            StopHaulingBcyPerAcre = StopHaulingBcyPerAcre,
+            DeepSpotMm = DeepSpotMm,
+            FinishDragPass = FinishDragPass,
+            MaxLoadedDetourRatio = MaxLoadedDetourRatio,
         };
     }
 }

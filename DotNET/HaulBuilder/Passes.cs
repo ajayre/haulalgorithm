@@ -388,6 +388,11 @@ namespace HaulBuilder
         public Boolean Finishing { get; set; }
 
         /// <summary>
+        /// Gets or sets whether this is the drag coverage that ends the job. It has no haul path of its own.
+        /// </summary>
+        public Boolean IsDragCoverage { get; internal set; }
+
+        /// <summary>
         /// Gets or sets whether one cell may appear once per lift.
         /// A cluster haul records each lift, and a cell deeper than one pass has several.
         /// </summary>

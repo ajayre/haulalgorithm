@@ -148,6 +148,12 @@ namespace HaulBuilder.Tests
                 nameof(HaulOptimizationOptions.MaxFragmentsPerTrip),
                 nameof(HaulOptimizationOptions.MaxCleanupSweeps),
                 nameof(HaulOptimizationOptions.RouteReorderWindow),
+                nameof(HaulOptimizationOptions.ScaleCostBaseline),
+                nameof(HaulOptimizationOptions.LateCostRatio),
+                nameof(HaulOptimizationOptions.StopHaulingBcyPerAcre),
+                nameof(HaulOptimizationOptions.DeepSpotMm),
+                nameof(HaulOptimizationOptions.FinishDragPass),
+                nameof(HaulOptimizationOptions.MaxLoadedDetourRatio),
             };
 
             Assert.Equal(

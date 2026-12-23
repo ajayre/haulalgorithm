@@ -443,7 +443,8 @@ namespace HaulBuilder
                     Report.HaulsWithCutAndNoDump += 1;
                 }
 
-                if (Bowl > 0.0)
+                // A drag coverage is not a load. It can move more than one bowl along the way.
+                if ((Bowl > 0.0) && !Trip.IsDragCoverage)
                 {
                     LoadSum += 100.0 * Trip.LoadBcy / Bowl;
                     LoadCount += 1;

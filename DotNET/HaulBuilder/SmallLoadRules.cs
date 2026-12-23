@@ -103,6 +103,39 @@ namespace HaulBuilder
             Ambient.Value?.MaxBladeUpTransitM ?? 0.0;
 
         /// <summary>
+        /// Longest loaded drive to the next piece, as a multiple of the straight distance.
+        /// Zero when no scope is set or the option is off.
+        /// </summary>
+        internal static Double MaxLoadedDetourRatio =>
+            Ambient.Value?.MaxLoadedDetourRatio ?? 0.0;
+
+        /// <summary>
+        /// True when a hop between pieces has a limit. The cap and the detour ratio share the same checks.
+        /// </summary>
+        internal static Boolean HopLimitIsOn =>
+            (MaxBladeUpTransitM > 0.0) || (MaxLoadedDetourRatio > 0.0);
+
+        /// <summary>True when this run ends with a drag coverage.</summary>
+        internal static Boolean FinishDragPass =>
+            Ambient.Value?.FinishDragPass ?? false;
+
+        /// <summary>
+        /// Soil, in bank cubic yards per acre, light enough for the drag coverage.
+        /// The stop rule when it is on, or 20.
+        /// </summary>
+        internal static Double DragBcyPerAcre
+        {
+            get
+            {
+                Double Limit = Ambient.Value?.StopHaulingBcyPerAcre ?? 0.0;
+                return Limit > 0.0 ? Limit : DEFAULT_DRAG_BCY_PER_ACRE;
+            }
+        }
+
+        /// <summary>Soil a drag coverage is given when no stop rule is set, in bank cubic yards per acre.</summary>
+        private const Double DEFAULT_DRAG_BCY_PER_ACRE = 20.0;
+
+        /// <summary>
         /// Entry straight for this run, in metres.
         /// The equipment length when no scope is set.
         /// </summary>
@@ -479,6 +512,9 @@ namespace HaulBuilder
                 MaxBladeUpTransitM = Options.MaxBladeUpTransitM > 0.0
                     ? Options.MaxBladeUpTransitM
                     : 0.0,
+                MaxLoadedDetourRatio = Math.Max(0.0, Options.Optimization.MaxLoadedDetourRatio),
+                FinishDragPass = Options.Optimization.FinishDragPass,
+                StopHaulingBcyPerAcre = Math.Max(0.0, Options.Optimization.StopHaulingBcyPerAcre),
                 EntryLineupM = LineupLengths.EntryMetres(Options),
                 ExitStraightM = LineupLengths.ExitMetres(Options),
                 LandPlaneMaxMoveM = HaulSettingConstants.LandPlaneMaxMoveMm / 1000.0,
@@ -557,6 +593,15 @@ namespace HaulBuilder
 
             /// <summary>Blade-up cap in metres. Zero does not limit a growing bowl.</summary>
             public Double MaxBladeUpTransitM;
+
+            /// <summary>Loaded detour limit as a multiple of the straight distance. Zero is off.</summary>
+            public Double MaxLoadedDetourRatio;
+
+            /// <summary>True when the run ends with a drag coverage.</summary>
+            public Boolean FinishDragPass;
+
+            /// <summary>Stop rule in bank cubic yards per acre. Zero is off.</summary>
+            public Double StopHaulingBcyPerAcre;
 
             /// <summary>Entry straight in metres. The equipment length when the option is unset.</summary>
             public Double EntryLineupM;

@@ -522,7 +522,8 @@ namespace HaulBuilder
             Double UnmatchedFillBcy = Deferred
                 .Where(Entry => Entry.Kind == HaulLaneBuilder.WorkKind.Fill)
                 .Sum(Entry => Entry.VolumeBcy);
-            if (!DeferEdgeWork && !AllowAnyDeferredRemainder)
+            // A drag coverage takes light work after the hauls, so that work is left on purpose.
+            if (!DeferEdgeWork && !AllowAnyDeferredRemainder && !SmallLoadRules.FinishDragPass)
             {
                 Double CheckedCutBcy = UnmatchedCutBcy;
                 Double CheckedFillBcy = UnmatchedFillBcy;
@@ -814,7 +815,7 @@ namespace HaulBuilder
                 // The first run of this ribbon is the haul. A later run whose hop
                 // is over the cap goes back on the grid, so the fill matches what is kept.
                 RunSequencer.SequencedRun? JoinTo = null;
-                if (SmallLoadRules.MaxBladeUpTransitM > 0.0)
+                if (SmallLoadRules.HopLimitIsOn)
                 {
                     BladeUpCap.RunSplit First = BladeUpCap.SplitFirstPiece(Grid, Cut, true, null);
                     if (First.Declined.Count > 0)
@@ -1480,12 +1481,12 @@ namespace HaulBuilder
 
                 // The strip is driven first. Every run of it, and the hop onto the ribbon,
                 // has to fit the cap. A run that does not is put back for another haul.
-                if (SmallLoadRules.MaxBladeUpTransitM > 0.0)
+                if (SmallLoadRules.HopLimitIsOn)
                 {
                     if (JoinTo == null)
                     {
                         Double GapM = BladeUpCap.DrivenBetweenCells(Grid, Extra, Cut);
-                        if (!BladeUpCap.Allows(BladeUpM, GapM))
+                        if (!BladeUpCap.Allows(BladeUpM, GapM, StraightM: BladeUpCap.StraightBetweenCells(Grid, Extra, Cut)))
                         {
                             Refund(Extra, CutLeft);
                             Taken.Add(Seed.Value);

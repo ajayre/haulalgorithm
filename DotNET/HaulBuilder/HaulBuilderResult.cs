@@ -102,6 +102,37 @@ namespace HaulBuilder
         public Double UnpublishedLoadBcy { get; set; }
 
         /// <summary>
+        /// Gets or sets how many guided hauls the finishing stop left out.
+        /// </summary>
+        public Int32 FinishStopHaulCount { get; set; }
+
+        /// <summary>
+        /// Gets or sets the soil those hauls carried, in bank cubic yards.
+        /// </summary>
+        public Double FinishStopBcy { get; set; }
+
+        /// <summary>
+        /// Gets or sets how many hauls were added for spots past the deep limit.
+        /// </summary>
+        public Int32 DeepSpotHaulCount { get; set; }
+
+        /// <summary>
+        /// Gets or sets the soil the deep-spot hauls carry, in bank cubic yards.
+        /// </summary>
+        public Double DeepSpotBcy { get; set; }
+
+        /// <summary>
+        /// Gets or sets how many cells the finished plan leaves past the deep limit.
+        /// </summary>
+        public Int32 DeepSpotCellCount { get; set; }
+
+        /// <summary>
+        /// Gets or sets the drag coverage that ends the job. Null when the option is off.
+        /// Its hours are not part of the haul clock.
+        /// </summary>
+        public DragPass? DragPass { get; set; }
+
+        /// <summary>
         /// Gets or sets how many hauls the residue sweep published.
         /// Zero when the sweep is off.
         /// </summary>

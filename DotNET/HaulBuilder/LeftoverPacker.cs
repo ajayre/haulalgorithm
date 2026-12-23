@@ -800,7 +800,7 @@ namespace HaulBuilder
                 }
 
                 // The time test uses the straight gap. The cap uses every run whole_plan will cut.
-                if ((SmallLoadRules.MaxBladeUpTransitM > 0.0)
+                if ((SmallLoadRules.HopLimitIsOn)
                     && !BladeUpCap.CandidateRunsFit(Grid, PreviousCut, Candidate.Cut))
                 {
                     continue;
@@ -1845,7 +1845,7 @@ namespace HaulBuilder
                 }
 
                 // The time test uses the straight gap. The cap uses every run whole_plan will cut.
-                if ((SmallLoadRules.MaxBladeUpTransitM > 0.0)
+                if ((SmallLoadRules.HopLimitIsOn)
                     && !BladeUpCap.CandidateRunsFit(Grid, PreviousCells, Candidate.Cells))
                 {
                     continue;

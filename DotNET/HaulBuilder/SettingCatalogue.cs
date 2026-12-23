@@ -163,6 +163,12 @@ namespace HaulBuilder
             Row("Optimization.BulkMaxDepthPerPassFt", SettingGroup.AdvancedOptimisation, SettingRank.Secondary, "ft", "Deepest cut in one pass on a deep cell. Zero keeps the grid cap."),
             Row("Optimization.MaxFragmentsPerTrip", SettingGroup.AdvancedOptimisation, SettingRank.Secondary, "fragments", "Cut or fill fragments one packed trip may visit."),
             Row("Optimization.MaxCleanupSweeps", SettingGroup.AdvancedOptimisation, SettingRank.Secondary, "sweeps", "Leftover headings swept before finishing. Zero sends them all to finishing."),
+            Row("Optimization.ScaleCostBaseline", SettingGroup.AdvancedOptimisation, SettingRank.Secondary, "", "Fix the haul cost limit from this job's loads. Off waits for 500 flow trips."),
+            Row("Optimization.LateCostRatio", SettingGroup.AdvancedOptimisation, SettingRank.Secondary, "times median cost", "Guided cost above which a finished haul is left out. Zero is off."),
+            Row("Optimization.StopHaulingBcyPerAcre", SettingGroup.AdvancedOptimisation, SettingRank.Secondary, "BCY/acre", "Cut outside the band that may be left to finishing. Zero is off."),
+            Row("Optimization.DeepSpotMm", SettingGroup.AdvancedOptimisation, SettingRank.Secondary, "mm", "Miss that is never left to finishing. Zero is off."),
+            Row("Optimization.FinishDragPass", SettingGroup.AdvancedOptimisation, SettingRank.Secondary, "", "End the job with one drag coverage, blade at the target."),
+            Row("Optimization.MaxLoadedDetourRatio", SettingGroup.AdvancedOptimisation, SettingRank.Secondary, "times straight distance", "Longest loaded drive to the next cut piece. Zero is off."),
 
             Row("RoadNrcsMinRoadbedFt", SettingGroup.RoadsAndPads, SettingRank.Secondary, "ft", "Minimum roadbed."),
             Row("RoadMinLanes", SettingGroup.RoadsAndPads, SettingRank.Secondary, "lanes", "Minimum blade-width lanes."),

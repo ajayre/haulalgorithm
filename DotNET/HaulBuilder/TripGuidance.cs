@@ -7538,7 +7538,7 @@ namespace HaulBuilder
 
                         // Off skips this, so the next piece is taken exactly as it is today.
                         // Every run of the piece has to fit, not only the hop onto its first cell.
-                        if ((SmallLoadRules.MaxBladeUpTransitM > 0.0)
+                        if ((SmallLoadRules.HopLimitIsOn)
                             && !BladeUpCap.CandidateRunsFit(
                                 Grid,
                                 PreviousCells,
@@ -7595,7 +7595,7 @@ namespace HaulBuilder
 
                 // The fill anchor is known, so this is the plan whole_plan will make.
                 // A later run over the cap goes back into the pool and starts another haul.
-                if ((SmallLoadRules.MaxBladeUpTransitM > 0.0) && (TripCuts.Count > 0))
+                if ((SmallLoadRules.HopLimitIsOn) && (TripCuts.Count > 0))
                 {
                     (Double X, Double Y)? OrientEnd = null;
                     if (TripFills.Count > 0)
