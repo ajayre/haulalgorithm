@@ -329,6 +329,8 @@ namespace HaulBuilder
                 Cost = new HaulCostSearch(CycleClock, CostBaselineTrips, CostArrows.ArrowX, CostArrows.ArrowY);
             }
             Int32 Rounds = 0;
+            // Loads refused on cost since the last one that was taken.
+            Int32 Refusals = 0;
             while ((State == HaulSearchState.Hauling)
                 && (Rounds < GuardLimit)
                 && (Sum(CutLeft, Grid) > DEPTH_TOLERANCE_M)
@@ -405,6 +407,8 @@ namespace HaulBuilder
                     // This load costs too much. Another one may not, so only its mouth is refused.
                     LoadsSinceRetry -= 1;
                     RefuseAround(LastMouth, Blocked);
+                    Refusals += 1;
+                    Guard = Refusals;
                     continue;
                 }
                 if (Step == HaulCostSearch.CostStep.Stop)
@@ -415,6 +419,8 @@ namespace HaulBuilder
                 }
                 if (Passes.Count > Before)
                 {
+                    Rounds = 0;
+                    Refusals = 0;
                     Pass Taken = Passes[Passes.Count - 1];
                     AssignedBcy += Taken.LoadBcy;
                     if ((Taken.Stage == HaulStage.Clusters) && (ClusterModeStartsAtRoute == 0))
@@ -711,7 +717,7 @@ namespace HaulBuilder
         /// <param name="Phase">0 full strips, 1 short strips, 2 folds.</param>
         /// <param name="FlowSlack">How far the blade may leave the arrow.</param>
         /// <param name="CrossRidges">True when a leftover ridge may be crossed.</param>
-        /// <param name="Guard">Mouth attempts so far.</param>
+        /// <param name="Guard">Mouth attempts since the last load.</param>
         /// <param name="LoadsSinceRetry">Loads taken since the refused mouths were last forgotten.</param>
         /// <param name="LastMouth">The mouth of the returned trip.</param>
         /// <returns>The trip, or null when the ribbon is finished for now.</returns>
@@ -1100,6 +1106,8 @@ namespace HaulBuilder
                 Pass.FillHeadingDeg = Flow.DirectionDeg(Fill[0].Cell.Bx, Fill[0].Cell.By);
                 LoadsSinceRetry += 1;
                 LastMouth = Seed.Value;
+                // The limit is for a search that is stuck. A load means it is not.
+                Guard = 0;
                 return Pass;
             }
             return null;

@@ -2051,6 +2051,7 @@ namespace HaulBuilder
             List<Int32> RemovedMain;
             List<Pass> StrippedMain = StripAllocatedCellsFromPasses(
                 Route.OrderedPasses,
+                Plan.Passes,
                 Cleanup.CutCells,
                 Cleanup.FillCells,
                 Grid,
@@ -2283,6 +2284,10 @@ namespace HaulBuilder
         /// so it can move with the soil cleanup already took.
         /// </summary>
         /// <param name="Passes">Main-job passes.</param>
+        /// <param name="Plans">
+        /// Guidance for each of those passes, in the same order. A pass loses what its own guidance
+        /// left out. Another pass over the same cell still drives its share.
+        /// </param>
         /// <param name="CutCells">Cut depths to strip.</param>
         /// <param name="FillCells">Fill depths to strip.</param>
         /// <param name="Grid">Field grid for rebuilt endpoints.</param>
@@ -2294,6 +2299,7 @@ namespace HaulBuilder
         private static List<Pass> StripAllocatedCellsFromPasses
             (
             IReadOnlyList<Pass> Passes,
+            IReadOnlyList<LifecyclePlanner.PassPlan> Plans,
             IReadOnlyList<((Int32 Bx, Int32 By) Cell, Double DepthM)> CutCells,
             IReadOnlyList<((Int32 Bx, Int32 By) Cell, Double DepthM)> FillCells,
             Grid Grid,
@@ -2309,13 +2315,30 @@ namespace HaulBuilder
             List<Pass> Output = new List<Pass>();
             OneSided = new List<Pass>();
             Removed = new List<Int32>();
+            // Each pass gives up its own omissions first. Only depth no plan claims is
+            // then taken from whichever pass holds the cell.
+            Boolean OwnersKnown = Plans.Count == Passes.Count;
+            List<List<((Int32 Bx, Int32 By) Cell, Double DepthM)>> CutLeft =
+                new List<List<((Int32 Bx, Int32 By) Cell, Double DepthM)>>(Passes.Count);
+            List<List<((Int32 Bx, Int32 By) Cell, Double DepthM)>> FillLeft =
+                new List<List<((Int32 Bx, Int32 By) Cell, Double DepthM)>>(Passes.Count);
+            for (Int32 Index = 0; Index < Passes.Count; Index += 1)
+            {
+                CutLeft.Add(OwnersKnown
+                    ? SubtractOwn(Passes[Index].CutCells, Plans[Index].CutShortOmittedCells, CutRemaining)
+                    : Passes[Index].CutCells);
+                FillLeft.Add(OwnersKnown
+                    ? SubtractOwn(Passes[Index].FillCells, Plans[Index].FillShortOmittedCells, FillRemaining)
+                    : Passes[Index].FillCells);
+            }
+
             for (Int32 Index = 0; Index < Passes.Count; Index += 1)
             {
                 Pass Pass = Passes[Index];
                 List<((Int32 Bx, Int32 By) Cell, Double DepthM)> NextCut =
-                    SubtractDepths(Pass.CutCells, CutRemaining);
+                    SubtractDepths(CutLeft[Index], CutRemaining);
                 List<((Int32 Bx, Int32 By) Cell, Double DepthM)> NextFill =
-                    SubtractDepths(Pass.FillCells, FillRemaining);
+                    SubtractDepths(FillLeft[Index], FillRemaining);
                 if ((NextCut.Count == 0) && (NextFill.Count == 0))
                 {
                     Removed.Add(Index + 1);
@@ -2541,6 +2564,43 @@ namespace HaulBuilder
                 Output.TryGetValue(Entry.Cell, out Double Existing);
                 Output[Entry.Cell] = Existing + Entry.DepthM;
             }
+            return Output;
+        }
+
+        /// <summary>Subtracts what one pass's own guidance left out.</summary>
+        /// <param name="Cells">Cells of the pass.</param>
+        /// <param name="Omitted">Cells its guidance did not drive.</param>
+        /// <param name="Remaining">Depth still to strip from the whole job, mutated in place.</param>
+        /// <returns>Cells the pass still drives.</returns>
+        private static List<((Int32 Bx, Int32 By) Cell, Double DepthM)> SubtractOwn
+            (
+            List<((Int32 Bx, Int32 By) Cell, Double DepthM)> Cells,
+            IReadOnlyList<((Int32 Bx, Int32 By) Cell, Double DepthM)> Omitted,
+            Dictionary<(Int32 Bx, Int32 By), Double> Remaining
+            )
+        {
+            if (Omitted.Count == 0)
+            {
+                return Cells;
+            }
+
+            Dictionary<(Int32 Bx, Int32 By), Double> Own = AggregateDepthByCell(Omitted);
+            foreach ((Int32 Bx, Int32 By) Cell in Own.Keys.ToList())
+            {
+                Remaining.TryGetValue(Cell, out Double WantedM);
+                Own[Cell] = Math.Min(Own[Cell], WantedM);
+            }
+
+            Dictionary<(Int32 Bx, Int32 By), Double> Before = new Dictionary<(Int32 Bx, Int32 By), Double>(Own);
+            List<((Int32 Bx, Int32 By) Cell, Double DepthM)> Output = SubtractDepths(Cells, Own);
+            foreach (KeyValuePair<(Int32 Bx, Int32 By), Double> Entry in Before)
+            {
+                if (Entry.Value > 0.0)
+                {
+                    Remaining[Entry.Key] -= Entry.Value - Own[Entry.Key];
+                }
+            }
+
             return Output;
         }
 

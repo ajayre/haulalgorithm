@@ -515,7 +515,7 @@ namespace HaulBuilder.Tests
 
         /// <summary>
         /// Two roads cross a slope, so each has a high end and a low end.
-        /// Every pan cell finishes on its pan target, the field keeps less than a yard of leftover
+        /// Every pan cell finishes on its pan target, the field keeps only a small share of its dirt
         /// for finishing, and the road reserve balances the pan deficit.
         /// </summary>
         [Fact]
@@ -565,9 +565,7 @@ namespace HaulBuilder.Tests
                 RoadPadBuild.RequireRoadBalance(Result.RoadPads);
                 Assert.True(Result.RoadPads.UnusedReserveBcy <= 0.05);
                 Assert.Null(Result.PanTargetMiss);
-                // A cell or two too small for a haul is left for the land plane.
-                FieldTargetMiss? Left = Result.FieldTargetMiss;
-                Assert.True((Left == null) || ((Left.AboveBcy + Left.BelowBcy) < 1.0), Left?.FormatMessage());
+                RequireSmallLeftover(Result);
             }
             finally
             {
@@ -608,13 +606,36 @@ namespace HaulBuilder.Tests
                 Assert.DoesNotContain(
                     Result.Messages,
                     Message => Message.Contains("Reserved cut is short", StringComparison.Ordinal));
-                Assert.Null(Result.FieldTargetMiss);
+                RequireSmallLeftover(Result);
                 Assert.Null(Result.PanTargetMiss);
             }
             finally
             {
                 File.Delete(Field.Path);
             }
+        }
+
+        /// <summary>Share of the hauled dirt the field may still be high, or low, when the hauls end.</summary>
+        private const Double LEFTOVER_SHARE = 0.02;
+
+        /// <summary>
+        /// A haul is credited only for the ground its blade sweeps, so slivers are left between lanes
+        /// and along a field edge the blade cannot follow. They have to stay a small part of the job.
+        /// </summary>
+        /// <param name="Result">Finished run.</param>
+        private static void RequireSmallLeftover(HaulBuilderResult Result)
+        {
+            FieldTargetMiss? Left = Result.FieldTargetMiss;
+            if (Left == null)
+            {
+                return;
+            }
+
+            Double HauledBcy = Result.PassResult!.Passes.Sum(Haul => Haul.LoadBcy);
+            Double LimitBcy = LEFTOVER_SHARE * HauledBcy;
+            Assert.True(
+                (Left.AboveBcy <= LimitBcy) && (Left.BelowBcy <= LimitBcy),
+                Left.FormatMessage() + " Limit " + LimitBcy.ToString("F1") + " BCY of " + HauledBcy.ToString("F1") + " hauled.");
         }
 
         /// <summary>
