@@ -29,6 +29,12 @@ namespace HaulBuilder
         /// <summary>Cycle clock used for every offer.</summary>
         private readonly TimeParams _Clock;
 
+        /// <summary>
+        /// Times the ceiling a main haul may cost when nothing cheaper is left. Correcting loads
+        /// run about a quarter of a bowl and cost more than this.
+        /// </summary>
+        private const Double CORRECTING_COST_RATIO = 2.0;
+
         /// <summary>Flow trips required before the ceiling locks.</summary>
         private readonly Int32 _BaselineTrips;
 
@@ -205,6 +211,15 @@ namespace HaulBuilder
                 Offers.Add(Thin.Offer.Value);
             }
             StageCost.Offer? Choice = StageCost.Choose(Offers, Ceiling);
+            if (!Choice.HasValue
+                && FlowOffer.HasValue
+                && Ceiling.HasValue
+                && (FlowOffer.Value.SecondsPerBcy <= CORRECTING_COST_RATIO * Ceiling.Value))
+            {
+                // Refusing this load does not save its cost. The correcting stage has no
+                // ceiling and would fetch the same dirt in smaller, dearer loads.
+                Choice = FlowOffer;
+            }
             if (!Choice.HasValue)
             {
                 // A candidate that lost the ceiling is dirt left on purpose.
@@ -234,7 +249,10 @@ namespace HaulBuilder
                     FillLeft,
                     Passes,
                     StopAfterClusterTrips,
-                    "cluster hauling");
+                    "cluster hauling",
+                    Ledger,
+                    BowlBcy,
+                    Grid);
             }
             return KeepPlanned(
                 Thin,
@@ -246,7 +264,10 @@ namespace HaulBuilder
                 FillLeft,
                 Passes,
                 StopAfterTrips: 0,
-                "thin-cut");
+                "thin-cut",
+                Ledger,
+                BowlBcy,
+                Grid);
         }
 
         /// <summary>
@@ -328,6 +349,11 @@ namespace HaulBuilder
             ref Boolean Rejected
             )
         {
+            if ((Clusters ? _ClusterTrips : _ThinTrips) >= ClusterHauling.MAX_CLUSTER_TRIPS)
+            {
+                return new Priced();
+            }
+
             EnsurePlan(Clusters, Force: false, Grid, Ledger, CutLeft, FillLeft, BowlBcy);
             Priced Priced = ScoreAhead(Clusters, Grid, Ledger, CutLeft, FillLeft, BowlBcy, Ceiling, ref Rejected);
             if (Priced.Kind != PriceKind.None)
@@ -684,24 +710,18 @@ namespace HaulBuilder
             Double[,] FillLeft,
             List<Pass> Passes,
             Int32 StopAfterTrips,
-            String LimitName
+            String LimitName,
+            HaulWorkLedger Ledger,
+            Double BowlBcy,
+            Grid Grid
             )
         {
-            if (TripsDone >= ClusterHauling.MAX_CLUSTER_TRIPS)
+            // The ledger takes what the drawn lanes sweep. An area that cannot be drawn keeps its cells.
+            if (!FlowRibbonSearch.PayAreaHaul(Priced.Pass, CutLeft, FillLeft, Ledger, BowlBcy, Grid))
             {
-                Double RemainingBcy = 0.0;
-                for (Int32 Index = 0; Index < Left.Count; Index += 1)
-                {
-                    RemainingBcy += Left[Index].PayloadBcy;
-                }
-                throw new InvalidOperationException(String.Format(
-                    CultureInfo.InvariantCulture,
-                    "{0} stopped: trip limit. remaining trips={1} bcy={2:R}",
-                    LimitName,
-                    Left.Count,
-                    RemainingBcy));
+                ClusterHauling.ApplyBuiltPass(Priced.Pass, CutLeft, FillLeft);
             }
-            ClusterHauling.ApplyBuiltPass(Priced.Pass, CutLeft, FillLeft);
+
             Priced.Pass.Stage = Stage;
             // A cluster or thin-cut trip is one piece the cost search chose. A later split is inside it.
             if ((Priced.Pass.CutCells != null) && (Priced.Pass.CutCells.Count > 0))
@@ -723,6 +743,15 @@ namespace HaulBuilder
             }
             SincePlan += 1;
             TripsDone += 1;
+            if (TripsDone >= ClusterHauling.MAX_CLUSTER_TRIPS)
+            {
+                // A drawn lane leaves some ground beside it, so area work never quite ends.
+                // The ribbon and the correcting loads take the rest.
+                DebugTrace.NoteOnce(
+                    LimitName + "-limit",
+                    LimitName + " closed after " + TripsDone.ToString(CultureInfo.InvariantCulture) + " trips.");
+            }
+
             if ((StopAfterTrips > 0) && (TripsDone >= StopAfterTrips))
             {
                 return CostStep.Picture;

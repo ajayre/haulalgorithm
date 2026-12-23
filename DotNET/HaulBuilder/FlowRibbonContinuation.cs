@@ -84,7 +84,8 @@ namespace HaulBuilder
 
         /// <summary>
         /// Takes another layer from a cell already on this ribbon.
-        /// The first layer is what <see cref="TakeAt"/> refused to repeat.
+        /// The first layer is what the sweep credited. This layer is the same
+        /// share of the cell, not the whole square.
         /// </summary>
         /// <param name="Bx">Column.</param>
         /// <param name="By">Row.</param>
@@ -105,9 +106,16 @@ namespace HaulBuilder
             ref Double LeftBcy,
             List<((Int32 Bx, Int32 By) Cell, Double DepthM)> Output,
             ObstacleField Obstacles,
-            Grid Grid
+            Grid Grid,
+            Double Fraction
             )
         {
+            // A second lift follows the same footprint. A sliver stays a sliver.
+            if (Fraction < MIN_CREDIT_FRACTION)
+            {
+                return;
+            }
+
             if ((Bx < 0) || (By < 0) || (Bx >= Grid.Width) || (By >= Grid.Height))
             {
                 return;
@@ -135,22 +143,23 @@ namespace HaulBuilder
             }
 
             Double DepthM = Math.Min(Have, PassDepthCap(Have, MaxDepthM));
-            Double Bcy = DepthM * BcyPerDepthM;
+            Double Credited = DepthM * Fraction;
+            Double Bcy = Credited * BcyPerDepthM;
             if (Bcy > LeftBcy)
             {
-                DepthM = LeftBcy / BcyPerDepthM;
+                Credited = LeftBcy / BcyPerDepthM;
                 Bcy = LeftBcy;
             }
 
-            if (DepthM <= DEPTH_TOLERANCE_M)
+            if (Credited <= DEPTH_TOLERANCE_M)
             {
                 return;
             }
 
-            Remaining[By, Bx] = Have - DepthM;
+            Remaining[By, Bx] = Have - Credited;
             GradeWork.DropFinished(Remaining, By, Bx);
             LeftBcy -= Bcy;
-            Output.Add(((Bx, By), DepthM));
+            Output.Add(((Bx, By), Credited));
         }
 
         /// <summary>
@@ -519,7 +528,8 @@ namespace HaulBuilder
             (Double X, Double Y) Fill,
             Double EndX,
             Double EndY,
-            Double MinimumRadiusM
+            Double MinimumRadiusM,
+            PassSweep Sweep
             )
         {
             if (!SmallLoadRules.IsActive || (Away.Count == 0))
@@ -586,7 +596,8 @@ namespace HaulBuilder
                         ref Room,
                         Away,
                         Obstacles,
-                        Grid);
+                        Grid,
+                        Sweep.Fraction(Cell.Bx, Cell.By));
                 }
 
                 Double Taken = (QuotaBcy - RibbonBcy) - Room;
@@ -633,7 +644,8 @@ namespace HaulBuilder
             (Double X, Double Y) Fill,
             Double EndX,
             Double EndY,
-            Double MinimumRadiusM
+            Double MinimumRadiusM,
+            PassSweep Sweep
             )
         {
             if (!SmallLoadRules.IsActive || (Kept.Count == 0) || (BcyPerDepthM <= VOLUME_TOLERANCE_BCY))
@@ -711,20 +723,28 @@ namespace HaulBuilder
                         continue;
                     }
 
-                    Double DepthM = Math.Min(Have, PassDepthCap(Have, MaxDepthM));
-                    Double Bcy = DepthM * BcyPerDepthM;
-                    if (Bcy > Room)
-                    {
-                        DepthM = Room / BcyPerDepthM;
-                        Bcy = Room;
-                    }
-
-                    if (DepthM <= DEPTH_TOLERANCE_M)
+                    Double Fraction = Sweep.Fraction(Cell.Bx, Cell.By);
+                    // Same share as the lift that is already on the strip.
+                    if (Fraction < MIN_CREDIT_FRACTION)
                     {
                         continue;
                     }
 
-                    CountedDepth[Cell] = TakenM + DepthM;
+                    Double DepthM = Math.Min(Have, PassDepthCap(Have, MaxDepthM));
+                    Double Credited = DepthM * Fraction;
+                    Double Bcy = Credited * BcyPerDepthM;
+                    if (Bcy > Room)
+                    {
+                        Credited = Room / BcyPerDepthM;
+                        Bcy = Room;
+                    }
+
+                    if (Credited <= DEPTH_TOLERANCE_M)
+                    {
+                        continue;
+                    }
+
+                    CountedDepth[Cell] = TakenM + Credited;
                     Counted.Add((Cell, Bcy));
                     Room -= Bcy;
                     Added += Bcy;

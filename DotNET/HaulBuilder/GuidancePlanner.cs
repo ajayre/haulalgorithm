@@ -110,6 +110,13 @@ static public class GuidancePlanner
                 BladeM,
                 PlanningMinimumRadiusM / (Constants.HALF_SCALE * Constants.FEET_TO_METERS));
         }
+        // An area haul was paid for its drawn lanes. The same lanes are driven.
+        CoveragePlanner.PlanResult? Paid = CoveragePlanner.PaidPlan(Cells, PlanningMinimumWorkLengthM);
+        if (Paid != null)
+        {
+            return Paid;
+        }
+
         return CoveragePlanner.Plan(
             Cells,
             Grid,
@@ -1075,6 +1082,10 @@ static public class GuidancePlanner
         }
 
         Double ReachM = SmallLoadRules.ReachMetres(SmallLoadRules.MultiPassReachFt, 0.0);
+        // Failed-route scraps inside the residue line are finished. They are not another haul.
+        Double FinishM = SmallLoadRules.FinishToleranceM;
+        Taken.Cut = GradeWork.OnlyPastFinishLine(Taken.Cut, FinishM);
+        Taken.Fill = GradeWork.OnlyPastFinishLine(Taken.Fill, FinishM);
         LeftoverPacker.CellPackResult Packed = LeftoverPacker.PackCells(
             Grid,
             Taken.Cut,
@@ -2711,6 +2722,7 @@ static public class GuidancePlanner
                 }
             }
         }
+
         Int32 FailureCount = Failures.Count(Failure => Failure != null);
         Int32 ReportedFailures = 0;
         for (Int32 PassIndex = 0; PassIndex < PassCount; PassIndex += 1)
@@ -3345,10 +3357,18 @@ static public class GuidancePlanner
         {
             return BuildSequence(Runs, Grid, Start, null);
         }
+
+        // A run that credited no volume never had its ends computed. Do not sequence it.
+        List<CoveragePlanner.Run> Credited = CoveragePlanner.WithCreditedVolume(Runs);
+        if (Credited.Count == 0)
+        {
+            return BuildSequence(Credited, Grid, Start, null);
+        }
+
         Double SpacingM = Math.Min(Constants.HALF_SCALE, Grid.GridSizeM);
         List<RunSequencer.SequencedRun> Prepared =
-            new List<RunSequencer.SequencedRun>(Runs.Count);
-        foreach (CoveragePlanner.Run Run in Runs)
+            new List<RunSequencer.SequencedRun>(Credited.Count);
+        foreach (CoveragePlanner.Run Run in Credited)
         {
             Prepared.Add(PrepareRibbonRun(Run, SpacingM, Grid));
         }
@@ -3555,20 +3575,92 @@ static public class GuidancePlanner
             Grid);
         Double EntryRad = EntryHeadingDeg * Math.PI / Constants.DEGREES_PER_HALF_TURN;
         Double ExitRad = ExitHeadingDeg * Math.PI / Constants.DEGREES_PER_HALF_TURN;
+        ConnectorPlanner.Pose Entry = new ConnectorPlanner.Pose(
+            Points[0].X - (Math.Sin(EntryRad) * EntryM),
+            Points[0].Y - (Math.Cos(EntryRad) * EntryM),
+            EntryHeadingDeg);
+        ConnectorPlanner.Pose Exit = new ConnectorPlanner.Pose(
+            Last.X + (Math.Sin(ExitRad) * ExitM),
+            Last.Y + (Math.Cos(ExitRad) * ExitM),
+            ExitHeadingDeg);
+        // A pose off the field is not a driven end. Sampling it builds a connector of kilometres.
+        RequireOnFieldPose(Run, Entry, "entry", Grid);
+        RequireOnFieldPose(Run, Exit, "exit", Grid);
         return new RunSequencer.SequencedRun(
             Run,
-            new ConnectorPlanner.Pose(
-                Points[0].X - (Math.Sin(EntryRad) * EntryM),
-                Points[0].Y - (Math.Cos(EntryRad) * EntryM),
-                EntryHeadingDeg),
-            new ConnectorPlanner.Pose(
-                Last.X + (Math.Sin(ExitRad) * ExitM),
-                Last.Y + (Math.Cos(ExitRad) * ExitM),
-                ExitHeadingDeg),
+            Entry,
+            Exit,
             EntryM,
             ExitM,
             0.0,
             0.0);
+    }
+
+    /// <summary>
+    /// Refuses a lineup pose that is not finite or not on the field.
+    /// The exception names the run so a bad end fails before a connector is sampled.
+    /// </summary>
+    /// <param name="Run">Run the pose was built from.</param>
+    /// <param name="Pose">Entry or exit pose about to be sequenced.</param>
+    /// <param name="Which">"entry" or "exit".</param>
+    /// <param name="Grid">Field the pose must lie on.</param>
+    private static void RequireOnFieldPose
+        (
+        CoveragePlanner.Run Run,
+        ConnectorPlanner.Pose Pose,
+        String Which,
+        Grid Grid
+        )
+    {
+        Boolean Finite = Double.IsFinite(Pose.X)
+            && Double.IsFinite(Pose.Y)
+            && Double.IsFinite(Pose.HeadingDeg);
+        // A lane that only grazes the edge is still a lane. One that is nowhere near the field is a bug.
+        Double Near = Grid.GridSizeM * 12.0;
+        if (Finite
+            && (Pose.X >= Grid.MinX - Near) && (Pose.X <= Grid.MinX + (Grid.Width * Grid.GridSizeM) + Near)
+            && (Pose.Y >= Grid.MinY - Near) && (Pose.Y <= Grid.MinY + (Grid.Height * Grid.GridSizeM) + Near))
+        {
+            return;
+        }
+
+        Double CreditedM = 0.0;
+        Int32 Cells = (Run.Cells == null) ? 0 : Run.Cells.Count;
+        if (Run.Cells != null)
+        {
+            for (Int32 Index = 0; Index < Run.Cells.Count; Index += 1)
+            {
+                Double DepthM = Run.Cells[Index].DepthM;
+                if (Double.IsFinite(DepthM) && (DepthM > 0.0))
+                {
+                    CreditedM += DepthM;
+                }
+            }
+        }
+
+        String First = Cells == 0
+            ? "(none)"
+            : String.Format(
+                CultureInfo.InvariantCulture,
+                "({0},{1})",
+                Run.Cells[0].Cell.Bx,
+                Run.Cells[0].Cell.By);
+        throw new InvalidOperationException(String.Format(
+            CultureInfo.InvariantCulture,
+            "Coverage run {0} pose is not finite or not on the field. cells={1} creditedDepthM={2:G17} headingDeg={3:G17} lengthM={4:G17} start=({5:G17},{6:G17}) end=({7:G17},{8:G17}) firstCell={9} pose=({10:G17},{11:G17}) heading={12:G17}",
+            Which,
+            Cells,
+            CreditedM,
+            Run.HeadingDeg,
+            Run.LengthM,
+            Run.StartXy.X,
+            Run.StartXy.Y,
+            Run.EndXy.X,
+            Run.EndXy.Y,
+            First,
+            Pose.X,
+            Pose.Y,
+            Pose.HeadingDeg));
     }
 
     /// <summary>Compass heading of a centerline step.</summary>

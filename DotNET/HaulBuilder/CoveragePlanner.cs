@@ -223,6 +223,392 @@ namespace HaulBuilder
         }
 
         /// <summary>
+        /// Runs that credited work past the residue line. A run with no cells,
+        /// only zero depth, or depth that is everywhere inside that line did no
+        /// new pass. Guidance must not sequence it: its ends were never a driven path.
+        /// </summary>
+        /// <param name="Runs">Runs a planner is about to sequence.</param>
+        /// <returns>
+        /// The runs that credited depth past the residue line. Empty when the input is null.
+        /// </returns>
+        internal static List<Run> WithCreditedVolume
+            (
+            List<Run> Runs
+            )
+        {
+            List<Run> Kept = new List<Run>();
+            if (Runs == null)
+            {
+                return Kept;
+            }
+
+            for (Int32 Index = 0; Index < Runs.Count; Index += 1)
+            {
+                if (CreditsAboveResidue(Runs[Index]))
+                {
+                    Kept.Add(Runs[Index]);
+                }
+            }
+
+            return Kept;
+        }
+
+        /// <summary>
+        /// True when the run credited a positive depth.
+        /// </summary>
+        /// <param name="Run">Run about to be sequenced.</param>
+        /// <returns>False when every cell is missing or not a positive finite depth.</returns>
+        private static Boolean CreditsVolume
+            (
+            Run Run
+            )
+        {
+            if ((Run == null) || (Run.Cells == null))
+            {
+                return false;
+            }
+
+            for (Int32 Index = 0; Index < Run.Cells.Count; Index += 1)
+            {
+                Double DepthM = Run.Cells[Index].DepthM;
+                if (Double.IsFinite(DepthM) && (DepthM > 0.0))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// True when some credited depth is still outside the residue line.
+        /// A run whose every cell is inside that line is the same as a run that
+        /// credited nothing: that line already calls those cells finished.
+        /// </summary>
+        /// <param name="Run">Run about to be sequenced.</param>
+        /// <returns>False when no cell is past the residue line.</returns>
+        private static Boolean CreditsAboveResidue
+            (
+            Run Run
+            )
+        {
+            if (!CreditsVolume(Run))
+            {
+                return false;
+            }
+
+            // Same line ResidueSweep and the finish selectors use.
+            Double FinishM = SmallLoadRules.FinishToleranceM;
+            for (Int32 Index = 0; Index < Run.Cells.Count; Index += 1)
+            {
+                Double DepthM = Run.Cells[Index].DepthM;
+                if (!Double.IsFinite(DepthM) || (DepthM <= 0.0))
+                {
+                    continue;
+                }
+
+                if (GradeWork.PastFinishLine(
+                    Run.Cells[Index].Cell.By,
+                    Run.Cells[Index].Cell.Bx,
+                    DepthM,
+                    FinishM))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// True when this cell credited a positive depth.
+        /// </summary>
+        /// <param name="Entry">Cell and the depth this pass credited.</param>
+        /// <returns>False when the depth is missing or not positive.</returns>
+        private static Boolean CellHasCredit
+            (
+            ((Int32 Bx, Int32 By) Cell, Double DepthM) Entry
+            )
+        {
+            return Double.IsFinite(Entry.DepthM) && (Entry.DepthM > 0.0);
+        }
+
+        /// <summary>
+        /// True when some cell of this station credited a positive depth.
+        /// </summary>
+        /// <param name="Station">Station with its cell range.</param>
+        /// <param name="Cells">Ribbon cells in drive order.</param>
+        /// <returns>False when every cell in the station credited nothing.</returns>
+        private static Boolean StationHasCredit
+            (
+            FlowStation Station,
+            List<((Int32 Bx, Int32 By) Cell, Double DepthM)> Cells
+            )
+        {
+            Int32 From = Math.Max(0, Station.FirstCell);
+            Int32 To = Math.Min(Cells.Count, Station.LastCell);
+            for (Int32 Index = From; Index < To; Index += 1)
+            {
+                if (CellHasCredit(Cells[Index]))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Shortens a run so the whole blade stays on the field at both ends.
+        /// The run's own path is cut back to the last point where both blade
+        /// corners are on the field. Cells keep their credit.
+        /// </summary>
+        /// <param name="Run">Run to check.</param>
+        /// <param name="Grid">Field.</param>
+        /// <param name="BladeWidthM">Blade width in metres.</param>
+        /// <returns>The run, a shortened copy, or null when no part of it fits.</returns>
+        private static Run? TrimBladeOntoField
+            (
+            Run Run,
+            Grid Grid,
+            Double BladeWidthM
+            )
+        {
+            List<(Double X, Double Y)> Path = (Run.DrivePoints != null) && (Run.DrivePoints.Count >= 2)
+                ? new List<(Double X, Double Y)>(Run.DrivePoints)
+                : new List<(Double X, Double Y)> { Run.StartXy, Run.EndXy };
+            // A lane down the outside row has its blade tip exactly on the edge. That is on the field.
+            Double Half = BladeWidthM * 0.5 * BLADE_EDGE_SHARE;
+
+            Boolean Fits((Double X, Double Y) P, (Double X, Double Y) Q)
+            {
+                Double Dx = Q.X - P.X;
+                Double Dy = Q.Y - P.Y;
+                Double Len = Math.Sqrt((Dx * Dx) + (Dy * Dy));
+                if (Len <= Constants.STRICT_NUMERIC_COMPARISON_TOLERANCE)
+                {
+                    return Grid.ContainsWorldXy(P.X, P.Y);
+                }
+                Double Nx = -Dy / Len * Half;
+                Double Ny = Dx / Len * Half;
+                return Grid.ContainsWorldXy(P.X, P.Y)
+                    && Grid.ContainsWorldXy(P.X + Nx, P.Y + Ny)
+                    && Grid.ContainsWorldXy(P.X - Nx, P.Y - Ny);
+            }
+
+            // Pull one end in along its segment until the blade fits; drop the
+            // end point and retry on the next segment when it never fits.
+            Boolean TrimEnd(List<(Double X, Double Y)> Points)
+            {
+                const Double STEP_M = 0.25;
+                while (Points.Count >= 2)
+                {
+                    (Double X, Double Y) End = Points[Points.Count - 1];
+                    (Double X, Double Y) Prev = Points[Points.Count - 2];
+                    if (Fits(End, Prev))
+                    {
+                        return true;
+                    }
+                    Double Dx = Prev.X - End.X;
+                    Double Dy = Prev.Y - End.Y;
+                    Double Len = Math.Sqrt((Dx * Dx) + (Dy * Dy));
+                    Boolean Found = false;
+                    for (Double S = STEP_M; S < Len; S += STEP_M)
+                    {
+                        (Double X, Double Y) Candidate = (End.X + (Dx * S / Len), End.Y + (Dy * S / Len));
+                        if (Fits(Candidate, Prev))
+                        {
+                            Points[Points.Count - 1] = Candidate;
+                            Found = true;
+                            break;
+                        }
+                    }
+                    if (Found)
+                    {
+                        return true;
+                    }
+                    Points.RemoveAt(Points.Count - 1);
+                }
+                return false;
+            }
+
+            Boolean Changed = !Fits(Path[Path.Count - 1], Path[Path.Count - 2])
+                || !Fits(Path[0], Path[1]);
+            if (!Changed)
+            {
+                return Run;
+            }
+            if (!TrimEnd(Path))
+            {
+                return null;
+            }
+            Path.Reverse();
+            if (!TrimEnd(Path))
+            {
+                return null;
+            }
+            Path.Reverse();
+            if (Path.Count < 2)
+            {
+                return null;
+            }
+            return new Run(
+                Run.Cells,
+                Path[0],
+                Path[Path.Count - 1],
+                Run.HeadingDeg,
+                Run.MaximumLateralErrorM,
+                Run.DrivePoints != null ? Path : null);
+        }
+
+        /// <summary>
+        /// Drops cells with no credited depth from the two ends of a walk.
+        /// Cells in the middle stay: the blade was down across them.
+        /// </summary>
+        /// <param name="Cells">Ribbon cells in drive order.</param>
+        /// <returns>
+        /// The cells from the first credited cell through the last.
+        /// Empty when nothing was credited. The input list is not modified.
+        /// </returns>
+        private static List<((Int32 Bx, Int32 By) Cell, Double DepthM)> TrimUncreditedEnds
+            (
+            List<((Int32 Bx, Int32 By) Cell, Double DepthM)> Cells
+            )
+        {
+            Int32 First = 0;
+            Int32 Last = Cells.Count - 1;
+            while ((First <= Last) && !CellHasCredit(Cells[First]))
+            {
+                First += 1;
+            }
+
+            while ((Last >= First) && !CellHasCredit(Cells[Last]))
+            {
+                Last -= 1;
+            }
+
+            if (First > Last)
+            {
+                return new List<((Int32 Bx, Int32 By) Cell, Double DepthM)>();
+            }
+
+            if ((First == 0) && (Last == Cells.Count - 1))
+            {
+                return Cells;
+            }
+
+            return Cells.GetRange(First, Last - First + 1);
+        }
+
+        /// <summary>
+        /// The lanes a haul was paid for, as a plan. Drawing them again would drive other ground.
+        /// </summary>
+        /// <param name="Cells">Cells of the haul.</param>
+        /// <param name="MinimumWorkLengthM">Shortest lane worth a lineup. Zero keeps them all.</param>
+        /// <returns>Null when the haul has no paid lanes, or its cells have changed.</returns>
+        internal static PlanResult? PaidPlan
+            (
+            List<((Int32 Bx, Int32 By) Cell, Double DepthM)> Cells,
+            Double MinimumWorkLengthM
+            )
+        {
+            List<Run>? Paid = WalkPath.RunsOf(Cells);
+            if ((Paid == null) || (Paid.Count == 0))
+            {
+                return null;
+            }
+
+            Double HeadingDeg = Paid[0].HeadingDeg;
+            (List<Run> KeptRuns, List<((Int32 Bx, Int32 By) Cell, Double DepthM)> ShortOmitted) =
+                OmitShortRuns(Paid, MinimumWorkLengthM);
+            Paid = KeptRuns;
+            Double PaidM = 0.0;
+            Double HopM = 0.0;
+            for (Int32 Index = 0; Index < Paid.Count; Index += 1)
+            {
+                PaidM += Paid[Index].LengthM;
+                if (Index == 0) continue;
+                Double HopX = Paid[Index].StartXy.X - Paid[Index - 1].EndXy.X;
+                Double HopY = Paid[Index].StartXy.Y - Paid[Index - 1].EndXy.Y;
+                HopM += Math.Sqrt((HopX * HopX) + (HopY * HopY));
+            }
+
+            return new PlanResult(
+                HeadingDeg,
+                Paid,
+                HopM,
+                0.0,
+                PaidM + HopM,
+                new List<((Int32 Bx, Int32 By) Cell, Double DepthM)>(ShortOmitted),
+                ShortOmitted);
+        }
+
+        /// <summary>Blade-down travel past the first and last station, in cells.</summary>
+        private const Double LANE_END_CELLS = 0.9;
+
+        /// <summary>Lengthens both ends of a lane straight ahead.</summary>
+        /// <param name="Spine">Lane points. Changed in place.</param>
+        /// <param name="LengthM">Most that is added at each end, in metres.</param>
+        /// <param name="Grid">Field. The added straight stops where the blade would leave it.</param>
+        private static void ExtendEnds
+            (
+            List<(Double X, Double Y)> Spine,
+            Double LengthM,
+            Grid Grid
+            )
+        {
+            if (Spine.Count < 2)
+            {
+                return;
+            }
+
+            Double Half = Grid.GridSizeM * Constants.HALF_SCALE * BLADE_EDGE_SHARE;
+            (Double X, Double Y) Out((Double X, Double Y) End, (Double X, Double Y) Inside)
+            {
+                Double Dx = End.X - Inside.X;
+                Double Dy = End.Y - Inside.Y;
+                Double Len = Math.Sqrt((Dx * Dx) + (Dy * Dy));
+                if (Len <= Constants.STRICT_NUMERIC_COMPARISON_TOLERANCE)
+                {
+                    return End;
+                }
+
+                Dx /= Len;
+                Dy /= Len;
+                (Double X, Double Y) Reached = End;
+                for (Double Step = END_STEP_M; Step <= LengthM; Step += END_STEP_M)
+                {
+                    (Double X, Double Y) Next = (End.X + (Dx * Step), End.Y + (Dy * Step));
+                    if (!Grid.ContainsWorldXy(Next.X, Next.Y)
+                        || !Grid.ContainsWorldXy(Next.X - (Dy * Half), Next.Y + (Dx * Half))
+                        || !Grid.ContainsWorldXy(Next.X + (Dy * Half), Next.Y - (Dx * Half)))
+                    {
+                        break;
+                    }
+
+                    Reached = Next;
+                }
+
+                return Reached;
+            }
+
+            (Double X, Double Y) First = Out(Spine[0], Spine[1]);
+            (Double X, Double Y) Last = Out(Spine[Spine.Count - 1], Spine[Spine.Count - 2]);
+            if (First != Spine[0]) Spine.Insert(0, First);
+            if (Last != Spine[Spine.Count - 1]) Spine.Add(Last);
+        }
+
+        /// <summary>Share of the half blade that has to be on the field.</summary>
+        private const Double BLADE_EDGE_SHARE = 0.95;
+
+        /// <summary>Step used to feel for the field edge, in metres.</summary>
+        private const Double END_STEP_M = 0.25;
+
+        /// <summary>Blade centres of the ribbon being drawn on this thread. Null draws through the cells.</summary>
+        [ThreadStatic]
+        private static Dictionary<(Int32 Bx, Int32 By), (Double X, Double Y)>? Walked;
+
+        /// <summary>
         /// Selected straight-run coverage candidate and its comparison metrics.
         /// </summary>
         public sealed class PlanResult
@@ -421,7 +807,41 @@ namespace HaulBuilder
             Double MinimumRadiusM = TurningCircleFt
                 * Constants.FEET_TO_METERS
                 * Constants.HALF_SCALE;
-            if (Cells.Count == 0)
+            // Travel across cells that credited nothing stays in the list.
+            // The published run starts and ends at credited work.
+            List<((Int32 Bx, Int32 By) Cell, Double DepthM)> Driven = TrimUncreditedEnds(Cells);
+            PlanResult? AsPaid = PaidPlan(Cells, 0.0);
+            if (AsPaid != null)
+            {
+                return AsPaid;
+            }
+
+            Walked = WalkPath.Of(Cells);
+            if ((Driven.Count == 0) && (Cells.Count > 0))
+            {
+                // A trip that only grades has no depth. It still drives its cells.
+                PlanResult Level = PlanRibbon(
+                    Cells.ConvertAll(Entry => (Entry.Cell, 1.0)),
+                    Grid,
+                    BladeWidthM,
+                    TurningCircleFt);
+                List<Run> Graded = Level.Runs.ConvertAll(Run => new Run(
+                    Run.Cells.ConvertAll(Entry => (Entry.Cell, 0.0)),
+                    Run.StartXy,
+                    Run.EndXy,
+                    Run.HeadingDeg,
+                    Run.MaximumLateralErrorM,
+                    Run.DrivePoints));
+                return new PlanResult(
+                    Level.HeadingDeg,
+                    Graded,
+                    Level.ConnectorDistanceM,
+                    Level.AnchorDistanceM,
+                    Level.Score,
+                    Level.OmittedCells);
+            }
+
+            if (Driven.Count == 0)
             {
                 return new PlanResult(
                     0.0,
@@ -437,7 +857,7 @@ namespace HaulBuilder
                 new List<((Int32 Bx, Int32 By) Cell, Double DepthM)>();
             Double HeadingDeg = 0.0;
             Boolean HasHeading = false;
-            foreach (((Int32 Bx, Int32 By) Cell, Double DepthM) Entry in Cells)
+            foreach (((Int32 Bx, Int32 By) Cell, Double DepthM) Entry in Driven)
             {
                 (Double X, Double Y) Point = Grid.CellCenterXy(Entry.Cell.Bx, Entry.Cell.By);
                 if (Current.Count == 0)
@@ -475,6 +895,20 @@ namespace HaulBuilder
             // A hop that keeps the same heading is still one cut. Lifting the
             // blade there inserts a turn in the middle of a straight strip.
             MergeAlignedRuns(Runs);
+            // LineupRoom already shortens the straight. This shortens the run
+            // itself when its own end (or start) leaves the field. The whole
+            // blade has to be on the field, not only the centre point.
+            for (Int32 Index = Runs.Count - 1; Index >= 0; Index -= 1)
+            {
+                Run? OnField = TrimBladeOntoField(Runs[Index], Grid, BladeWidthM);
+                if (OnField == null)
+                {
+                    Runs.RemoveAt(Index);
+                    continue;
+                }
+
+                Runs[Index] = OnField;
+            }
             Double ConnectorM = 0.0;
             for (Int32 Index = 1; Index < Runs.Count; Index += 1)
             {
@@ -559,6 +993,15 @@ namespace HaulBuilder
             EmitFlowRun(Runs, Cells, Grid, Stations, Piece, Stations.Count - 1, HeadingDeg, Edge, MinimumRadiusM);
         }
 
+        /// <summary>
+        /// Room kept under the turning circle. The lane is cut where the bowl fills, which moves
+        /// the check's half-metre samples and reads the same bend a few percent tighter.
+        /// </summary>
+        private const Double OPEN_MARGIN = 1.06;
+
+        /// <summary>Times a bend is opened to a wider circle before the lane is taken as it is.</summary>
+        private const Int32 MAX_OPEN_TRIES = 10;
+
         /// <summary>Adds one smoothed blade-down run for a station range.</summary>
         /// <param name="Runs">Runs already accepted for this ribbon.</param>
         /// <param name="Cells">Cells of the visit.</param>
@@ -597,6 +1040,8 @@ namespace HaulBuilder
             // A corner the turning circle cannot open stays a sharp vertex on
             // one path, and the half-metre sample then fails. End the piece
             // there so the connector drives the turn instead.
+            // A corner that cannot be driven ends the piece whether or not the
+            // station there credited anything; the uncredited ends are trimmed below.
             List<(Int32 Start, Int32 End)> Pieces = new List<(Int32 Start, Int32 End)>();
             Int32 PieceStart = 0;
             for (Int32 Index = 1; Index < Smoothed.Count - 1; Index += 1)
@@ -622,15 +1067,37 @@ namespace HaulBuilder
             foreach ((Int32 Start, Int32 End) Piece in Pieces)
             {
                 if (Piece.Start > Piece.End) continue;
-                Int32 StationFrom = DrawFrom + Piece.Start;
-                Int32 StationTo = DrawFrom + Piece.End;
+                // Trim only the ends. A station in the middle that credited
+                // nothing is travel, and the path still crosses it.
+                Int32 SmoothFrom = Piece.Start;
+                Int32 SmoothTo = Piece.End;
+                while ((SmoothFrom <= SmoothTo)
+                    && !StationHasCredit(Stations[DrawFrom + SmoothFrom], Cells))
+                {
+                    SmoothFrom += 1;
+                }
+                while ((SmoothTo >= SmoothFrom)
+                    && !StationHasCredit(Stations[DrawFrom + SmoothTo], Cells))
+                {
+                    SmoothTo -= 1;
+                }
+                if (SmoothFrom > SmoothTo) continue;
+                Int32 StationFrom = DrawFrom + SmoothFrom;
+                Int32 StationTo = DrawFrom + SmoothTo;
                 Int32 CellFrom = Stations[StationFrom].FirstCell;
                 Int32 CellTo = Stations[StationTo].LastCell;
                 if ((CellFrom < 0) || (CellTo > Cells.Count) || (CellFrom >= CellTo)) continue;
                 List<((Int32 Bx, Int32 By) Cell, Double DepthM)> Slice =
-                    Cells.GetRange(CellFrom, CellTo - CellFrom);
+                    TrimUncreditedEnds(Cells.GetRange(CellFrom, CellTo - CellFrom));
+                if (Slice.Count == 0) continue;
                 List<(Double X, Double Y)> PieceSpine =
-                    Smoothed.GetRange(Piece.Start, Piece.End - Piece.Start + 1);
+                    Smoothed.GetRange(SmoothFrom, SmoothTo - SmoothFrom + 1);
+                if (Walked != null)
+                {
+                    // A station is the middle of its step, and the credit reaches half
+                    // a blade past the walk. The blade has to drive that ground too.
+                    ExtendEnds(PieceSpine, Grid.GridSizeM * LANE_END_CELLS, Grid);
+                }
                 // Fillet opens one vertex. A run of smaller jogs still turns
                 // faster than the circle across the half-metre sample, so
                 // pull those bends open until the sample passes.
@@ -639,6 +1106,17 @@ namespace HaulBuilder
                         FilletFlow(PieceSpine, MinimumRadiusM, SpacingM, Edge),
                         SpacingM),
                     MinimumRadiusM);
+                // The drivability check has the last word. Open the bends to a wider
+                // circle until it agrees.
+                Double OpenM = MinimumRadiusM;
+                for (Int32 Try = 0;
+                    (Try < MAX_OPEN_TRIES) && DrivabilityCheck.CurvatureExceedsLimit(Flowing, MinimumRadiusM * OPEN_MARGIN);
+                    Try += 1)
+                {
+                    OpenM *= 1.1;
+                    Flowing = OpenTightBends(Flowing, OpenM);
+                }
+
                 Runs.Add(MakeRibbonRun(Slice, Grid, HeadingDeg, Flowing));
             }
         }
@@ -886,9 +1364,11 @@ namespace HaulBuilder
         /// Groups the blade's left, center, and right cells into one station.
         /// A station ends when the next cell has moved about one cell forward,
         /// or has left the blade to the side. Cells beside the blade stay in
-        /// the same station, so the line is the middle of the cut. A turn
-        /// starts a new step, so the line follows the cut instead of keeping
-        /// the opening heading.
+        /// the same station. The station sits on the depth-weighted middle,
+        /// so a cell the blade only nicked does not pull the lane toward it.
+        /// The lane is the path that was driven. The cells are what it swept.
+        /// A turn starts a new step, so the line follows the cut instead of
+        /// keeping the opening heading.
         /// </summary>
         /// <param name="Cells">Ribbon cells in drive order.</param>
         /// <param name="Grid">Field grid.</param>
@@ -910,12 +1390,24 @@ namespace HaulBuilder
             (Double X, Double Y) Forward = RibbonForward(Cells, Grid);
             Double SumX = 0.0;
             Double SumY = 0.0;
+            Double Weight = 0.0;
+            // Even sums, for a station where nothing was credited. The walk
+            // still drove across it, so it sits on those cells, not at the origin.
+            Double PlainX = 0.0;
+            Double PlainY = 0.0;
             Int32 Count = 0;
             for (Int32 Index = 0; Index < Cells.Count; Index += 1)
             {
                 (Double X, Double Y) Point = Grid.CellCenterXy(
                     Cells[Index].Cell.Bx,
                     Cells[Index].Cell.By);
+                // Credited depth is the pass depth times the swept share.
+                // A sliver weighs like a sliver, and the centre stays on the cut.
+                Double SampleWeight = Cells[Index].DepthM;
+                if (SampleWeight < 0.0)
+                {
+                    SampleWeight = 0.0;
+                }
                 if (Count > 0)
                 {
                     Double Along = ((Point.X - Origin.X) * Forward.X)
@@ -929,10 +1421,11 @@ namespace HaulBuilder
                         - ((Point.Y - Origin.Y) * Forward.X));
                     if ((Along > StepM) || (Across > SideM))
                     {
+                        Boolean Weighted = Weight > Constants.STRICT_NUMERIC_COMPARISON_TOLERANCE;
                         Stations.Add(new FlowStation
                         {
-                            X = SumX / Count,
-                            Y = SumY / Count,
+                            X = Weighted ? SumX / Weight : PlainX / Count,
+                            Y = Weighted ? SumY / Weight : PlainY / Count,
                             FirstCell = StartIndex,
                             LastCell = Index,
                         });
@@ -950,6 +1443,9 @@ namespace HaulBuilder
                         Origin = Point;
                         SumX = 0.0;
                         SumY = 0.0;
+                        Weight = 0.0;
+                        PlainX = 0.0;
+                        PlainY = 0.0;
                         Count = 0;
                     }
                 }
@@ -957,16 +1453,28 @@ namespace HaulBuilder
                 {
                     Origin = Point;
                 }
-                SumX += Point.X;
-                SumY += Point.Y;
+                // The lane follows the blade centre the planner credited, not the cell centres.
+                if ((Walked != null) && Walked.TryGetValue(Cells[Index].Cell, out (Double X, Double Y) Centre))
+                {
+                    Point = Centre;
+                }
+
+                // A zero-depth cell still belongs to the station, but it
+                // does not move the centre. Fall back to an even mean above.
+                SumX += Point.X * SampleWeight;
+                SumY += Point.Y * SampleWeight;
+                Weight += SampleWeight;
+                PlainX += Point.X;
+                PlainY += Point.Y;
                 Count += 1;
             }
             if (Count > 0)
             {
+                Boolean Weighted = Weight > Constants.STRICT_NUMERIC_COMPARISON_TOLERANCE;
                 Stations.Add(new FlowStation
                 {
-                    X = SumX / Count,
-                    Y = SumY / Count,
+                    X = Weighted ? SumX / Weight : PlainX / Count,
+                    Y = Weighted ? SumY / Weight : PlainY / Count,
                     FirstCell = StartIndex,
                     LastCell = Cells.Count,
                 });
@@ -976,7 +1484,8 @@ namespace HaulBuilder
 
         /// <summary>
         /// Opening direction of a ribbon. A cell a couple of widths ahead is
-        /// down the cut. The first neighbour can be the other edge of the blade.
+        /// down the cut. A thin credited sliver is not that cell: the aim
+        /// uses the deepest cell out there, which is the driven path.
         /// </summary>
         /// <param name="Cells">Ribbon cells in drive order.</param>
         /// <param name="Grid">Field grid.</param>
@@ -990,8 +1499,23 @@ namespace HaulBuilder
             if (Cells.Count < 2) return (1.0, 0.0);
             (Double X, Double Y) Start = Grid.CellCenterXy(Cells[0].Cell.Bx, Cells[0].Cell.By);
             Double ReachM = Grid.GridSizeM * 2.0;
+            Double Heaviest = 0.0;
+            for (Int32 Index = 0; Index < Cells.Count; Index += 1)
+            {
+                if (Cells[Index].DepthM > Heaviest)
+                {
+                    Heaviest = Cells[Index].DepthM;
+                }
+            }
+            // A nick can sit two widths off the line and still be listed.
+            // Aiming at it turns the lane. The cut itself is the deep cell.
+            Double Keep = Heaviest * 0.25;
             for (Int32 Index = 1; Index < Cells.Count; Index += 1)
             {
+                if ((Heaviest > 0.0) && (Cells[Index].DepthM < Keep))
+                {
+                    continue;
+                }
                 (Double X, Double Y) Point = Grid.CellCenterXy(
                     Cells[Index].Cell.Bx,
                     Cells[Index].Cell.By);

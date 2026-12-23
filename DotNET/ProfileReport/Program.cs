@@ -314,6 +314,7 @@ namespace ProfileReport
                 BoundaryCrossingMeasure.Write(Result, OutDir);
             }
 
+            if (Has(Args, "--replay") && (Result != null) && (Result.Grid != null)) BladeCoverageMeasure.Replay(Result, Options, Agd, OutDir);
             if (BladeCoverage && (Result != null) && (Result.Grid != null))
             {
                 // Re-scores the published lanes. The engine options are unchanged.

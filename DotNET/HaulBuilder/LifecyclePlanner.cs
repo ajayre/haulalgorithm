@@ -3174,14 +3174,47 @@ namespace HaulBuilder
                 : 1.0;
             Double PrefixWorkM = Math.Max(0.0, PreviousEndWorkM) * Scale;
             Double SuffixWorkM = Math.Max(0.0, NextStartWorkM) * Scale;
-            Double TransitStartM = PrefixWorkM;
-            Double TransitEndM = LengthM - SuffixWorkM;
+            Double TransitStartM = NearestPointM(Connector.Points, PrefixWorkM);
+            Double TransitEndM = Math.Max(
+                TransitStartM,
+                NearestPointM(Connector.Points, LengthM - SuffixWorkM));
             AppendPolylineSlice(Output, Connector.Points, 0.0, TransitStartM,
                 WorkPhase, true);
             AppendPolylineSlice(Output, Connector.Points, TransitStartM, TransitEndM,
                 TransitPhase, false);
             AppendPolylineSlice(Output, Connector.Points, TransitEndM, LengthM,
                 WorkPhase, true);
+        }
+
+        /// <summary>
+        /// Distance along a sampled connector of the point nearest a wanted distance. The blade is
+        /// raised or lowered on a point. Between two points the cut leaves a few centimetres of
+        /// a turn with the heading of a whole step, and that reads as a tighter turn than it is.
+        /// </summary>
+        /// <param name="Points">Sampled connector, about half a metre between points.</param>
+        /// <param name="AlongM">Wanted distance from the start, in metres.</param>
+        /// <returns>The distance of the nearest point, in metres.</returns>
+        private static Double NearestPointM
+            (
+            List<(Double X, Double Y)> Points,
+            Double AlongM
+            )
+        {
+            Double TravelM = 0.0;
+            Double BestM = 0.0;
+            for (Int32 Index = 1; Index < Points.Count; Index += 1)
+            {
+                TravelM += Distance(Points[Index - 1], Points[Index]);
+                if (Math.Abs(TravelM - AlongM) < Math.Abs(BestM - AlongM))
+                {
+                    BestM = TravelM;
+                }
+            }
+
+            // Points farther apart than the sampling are real corners, not stubs.
+            return Math.Abs(BestM - AlongM) <= (DrivabilityCheck.SAMPLE_SPACING_M * 0.5) + 1e-6
+                ? BestM
+                : AlongM;
         }
 
         /// <summary>Appends a non-empty arc-length slice of a sampled connector.</summary>

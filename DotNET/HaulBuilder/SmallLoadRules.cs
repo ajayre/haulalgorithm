@@ -82,6 +82,13 @@ namespace HaulBuilder
             Ambient.Value?.GradeToleranceM ?? 0.0;
 
         /// <summary>
+        /// Finish tolerance in metres. Zero when no scope is set.
+        /// ResidueSweep uses this when the grade band is off. Selectors use the same line.
+        /// </summary>
+        internal static Double FinishToleranceM =>
+            Ambient.Value?.FinishToleranceM ?? 0.0;
+
+        /// <summary>
         /// Publish floor for this run, as a fraction of the bowl.
         /// Zero when no scope is set or the option is off.
         /// </summary>
@@ -507,6 +514,9 @@ namespace HaulBuilder
                 GradeToleranceM = Options.GradeToleranceMm > 0.0
                     ? Options.GradeToleranceMm / 1000.0
                     : 0.0,
+                FinishToleranceM = Options.ToleranceMm > 0.0
+                    ? Options.ToleranceMm / 1000.0
+                    : 0.0,
                 PublishFloor = Options.MinTripLoadPct > 0.0 ? Options.MinTripLoadPct : 0.0,
                 ResidueSweep = Options.ResidueSweep,
                 MaxBladeUpTransitM = Options.MaxBladeUpTransitM > 0.0
@@ -584,6 +594,9 @@ namespace HaulBuilder
 
             /// <summary>Grade band in metres. Zero keeps the existing finish tolerance.</summary>
             public Double GradeToleranceM;
+
+            /// <summary>Finish tolerance in metres. The residue line when the grade band is off.</summary>
+            public Double FinishToleranceM;
 
             /// <summary>Publish floor as a fraction of the bowl. Zero leaves every haul published.</summary>
             public Double PublishFloor;

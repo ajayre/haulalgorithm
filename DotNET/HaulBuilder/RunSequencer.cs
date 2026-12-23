@@ -169,11 +169,14 @@ namespace HaulBuilder
         {
             if (Runs == null) throw new ArgumentNullException(nameof(Runs));
             if (PreferredLineupM < 0.0) throw new ArgumentOutOfRangeException(nameof(PreferredLineupM));
+            // A run that credited nothing has no driven ends. Sequencing it builds a pose at the origin.
+            Runs = CoveragePlanner.WithCreditedVolume(Runs);
             if (Runs.Count == 0)
             {
                 return new Result(true, new List<SequencedRun>(),
                     new List<TransitPlanner.Result>(), 0.0, 0.0, String.Empty);
             }
+
             SequencedRun[,] Options = new SequencedRun[Runs.Count, 2];
             for (Int32 RunIndex = 0; RunIndex < Runs.Count; RunIndex += 1)
             {
@@ -291,6 +294,15 @@ namespace HaulBuilder
             Boolean AllowForwardDetour = false
             )
         {
+            List<CoveragePlanner.Run> Credited = CoveragePlanner.WithCreditedVolume(Runs);
+            if (Credited.Count == 0)
+            {
+                return new Result(true, new List<SequencedRun>(),
+                    new List<TransitPlanner.Result>(), 0.0, 0.0, String.Empty);
+            }
+
+            // The rest of this method sequences only runs that credited volume.
+            Runs = Credited;
             List<List<SequencedRun>> Options = new List<List<SequencedRun>>(Runs.Count);
             Int32 MaximumOptionCount = 0;
             for (Int32 RunIndex = 0; RunIndex < Runs.Count; RunIndex += 1)

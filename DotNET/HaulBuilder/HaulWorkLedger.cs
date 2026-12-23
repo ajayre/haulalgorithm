@@ -405,9 +405,10 @@ namespace HaulBuilder
                             }
                         }
                         RemainingM = Math.Max(0.0, RemainingM);
-                        // A remainder inside the grade band is done. It is not a deferred scraper scrap.
-                        if (GradeWork.BandIsOn
-                            && (RemainingM <= (GradeWork.BandMetres(By, Bx, this.ToleranceM) + DEPTH_TOLERANCE_M)))
+                        // Inside the residue line the cell is finished, not a deferred scraper scrap.
+                        // The grade band is that line when it is on. Otherwise the finish tolerance is.
+                        if (RemainingM
+                            <= (GradeWork.ScraperLineM(By, Bx, this.ToleranceM) + DEPTH_TOLERANCE_M))
                         {
                             RemainingM = 0.0;
                         }
@@ -465,13 +466,14 @@ namespace HaulBuilder
                     Boolean FillExcess = (AssignedFill[By, Bx]
                         > RequiredFillDepthM[By, Bx] + DEPTH_TOLERANCE_M)
                         && !WithinGradeBand(By, Bx, AssignedFill[By, Bx]);
-                    // Stopping inside the grade band is done, not a missing cut.
-                    Double CellBandM = GradeWork.BandMetres(By, Bx, this.ToleranceM);
-                    Boolean CutStoppedInBand = GradeWork.BandIsOn
-                        && (AssignedCut[By, Bx] <= (RequiredCutDepthM[By, Bx] + DEPTH_TOLERANCE_M))
+                    // Stopping inside the residue line is done, not a missing cut.
+                    // The grade band is that line when it is on. Otherwise the finish tolerance is.
+                    Double CellBandM = GradeWork.ScraperLineM(By, Bx, this.ToleranceM);
+                    Boolean CutStoppedInBand =
+                        (AssignedCut[By, Bx] <= (RequiredCutDepthM[By, Bx] + DEPTH_TOLERANCE_M))
                         && (CutErrorM <= (CellBandM + DEPTH_TOLERANCE_M));
-                    Boolean FillStoppedInBand = GradeWork.BandIsOn
-                        && (AssignedFill[By, Bx] <= (RequiredFillDepthM[By, Bx] + DEPTH_TOLERANCE_M))
+                    Boolean FillStoppedInBand =
+                        (AssignedFill[By, Bx] <= (RequiredFillDepthM[By, Bx] + DEPTH_TOLERANCE_M))
                         && (FillErrorM <= (CellBandM + DEPTH_TOLERANCE_M));
                     if (CutExcess
                         || (!AllowDeferredWork

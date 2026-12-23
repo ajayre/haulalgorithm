@@ -58,7 +58,7 @@ namespace HaulBuilder
         /// <summary>
         /// Gets moved load BCY.
         /// </summary>
-        public Double LoadBcy { get; }
+        public Double LoadBcy { get; internal set; }
 
         /// <summary>
         /// Gets haul distance in metres.

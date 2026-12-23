@@ -13,6 +13,12 @@ namespace HaulBuilder
         private const Double ROAD_CELL_M = 1e-5;
 
         /// <summary>
+        /// Dust depth ResidueSweep uses when the finish line is zero.
+        /// A positive finish tolerance or grade band replaces it.
+        /// </summary>
+        private const Double RESIDUE_DUST_M = 1e-6;
+
+        /// <summary>
         /// True when this run asked for a grade band.
         /// A search with no scope, or a band of zero, keeps today's tests.
         /// </summary>
@@ -104,6 +110,133 @@ namespace HaulBuilder
             }
 
             return BandFor(By, Bx);
+        }
+
+        /// <summary>
+        /// Depth that is still scraper work, in metres.
+        /// This is the line ResidueSweep offers a cell at: the grade band when the band is on,
+        /// otherwise the finish tolerance. A road cell uses the road tolerance when one is stored.
+        /// A line of zero keeps the one-micrometre dust test ResidueSweep already uses.
+        /// </summary>
+        /// <param name="By">Row.</param>
+        /// <param name="Bx">Column.</param>
+        /// <param name="FinishToleranceM">Finish tolerance in metres. Used when the grade band is off.</param>
+        /// <returns>Remaining depth above which a new pass may still take the cell.</returns>
+        internal static Double ScraperLineM
+            (
+            Int32 By,
+            Int32 Bx,
+            Double FinishToleranceM
+            )
+        {
+            Double Line = BandMetres(By, Bx, FinishToleranceM);
+            // ResidueSweep.Offer applies the road tolerance even when the grade band is off.
+            // BandMetres already does that while the band is on.
+            if (!BandIsOn
+                && SmallLoadRules.IsRoadCell(By, Bx)
+                && (SmallLoadRules.RoadToleranceM > 0.0))
+            {
+                Line = SmallLoadRules.RoadToleranceM;
+            }
+
+            if (!(Line > 0.0))
+            {
+                Line = RESIDUE_DUST_M;
+            }
+
+            return Line;
+        }
+
+        /// <summary>
+        /// True when the remaining depth is still outside the residue line.
+        /// A cell on or inside that line is finished and is not a new pass.
+        /// </summary>
+        /// <param name="By">Row.</param>
+        /// <param name="Bx">Column.</param>
+        /// <param name="DepthM">Remaining cut or fill, in metres.</param>
+        /// <param name="FinishToleranceM">Finish tolerance in metres. Used when the grade band is off.</param>
+        /// <returns>True when a selector may still take the cell.</returns>
+        internal static Boolean PastFinishLine
+            (
+            Int32 By,
+            Int32 Bx,
+            Double DepthM,
+            Double FinishToleranceM
+            )
+        {
+            return DepthM > ScraperLineM(By, Bx, FinishToleranceM);
+        }
+
+        /// <summary>
+        /// Zeroes every cell the residue line already calls finished.
+        /// The grade band is that line when it is on. Otherwise the finish tolerance is.
+        /// Selectors that read the array then skip the cell.
+        /// </summary>
+        /// <param name="Depth">Remaining depth. Cells on or inside the line are set to zero.</param>
+        /// <param name="FinishToleranceM">Finish tolerance in metres. Used when the grade band is off.</param>
+        internal static void ReleaseWithinFinish
+            (
+            Double[,] Depth,
+            Double FinishToleranceM
+            )
+        {
+            if (Depth == null)
+            {
+                return;
+            }
+
+            Int32 Height = Depth.GetLength(0);
+            Int32 Width = Depth.GetLength(1);
+            for (Int32 By = 0; By < Height; By += 1)
+            {
+                for (Int32 Bx = 0; Bx < Width; Bx += 1)
+                {
+                    // A negative remainder is a ledger fault. Leave it for that check.
+                    if (Depth[By, Bx] <= 0.0)
+                    {
+                        continue;
+                    }
+
+                    // A cell is finished only when every part of it is: the
+                    // deepest ground sample decides, not the cell average.
+                    if (!PastFinishLine(By, Bx, GroundSamples.Peak(Depth, By, Bx), FinishToleranceM))
+                    {
+                        Depth[By, Bx] = 0.0;
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Drops cells the residue line already calls finished.
+        /// The grade band is that line when it is on. Otherwise the finish tolerance is.
+        /// </summary>
+        /// <param name="Cells">Cut or fill scraps a later pass might haul.</param>
+        /// <param name="FinishToleranceM">Finish tolerance in metres. Used when the grade band is off.</param>
+        /// <returns>The cells that are still scraper work. Empty when the input is null.</returns>
+        internal static System.Collections.Generic.List<((Int32 Bx, Int32 By) Cell, Double DepthM)> OnlyPastFinishLine
+            (
+            System.Collections.Generic.List<((Int32 Bx, Int32 By) Cell, Double DepthM)> Cells,
+            Double FinishToleranceM
+            )
+        {
+            System.Collections.Generic.List<((Int32 Bx, Int32 By) Cell, Double DepthM)> Kept =
+                new System.Collections.Generic.List<((Int32 Bx, Int32 By) Cell, Double DepthM)>();
+            if (Cells == null)
+            {
+                return Kept;
+            }
+
+            for (Int32 Index = 0; Index < Cells.Count; Index += 1)
+            {
+                ((Int32 Bx, Int32 By) Cell, Double DepthM) Entry = Cells[Index];
+                if (PastFinishLine(Entry.Cell.By, Entry.Cell.Bx, Entry.DepthM, FinishToleranceM))
+                {
+                    Kept.Add(Entry);
+                }
+            }
+
+            return Kept;
         }
 
         /// <summary>
@@ -235,7 +368,7 @@ namespace HaulBuilder
                 return;
             }
 
-            if (Depth[By, Bx] <= BandFor(By, Bx))
+            if (GroundSamples.Peak(Depth, By, Bx) <= BandFor(By, Bx))
             {
                 Depth[By, Bx] = 0.0;
             }

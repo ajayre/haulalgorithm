@@ -73,11 +73,14 @@ namespace HaulBuilder
 
             // A join that cannot be made tangent is remembered so the scan does not retry it.
             HashSet<String> Failed = new HashSet<String>();
+            // A repair changes one connector. The other segments keep the shape already measured.
+            Dictionary<LifecyclePlanner.Segment, SegmentShape> Shapes =
+                new Dictionary<LifecyclePlanner.Segment, SegmentShape>(ReferenceEqualityComparer.Instance);
             String? PreviousKey = null;
             Int32 Repairs = 0;
             while (Repairs < MAX_REPAIRS)
             {
-                JoinSpan? Span = FindFirstBadJoin(Segments, RadiusM, Failed);
+                JoinSpan? Span = FindFirstBadJoin(Segments, RadiusM, Failed, Shapes);
                 if (!Span.HasValue)
                 {
                     return;
@@ -173,6 +176,48 @@ namespace HaulBuilder
             public String Key { get; }
         }
 
+        /// <summary>What the join scan reads from one segment.</summary>
+        private readonly struct SegmentShape
+        {
+            public Boolean LongEnough { get; init; }
+
+            public Double Arrival { get; init; }
+
+            public Double Departure { get; init; }
+
+            public Boolean Tight { get; init; }
+        }
+
+        /// <summary>Measures a segment once.</summary>
+        /// <param name="Segment">Segment on the route.</param>
+        /// <param name="RadiusM">Tightest turn, in metres.</param>
+        /// <param name="Shapes">Shapes already measured.</param>
+        /// <returns>The shape.</returns>
+        private static SegmentShape ShapeOf
+            (
+            LifecyclePlanner.Segment Segment,
+            Double RadiusM,
+            Dictionary<LifecyclePlanner.Segment, SegmentShape> Shapes
+            )
+        {
+            if (Shapes.TryGetValue(Segment, out SegmentShape Known))
+            {
+                return Known;
+            }
+
+            Boolean LongEnough = DrivabilityCheck.IsLongEnough(Segment.Points);
+            SegmentShape Shape = new SegmentShape
+            {
+                LongEnough = LongEnough,
+                Arrival = LongEnough ? DrivabilityCheck.ArrivalRadians(Segment.Points) : 0.0,
+                Departure = LongEnough ? DrivabilityCheck.DepartureRadians(Segment.Points) : 0.0,
+                Tight = IsConnector(Segment.Phase)
+                    && DrivabilityCheck.CurvatureExceedsLimit(Segment.Points, RadiusM),
+            };
+            Shapes[Segment] = Shape;
+            return Shape;
+        }
+
         /// <summary>
         /// Finds the first sampled pair that jumps, or the first connector that is too tight.
         /// </summary>
@@ -184,13 +229,14 @@ namespace HaulBuilder
             (
             List<LifecyclePlanner.Segment> Segments,
             Double RadiusM,
-            HashSet<String> Failed
+            HashSet<String> Failed,
+            Dictionary<LifecyclePlanner.Segment, SegmentShape> Shapes
             )
         {
             List<Int32> Visible = new List<Int32>();
             for (Int32 Index = 0; Index < Segments.Count; Index += 1)
             {
-                if (DrivabilityCheck.IsLongEnough(Segments[Index].Points))
+                if (ShapeOf(Segments[Index], RadiusM, Shapes).LongEnough)
                 {
                     Visible.Add(Index);
                 }
@@ -201,8 +247,8 @@ namespace HaulBuilder
                 Int32 Left = Visible[Pair - 1];
                 Int32 Right = Visible[Pair];
                 Boolean Jump = DrivabilityCheck.HeadingJumpExceedsAllowance(
-                    DrivabilityCheck.DepartureRadians(Segments[Left].Points),
-                    DrivabilityCheck.ArrivalRadians(Segments[Right].Points));
+                    Shapes[Segments[Left]].Departure,
+                    Shapes[Segments[Right]].Arrival);
                 Boolean Tight = false;
                 if (!Jump)
                 {
@@ -214,7 +260,7 @@ namespace HaulBuilder
                             continue;
                         }
 
-                        if (DrivabilityCheck.CurvatureExceedsLimit(Segments[Between].Points, RadiusM))
+                        if (Shapes[Segments[Between]].Tight)
                         {
                             Tight = true;
                             break;

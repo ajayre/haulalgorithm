@@ -215,7 +215,7 @@ namespace HaulBuilder
                 }
             }
 
-            return new Grid
+            Grid Built = new Grid
                 (
                 GridSizeM,
                 Width,
@@ -234,6 +234,8 @@ namespace HaulBuilder
                 MaxDepthMm,
                 new List<List<(Double X, Double Y)>>()
                 );
+            Built.GroundOffsets = GroundSamples.OffsetsFrom(Points, Built);
+            return Built;
         }
 
         /// <summary>
@@ -994,6 +996,12 @@ namespace HaulBuilder
         /// Gets existing elevations [by,bx].
         /// </summary>
         public Double[,] Existing { get; set; }
+
+        /// <summary>
+        /// How far each ground sample's cut depth sits above or below its cell average, in metres.
+        /// Null for a grid that was not built from survey points, and null for a cell without any.
+        /// </summary>
+        internal Single[,][]? GroundOffsets { get; set; }
 
         /// <summary>
         /// Gets target elevations [by,bx].

@@ -116,6 +116,13 @@ namespace HaulBuilder
                 CutCells.AddRange(PassPlan.CutShortOmittedCells);
                 FillCells.AddRange(PassPlan.FillShortOmittedCells);
             }
+
+            // A cell inside the residue line is finished. It is not a cleanup pass.
+            // The grade band is that line when it is on. Otherwise this tolerance is,
+            // the same one ResidueSweep uses when the band is off.
+            Double FinishM = Math.Max(0.0, ToleranceMm) / Constants.MILLIMETERS_PER_METER;
+            CutCells = GradeWork.OnlyPastFinishLine(CutCells, FinishM);
+            FillCells = GradeWork.OnlyPastFinishLine(FillCells, FinishM);
             if ((CutCells.Count == 0) && (FillCells.Count == 0))
             {
                 return new Result(

@@ -169,14 +169,15 @@ namespace HaulBuilder
                 .ToList();
             foreach (Candidate Candidate in Candidates)
             {
-                List<(Double X, Double Y)> Points = Sample(
+                List<(Double X, Double Y)>? Points = Sample(
                     Start,
                     End,
                     MinimumRadiusM,
                     Candidate,
-                    SampleSpacingM);
+                    SampleSpacingM,
+                    Leave ? null : Field);
                 // The list is shortest-first, so the first accepted word is the one to drive.
-                if (Leave || Points.All(Point => Field.ContainsWorldXy(Point.X, Point.Y)))
+                if (Points != null)
                 {
                     return new Result(
                         true,
@@ -348,15 +349,22 @@ namespace HaulBuilder
         /// <summary>
         /// Samples one Dubins candidate and pins exact endpoints.
         /// </summary>
-        private static List<(Double X, Double Y)> Sample
+        private static List<(Double X, Double Y)>? Sample
             (
             Pose Start,
             Pose End,
             Double RadiusM,
             Candidate Candidate,
-            Double SampleSpacingM
+            Double SampleSpacingM,
+            Grid? Inside
             )
         {
+            if ((Inside != null)
+                && (!Inside.ContainsWorldXy(Start.X, Start.Y) || !Inside.ContainsWorldXy(End.X, End.Y)))
+            {
+                return null;
+            }
+
             String[] Types = SegmentTypes[Candidate.Word];
             Double[] Parameters =
             {
@@ -367,7 +375,7 @@ namespace HaulBuilder
             Int32 SampleCount = Math.Max(
                 1,
                 (Int32)Math.Ceiling(Candidate.LengthM / SampleSpacingM));
-            List<(Double X, Double Y)> Output = new List<(Double X, Double Y)>
+            List<(Double X, Double Y)> Output = new List<(Double X, Double Y)>(SampleCount + 1)
             {
                 (Start.X, Start.Y),
             };
@@ -389,9 +397,16 @@ namespace HaulBuilder
                     Pose = Advance(Pose, SegmentLength, Types[SegmentIndex]);
                     Remaining -= SegmentLength;
                 }
-                Output.Add((
+                (Double X, Double Y) At = (
                     Start.X + (Pose.X * RadiusM),
-                    Start.Y + (Pose.Y * RadiusM)));
+                    Start.Y + (Pose.Y * RadiusM));
+                // One point off the field refuses the whole turn. The rest of it need not be drawn.
+                if ((Inside != null) && !Inside.ContainsWorldXy(At.X, At.Y))
+                {
+                    return null;
+                }
+
+                Output.Add(At);
             }
             Output.Add((End.X, End.Y));
             return Output;

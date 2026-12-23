@@ -66,23 +66,16 @@ namespace HaulBuilder
         /// </summary>
         private const Double FULL_BOWL = 1.0;
         /// <summary>
-        /// Minimum share of a cell the blade must cover before the cell is cut or filled.
-        /// The blade is one cell wide. On a diagonal it covers about a quarter of each
-        /// cell beside the corner, and those cells are the continuous strip. A cell
-        /// below this share was only nicked, and taking it paints a splotch.
+        /// Smallest swept share that is still credited. A thinner nick is not
+        /// listed and does not move the cell mean. Five percent is a sliver,
+        /// not a pass.
         /// </summary>
-        private const Double MIN_CELL_COVERAGE = 0.25;
-        /// <summary>Samples along each cell edge when measuring how much of it the blade covers.</summary>
-        private const Int32 COVERAGE_SAMPLES = 8;
+        private const Double MIN_CREDIT_FRACTION = 0.05;
         /// <summary>
-        /// Distance, in cells, from a cell center to the farthest coverage sample.
-        /// Samples sit half a step in from the edge, so the true corner is
-        /// (0.5 - 0.5/8) * sqrt(2), about 0.619. A hair past that corner keeps
-        /// a borderline cell on the sample grid. A center closer than the blade
-        /// minus this reach is fully covered, and a center farther than the
-        /// blade plus this reach covers nothing.
+        /// Samples along each cell edge when measuring the swept share.
+        /// The grid is counted in full. There is no early stop on a threshold.
         /// </summary>
-        private const Double COVERAGE_SAMPLE_REACH_CELLS = 0.619;
+        private const Int32 COVERAGE_SAMPLES = 32;
         /// <summary>
         /// Minimum alignment of a step with the flow. About 32 degrees.
         /// A wider step leaves the streamline and fills the pocket as a blob.
@@ -157,6 +150,21 @@ namespace HaulBuilder
         /// that dust sums past the geometry tolerance and is still not a load.
         /// </summary>
         private const Double IMBALANCE_TOLERANCE_BCY = 1e-3;
+
+        /// <summary>Smallest ribbon load worth driving, as a share of the bowl.</summary>
+        private const Double MIN_FLOW_LOAD = 0.15;
+
+        /// <summary>
+        /// Loads taken since the refused mouths were last forgotten before they are all tried again.
+        /// Fewer loads than this have hardly changed the ground.
+        /// </summary>
+        private const Int32 RETRY_AFTER_LOADS = 12;
+
+        /// <summary>
+        /// Share of the cut still open those loads must have moved as well. Trying every mouth
+        /// again takes a while on a big field.
+        /// </summary>
+        private const Double RETRY_AFTER_SHARE = 0.05;
 
         /// <summary>
         /// Places the road stage after flow and before correcting.
@@ -261,9 +269,13 @@ namespace HaulBuilder
             Double MaxDepthM = Grid.MaxDepthMm / Constants.MILLIMETERS_PER_METER;
             Double[,] CutLeft = (Double[,])Ledger.RequiredCutDepthM.Clone();
             Double[,] FillLeft = (Double[,])Ledger.RequiredFillDepthM.Clone();
+            GroundSamples.Start(CutLeft, Grid, 1.0);
+            GroundSamples.Start(FillLeft, Grid, -1.0);
             // Cells already inside the grade band are done. A trace must miss them.
-            GradeWork.ReleaseFinished(CutLeft);
-            GradeWork.ReleaseFinished(FillLeft);
+            // Finished cells use the residue line, so a later pass cannot open on them.
+            // The grade band is that line when it is on. Otherwise the ledger finish tolerance is.
+            GradeWork.ReleaseWithinFinish(CutLeft, Ledger.ToleranceM);
+            GradeWork.ReleaseWithinFinish(FillLeft, Ledger.ToleranceM);
             // The residual balance check judges this copy, not the ledger. The
             // ledger still lists land-plane cells the band has already released.
             Double OpenCutBcy = Sum(CutLeft, Grid) * Ledger.CutBcyPerDepthM;
@@ -296,6 +308,9 @@ namespace HaulBuilder
             // A sharp turn on this ring is a headland. The same turn inside the field is a double-back.
             Boolean[,] FieldEdge = FieldEdgeCells(Grid);
             Int32 Guard = 0;
+            // Loads since the refused mouths were last forgotten.
+            Int32 LoadsSinceRetry = 0;
+            (Int32 Bx, Int32 By) LastMouth = (-1, -1);
             // A refused mouth does not take a cell, and the end of the field
             // walks the leftovers a second time. One pass per cell is not enough.
             Int32 GuardLimit = ((Grid.Width * Grid.Height) + 2) * 3;
@@ -320,9 +335,9 @@ namespace HaulBuilder
                 && (Sum(FillLeft, Grid) > DEPTH_TOLERANCE_M))
             {
                 Rounds += 1;
-                // A cut or dump that left a cell inside the band has finished that cell.
-                GradeWork.ReleaseFinished(CutLeft);
-                GradeWork.ReleaseFinished(FillLeft);
+                // A cut or dump that left a cell inside the residue line has finished that cell.
+                GradeWork.ReleaseWithinFinish(CutLeft, Ledger.ToleranceM);
+                GradeWork.ReleaseWithinFinish(FillLeft, Ledger.ToleranceM);
                 Pass Next = TryNextFlowPass(
                     Grid,
                     Flow,
@@ -345,7 +360,9 @@ namespace HaulBuilder
                     ref Phase,
                     ref FlowSlack,
                     ref CrossRidges,
-                    ref Guard);
+                    ref Guard,
+                    ref LoadsSinceRetry,
+                    ref LastMouth);
                 if (!SelectByCost)
                 {
                     if (Next == null)
@@ -383,6 +400,13 @@ namespace HaulBuilder
                     MaximumLoadBcy,
                     Passes,
                     StopAfterClusterTrips);
+                if ((Step == HaulCostSearch.CostStep.Stop) && (Next != null))
+                {
+                    // This load costs too much. Another one may not, so only its mouth is refused.
+                    LoadsSinceRetry -= 1;
+                    RefuseAround(LastMouth, Blocked);
+                    continue;
+                }
                 if (Step == HaulCostSearch.CostStep.Stop)
                 {
                     State = HaulSearchState.Correcting;
@@ -417,8 +441,10 @@ namespace HaulBuilder
             }
             // Thin-cut, cleanup, and the later stages share these arrays. A remainder
             // inside the band is a miss for them too.
-            GradeWork.ReleaseFinished(CutLeft);
-            GradeWork.ReleaseFinished(FillLeft);
+            // Finished cells use the residue line, so a later pass cannot open on them.
+            // The grade band is that line when it is on. Otherwise the ledger finish tolerance is.
+            GradeWork.ReleaseWithinFinish(CutLeft, Ledger.ToleranceM);
+            GradeWork.ReleaseWithinFinish(FillLeft, Ledger.ToleranceM);
             if (SelectByCost && (State == HaulSearchState.Hauling))
             {
                 // The cut or the fill is gone. Correcting still covers what remains.
@@ -451,8 +477,8 @@ namespace HaulBuilder
                 if (State == HaulSearchState.ThinCut)
                 {
                     ThinCutStartsAtRoute = Passes.Count + 1;
-                    GradeWork.ReleaseFinished(CutLeft);
-                    GradeWork.ReleaseFinished(FillLeft);
+                    GradeWork.ReleaseWithinFinish(CutLeft, Ledger.ToleranceM);
+                    GradeWork.ReleaseWithinFinish(FillLeft, Ledger.ToleranceM);
                     ThinCutStop ThinStop = ThinCut.Run(
                         Grid, Ledger, CutLeft, FillLeft, MaximumLoadBcy, Passes, Arrows.ArrowX, Arrows.ArrowY);
                     State = ThinCut.Handoff(ThinStop);
@@ -462,8 +488,8 @@ namespace HaulBuilder
                         CorrectingStartsAtRoute = Passes.Count + 1;
                         Int32 Mark = Passes.Count;
                         RunBeforeCorrecting(BeforeCorrecting, Passes, CutLeft, FillLeft, Ledger);
-                        GradeWork.ReleaseFinished(CutLeft);
-                        GradeWork.ReleaseFinished(FillLeft);
+                        GradeWork.ReleaseWithinFinish(CutLeft, Ledger.ToleranceM);
+                        GradeWork.ReleaseWithinFinish(FillLeft, Ledger.ToleranceM);
                         Correcting.Apply(
                             Grid,
                             Flow,
@@ -493,17 +519,31 @@ namespace HaulBuilder
                 (Double[,] ArrowX, Double[,] ArrowY) Arrows = SmoothedArrows(Flow, Grid);
                 Int32 Mark = Passes.Count;
                 RunBeforeCorrecting(BeforeCorrecting, Passes, CutLeft, FillLeft, Ledger);
-                GradeWork.ReleaseFinished(CutLeft);
-                GradeWork.ReleaseFinished(FillLeft);
-                Correcting.Apply(
-                    Grid,
-                    Flow,
-                    Ledger,
-                    CutLeft,
-                    FillLeft,
-                    MaximumLoadBcy,
-                    BladeWidthM,
-                    Passes);
+                for (Int32 Round = 0; Round < MAX_CORRECTING_ROUNDS; Round += 1)
+                {
+                    GradeWork.ReleaseWithinFinish(CutLeft, Ledger.ToleranceM);
+                    GradeWork.ReleaseWithinFinish(FillLeft, Ledger.ToleranceM);
+                    Int32 First = Passes.Count;
+                    Double[,] CutBefore = (Double[,])CutLeft.Clone();
+                    Double[,] FillBefore = (Double[,])FillLeft.Clone();
+                    Correcting.Apply(
+                        Grid,
+                        Flow,
+                        Ledger,
+                        CutLeft,
+                        FillLeft,
+                        MaximumLoadBcy,
+                        BladeWidthM,
+                        Passes);
+                    // The loads were made of whole cells. Pay them for the lanes that are drawn,
+                    // then load again from the ground those lanes missed.
+                    if (!PayCorrecting(
+                        Passes, First, CutBefore, FillBefore, CutLeft, FillLeft, Ledger, MaximumLoadBcy, MaxDepthM, BladeWidthM, MinimumRadiusM, Grid, Active))
+                    {
+                        break;
+                    }
+                }
+
                 RunBeforeCorrecting(AfterCorrecting, Passes, CutLeft, FillLeft, Ledger);
                 for (Int32 Index = Mark; Index < Passes.Count; Index += 1)
                 {
@@ -523,18 +563,19 @@ namespace HaulBuilder
                 .Where(Entry => Entry.Kind == HaulLaneBuilder.WorkKind.Fill)
                 .Sum(Entry => Entry.VolumeBcy);
             // A drag coverage takes light work after the hauls, so that work is left on purpose.
-            if (!DeferEdgeWork && !AllowAnyDeferredRemainder && !SmallLoadRules.FinishDragPass)
+            // Ground no drawn lane swept is left too. It is reported, not a planning error,
+            // unless the search moved nothing at all.
+            if (!DeferEdgeWork && !AllowAnyDeferredRemainder && !SmallLoadRules.FinishDragPass && (Passes.Count == 0))
             {
                 Double CheckedCutBcy = UnmatchedCutBcy;
                 Double CheckedFillBcy = UnmatchedFillBcy;
                 Double ExpectedCutBcy = Math.Max(0.0, Ledger.TotalCutBcy - Ledger.TotalFillBcy);
                 Double ExpectedFillBcy = Math.Max(0.0, Ledger.TotalFillBcy - Ledger.TotalCutBcy);
-                if (GradeWork.BandIsOn)
+                // Land-plane cells stay in the ledger. They are not scraper work.
+                // The line is the grade band when it is on, and the finish tolerance when it is not.
+                // The copy this search hauled is the open volume after that release, minus any
+                // further cells released once a remainder fell inside the line.
                 {
-                    // Land-plane cells stay in the ledger and in its deferred list.
-                    // They are not scraper work. The copy this search hauled is the
-                    // open volume after the band release, minus any further cells
-                    // the band released once a remainder fell inside it.
                     Double LeftCutBcy = Sum(CutLeft, Grid) * Ledger.CutBcyPerDepthM;
                     Double LeftFillBcy = Sum(FillLeft, Grid) * Ledger.FillBcyPerDepthM;
                     Double HauledCutBcy = 0.0;
@@ -671,6 +712,8 @@ namespace HaulBuilder
         /// <param name="FlowSlack">How far the blade may leave the arrow.</param>
         /// <param name="CrossRidges">True when a leftover ridge may be crossed.</param>
         /// <param name="Guard">Mouth attempts so far.</param>
+        /// <param name="LoadsSinceRetry">Loads taken since the refused mouths were last forgotten.</param>
+        /// <param name="LastMouth">The mouth of the returned trip.</param>
         /// <returns>The trip, or null when the ribbon is finished for now.</returns>
         private static Pass TryNextFlowPass
             (
@@ -695,9 +738,15 @@ namespace HaulBuilder
             ref Int32 Phase,
             ref Double FlowSlack,
             ref Boolean CrossRidges,
-            ref Int32 Guard
+            ref Int32 Guard,
+            ref Int32 LoadsSinceRetry,
+            ref (Int32 Bx, Int32 By) LastMouth
             )
         {
+            // The search looks for a little more than a bowl. The drawn lane is
+            // straighter than the walk and stops where the bowl is really full.
+            Double BowlBcy = MaximumLoadBcy;
+            MaximumLoadBcy *= WALK_QUOTA;
             while ((Guard < GuardLimit)
                 && (Sum(CutLeft, Grid) > DEPTH_TOLERANCE_M)
                 && (Sum(FillLeft, Grid) > DEPTH_TOLERANCE_M))
@@ -760,6 +809,20 @@ namespace HaulBuilder
                     {
                         CrossRidges = true;
                         FlowSlack = 0.0;
+                        ShortMouths.Clear();
+                        FoldedMouths.Clear();
+                        Blocked.Clear();
+                        continue;
+                    }
+                    // The loads since a mouth was refused have changed the ground around it.
+                    // Every mouth gets another try before the search settles for less.
+                    if ((LoadsSinceRetry >= RETRY_AFTER_LOADS)
+                        && ((LoadsSinceRetry * BowlBcy) >= (RETRY_AFTER_SHARE * Sum(CutLeft, Grid) * Ledger.CutBcyPerDepthM)))
+                    {
+                        LoadsSinceRetry = 0;
+                        Phase = 0;
+                        FlowSlack = 0.0;
+                        CrossRidges = false;
                         ShortMouths.Clear();
                         FoldedMouths.Clear();
                         Blocked.Clear();
@@ -838,6 +901,8 @@ namespace HaulBuilder
                 List<Int32> CutPieceCounts = new List<Int32>();
                 if (BowlIsShort(CutBcy, MaximumLoadBcy))
                 {
+                    // A top-up strip is a new pass. Cells the ribbon just finished are not eligible.
+                    GradeWork.ReleaseWithinFinish(CutLeft, Ledger.ToleranceM);
                     CutBcy = TopUpCut(
                         Cut,
                         CutPieceCounts,
@@ -897,6 +962,26 @@ namespace HaulBuilder
                     }
                     continue;
                 }
+                // No straight dump takes a full bowl once the search has widened. The rest of
+                // the load goes on the strips beside it instead of back on the cut.
+                Boolean FillStrips = ((FlowSlack > 0.0) || (Phase > 0))
+                    && TopUpFill(
+                        Fill,
+                        FillLeft,
+                        CutLeft,
+                        Ledger.FillBcyPerDepthM,
+                        CutBcy,
+                        MaxDepthM,
+                        BladeWidthM,
+                        Fx,
+                        Fy,
+                        Grid,
+                        Active,
+                        Centroid.Value,
+                        FieldEdge,
+                        MinimumRadiusM,
+                        FlowSlack,
+                        CrossRidges);
                 CutBcy = MatchVolumes(
                     Cut,
                     Fill,
@@ -930,13 +1015,47 @@ namespace HaulBuilder
                 // A cut or fill that finishes beside its start circled the pocket.
                 // A corner on the field edge is a headland turn and stays.
                 // Only the end of the field keeps an interior fold.
-                if ((Phase < 2) && (FoldsBack(Cut, FieldEdge) || FoldsBack(Fill, FieldEdge)))
+                if ((Phase < 2) && (FoldsBack(Cut, FieldEdge) || (!FillStrips && FoldsBack(Fill, FieldEdge))))
                 {
                     Refund(Cut, CutLeft);
                     Refund(Fill, FillLeft);
                     FoldedMouths.Add(Seed.Value);
                     continue;
                 }
+                // From here the haul is its drawn lanes. The cells are only what those lanes sweep.
+                CutBcy = PayDrawnLanes(
+                    Cut,
+                    Fill,
+                    CutLeft,
+                    FillLeft,
+                    Ledger,
+                    BowlBcy,
+                    MaxDepthM,
+                    BladeWidthM,
+                    MinimumRadiusM,
+                    Grid,
+                    Active,
+                    out List<CoveragePlanner.Run> CutRuns,
+                    out List<CoveragePlanner.Run> FillRuns);
+                Double FloorBcy = SmallestLoadBcy(MIN_FLOW_LOAD, BowlBcy, Ledger);
+                if ((CutBcy < FloorBcy)
+                    || ((Phase == 0) && BowlIsShort(CutBcy, BowlBcy)))
+                {
+                    // Scraps under the floor are left for the correcting loads, which join several.
+                    Boolean Undrawn = CutBcy < FloorBcy;
+                    Refund(Cut, CutLeft);
+                    Refund(Fill, FillLeft);
+                    RefuseAround(Seed.Value, Undrawn ? Blocked : ShortMouths);
+                    continue;
+                }
+
+                CutEnd = Cut[Cut.Count - 1].Cell;
+                CutPieceCounts.Clear();
+                for (Int32 Piece = 0; Piece < CutRuns.Count - 1; Piece += 1)
+                {
+                    CutPieceCounts.Add(CutRuns[Piece].Cells.Count);
+                }
+
                 (Double X, Double Y) CutStartXy = Grid.CellCenterXy(Cut[0].Cell.Bx, Cut[0].Cell.By);
                 (Double X, Double Y) CutEndXy = Grid.CellCenterXy(Cut[Cut.Count - 1].Cell.Bx, Cut[Cut.Count - 1].Cell.By);
                 (Double X, Double Y) FillStartXy = Grid.CellCenterXy(Fill[0].Cell.Bx, Fill[0].Cell.By);
@@ -955,6 +1074,8 @@ namespace HaulBuilder
                     FillStartXy,
                     FillEndXy);
                 Pass.RibbonOrder = true;
+                WalkPath.KeepRuns(Cut, CutRuns);
+                WalkPath.KeepRuns(Fill, FillRuns);
                 // The grown ribbon is one piece. A top-up strip is another piece the planner chose.
                 if (CutPieceCounts.Count == 0)
                 {
@@ -977,9 +1098,49 @@ namespace HaulBuilder
                 Pass.StackedLifts = CellsRepeat(Cut) || CellsRepeat(Fill);
                 Pass.CutHeadingDeg = Flow.DirectionDeg(CutEnd.Bx, CutEnd.By);
                 Pass.FillHeadingDeg = Flow.DirectionDeg(Fill[0].Cell.Bx, Fill[0].Cell.By);
+                LoadsSinceRetry += 1;
+                LastMouth = Seed.Value;
                 return Pass;
             }
             return null;
+        }
+
+        /// <summary>
+        /// The smallest load worth a trip. A job that is itself only scraps has no bigger
+        /// load to wait for, so a tenth of that job is enough.
+        /// </summary>
+        /// <param name="Share">Share of the bowl a load needs on an ordinary field.</param>
+        /// <param name="BowlBcy">Pan capacity.</param>
+        /// <param name="Ledger">The whole job.</param>
+        /// <returns>Bank cubic yards.</returns>
+        private static Double SmallestLoadBcy
+            (
+            Double Share,
+            Double BowlBcy,
+            HaulWorkLedger Ledger
+            )
+        {
+            return Math.Min(Share * BowlBcy, 0.1 * Math.Min(Ledger.TotalCutBcy, Ledger.TotalFillBcy));
+        }
+
+        /// <summary>
+        /// Refuses a mouth and the cells around it. Those cells start the same lane.
+        /// </summary>
+        /// <param name="Mouth">Mouth that gave no usable load.</param>
+        /// <param name="Refused">Mouths the search skips.</param>
+        private static void RefuseAround
+            (
+            (Int32 Bx, Int32 By) Mouth,
+            HashSet<(Int32 Bx, Int32 By)> Refused
+            )
+        {
+            for (Int32 Ny = Mouth.By - 1; Ny <= Mouth.By + 1; Ny += 1)
+            {
+                for (Int32 Nx = Mouth.Bx - 1; Nx <= Mouth.Bx + 1; Nx += 1)
+                {
+                    Refused.Add((Nx, Ny));
+                }
+            }
         }
 
         /// <summary>
@@ -1547,6 +1708,104 @@ namespace HaulBuilder
         }
 
         /// <summary>
+        /// Spreads the rest of a load on fill strips near the end of the first one.
+        /// </summary>
+        /// <param name="Fill">Fill cells of this load, in drive order. The extra strips are appended.</param>
+        /// <param name="FillLeft">Remaining fill depth. The extra strips are taken off it.</param>
+        /// <param name="CutLeft">Remaining cut depth.</param>
+        /// <param name="BcyPerDepthM">Bank cubic yards for each metre of fill.</param>
+        /// <param name="LoadBcy">Dirt in the bowl.</param>
+        /// <param name="MaxDepthM">Deepest lift.</param>
+        /// <param name="BladeWidthM">Blade width.</param>
+        /// <param name="Fx">Smoothed east arrow.</param>
+        /// <param name="Fy">Smoothed north arrow.</param>
+        /// <param name="Grid">Field grid.</param>
+        /// <param name="Obstacles">Exclusion obstacles.</param>
+        /// <param name="Centre">Centre of the fill still waiting.</param>
+        /// <param name="FieldEdge">Headland cells.</param>
+        /// <param name="MinimumRadiusM">Turning radius.</param>
+        /// <param name="FlowSlack">How far the blade may leave the arrow.</param>
+        /// <param name="CrossRidges">True when a leftover ridge may be crossed.</param>
+        /// <returns>True when at least one strip was added.</returns>
+        private static Boolean TopUpFill
+            (
+            List<((Int32 Bx, Int32 By) Cell, Double DepthM)> Fill,
+            Double[,] FillLeft,
+            Double[,] CutLeft,
+            Double BcyPerDepthM,
+            Double LoadBcy,
+            Double MaxDepthM,
+            Double BladeWidthM,
+            Double[,] Fx,
+            Double[,] Fy,
+            Grid Grid,
+            ObstacleField Obstacles,
+            (Double X, Double Y) Centre,
+            Boolean[,] FieldEdge,
+            Double MinimumRadiusM,
+            Double FlowSlack,
+            Boolean CrossRidges
+            )
+        {
+            HashSet<(Int32 Bx, Int32 By)> Taken = new HashSet<(Int32 Bx, Int32 By)>();
+            Double Bcy = 0.0;
+            foreach (((Int32 Bx, Int32 By) Cell, Double DepthM) Entry in Fill)
+            {
+                Taken.Add(Entry.Cell);
+                Bcy += Entry.DepthM * BcyPerDepthM;
+            }
+
+            Int32 Added = 0;
+            for (Int32 Attempt = 0; (Attempt < 8) && (Added < TOPUP_STRIPS); Attempt += 1)
+            {
+                if ((LoadBcy - Bcy) <= VOLUME_TOLERANCE_BCY) break;
+                // From where the machine is, not from anywhere along the load.
+                List<((Int32 Bx, Int32 By) Cell, Double DepthM)> End =
+                    new List<((Int32 Bx, Int32 By) Cell, Double DepthM)> { Fill[Fill.Count - 1] };
+                (Int32 Bx, Int32 By)? Seed = NearestOpen(End, FillLeft, Grid, Taken, FILL_REACH_CELLS);
+                if (!Seed.HasValue) break;
+                List<((Int32 Bx, Int32 By) Cell, Double DepthM)> Strip = Grow(
+                    Seed.Value,
+                    Sign: 1.0,
+                    FillLeft,
+                    BcyPerDepthM,
+                    LoadBcy - Bcy,
+                    MaxDepthM,
+                    BladeWidthM,
+                    Fx,
+                    Fy,
+                    Grid,
+                    Obstacles,
+                    Centre,
+                    FieldEdge,
+                    DragAcrossGrade: true,
+                    CutRemaining: CutLeft,
+                    Already: Taken,
+                    MinimumRadiusM,
+                    FlowSlack,
+                    CrossRidges,
+                    out _);
+                if ((Strip.Count < 2) || FoldsBack(Strip, FieldEdge))
+                {
+                    Refund(Strip, FillLeft);
+                    Taken.Add(Seed.Value);
+                    continue;
+                }
+
+                foreach (((Int32 Bx, Int32 By) Cell, Double DepthM) Entry in Strip)
+                {
+                    Taken.Add(Entry.Cell);
+                    Bcy += Entry.DepthM * BcyPerDepthM;
+                }
+
+                Fill.AddRange(Strip);
+                Added += 1;
+            }
+
+            return Added > 0;
+        }
+
+        /// <summary>
         /// Nearest remaining cut within a few blade widths of the current mouth.
         /// Farther than that, a new load is shorter than the turnaround.
         /// </summary>
@@ -1851,6 +2110,7 @@ namespace HaulBuilder
         /// Fraction of the arrow the upstream walk may leave while it looks
         /// for a full bowl. Zero follows the arrow.
         /// </param>
+        /// <param name="Inside">True looks at strips in the middle of the cut instead of its downhill edge.</param>
         /// <returns>The mouth cell, or null when no cut remains that can haul.</returns>
         private static (Int32 Bx, Int32 By)? DownstreamMouth
             (
@@ -1869,7 +2129,8 @@ namespace HaulBuilder
             Boolean FullOnly,
             Boolean[,] FieldEdge,
             Double MinimumRadiusM,
-            Double FlowSlack
+            Double FlowSlack,
+            Boolean Inside = false
             )
         {
             List<MouthCandidate> Mouths = new List<MouthCandidate>();
@@ -1889,7 +2150,9 @@ namespace HaulBuilder
                     (Int32 Nx, Int32 Ny) = StepCell(Bx + 0.5, By + 0.5, (Hx, Hy), 1.0, Grid);
                     Boolean LeavesCut = (Nx < 0)
                         || (CutLeft[Ny, Nx] <= DEPTH_TOLERANCE_M);
-                    if (!LeavesCut) continue;
+                    if (LeavesCut == Inside) continue;
+                    // Neighbours inside the cut start nearly the same strip. Every other one is enough.
+                    if (Inside && (((Bx + By) & 1) != 0)) continue;
                     // A lone cell has no strip behind it. Starting there hauls
                     // one scrap across the field and the route shows no blade-down work.
                     (Int32 Px, Int32 Py) = StepCell(Bx + 0.5, By + 0.5, (Hx, Hy), -1.0, Grid);
@@ -1922,6 +2185,7 @@ namespace HaulBuilder
             // One wave is wide enough to use every core, and short enough that a
             // nearby full bowl still stops the search before the far mouths.
             Int32 Wave = Math.Max(32, Environment.ProcessorCount);
+            ProbeMemory Memory = ProbeMemory.For(CutLeft, FlowSlack, Fill);
             for (Int32 Start = 0; Start < Found.Length; Start += Wave)
             {
                 Int32 Count = Math.Min(Wave, Found.Length - Start);
@@ -1931,7 +2195,7 @@ namespace HaulBuilder
                 {
                     Count = Found.Length - Start;
                 }
-                ProbeMouths(
+                Memory.Probe(
                     Found, Volume, Start, Count,
                     CutLeft, CutBcyPerDepthM, MaximumLoadBcy, MaxDepthM, BladeWidthM,
                     Fx, Fy, Grid, Obstacles, Fill, FieldEdge, MinimumRadiusM,
@@ -1951,7 +2215,17 @@ namespace HaulBuilder
                 }
                 if (!FullOnly) break;
             }
-            if (FullOnly) return null;
+            if (FullOnly)
+            {
+                // Passes leave strips, and a strip has no clean downhill end. Once no
+                // edge of the cut fills a bowl, a strip in the middle of it may.
+                return Inside
+                    ? null
+                    : DownstreamMouth(
+                        CutLeft, FillLeft, Fx, Fy, Grid, Obstacles, Blocked, Fill, CutBcyPerDepthM, MaximumLoadBcy,
+                        MaxDepthM, BladeWidthM, FullOnly, FieldEdge, MinimumRadiusM, FlowSlack, Inside: true);
+            }
+
             if (BestPartial.HasValue) return BestPartial;
             // No clean edge. Take the thickest remaining cut and let the trace find the fill.
             (Int32 Bx, Int32 By)? Thickest = null;
@@ -2139,13 +2413,14 @@ namespace HaulBuilder
             List<((Int32 Bx, Int32 By) Cell, Double Bcy)> Counted =
                 new List<((Int32 Bx, Int32 By) Cell, Double Bcy)>();
             Double LeftBcy = QuotaBcy;
-            ProbeTake(Seed.Bx, Seed.By, Remaining, BcyPerDepthM, MaxDepthM, ref LeftBcy, Taken, Obstacles, Grid, Counted);
-            Double X = Seed.Bx + 0.5;
-            Double Y = Seed.By + 0.5;
-            foreach ((Int32 Bx, Int32 By) Cell in BladeFootprint(X, Y, X, Y, BladeWidthM, Grid))
-            {
-                ProbeTake(Cell.Bx, Cell.By, Remaining, BcyPerDepthM, MaxDepthM, ref LeftBcy, Taken, Obstacles, Grid, Counted);
-            }
+            // The seed is credited by the blade sitting on it, not as a whole cell.
+            PassSweep Sweep = new PassSweep(writeRemaining: false);
+            // Start on the part of the seed cell that still needs work, so a
+            // cell finished on one side is not worked again on that side.
+            (Double X, Double Y) = GroundSamples.SeedPoint(Remaining, Seed.By, Seed.Bx);
+            Sweep.Credit(
+                X, Y, X, Y, Remaining, BcyPerDepthM, MaxDepthM, ref LeftBcy, Taken,
+                null, Counted, Obstacles, Grid, BladeWidthM, preferStart: true);
             (Double StartUx, Double StartUy) = PoissonAhead(Fx, Fy, Grid, X, Y, Fill);
             // Working backwards: up the slope, opposite the Poisson flow.
             Double HeadingX = -StartUx;
@@ -2206,17 +2481,12 @@ namespace HaulBuilder
                         out Int32 LandBx,
                         out Int32 LandBy))
                     {
-                        ProbeTake(
-                            LandBx,
-                            LandBy,
-                            Remaining,
-                            BcyPerDepthM,
-                            MaxDepthM,
-                            ref LeftBcy,
-                            Taken,
-                            Obstacles,
-                            Grid,
-                            Counted);
+                        // The landing is the blade at that cell, not a whole-cell take.
+                        Sweep.Credit(
+                            X, Y, X, Y, Remaining, BcyPerDepthM, MaxDepthM, ref LeftBcy, Taken,
+                            null, Counted, Obstacles, Grid, BladeWidthM, preferStart: true);
+                        _ = LandBx;
+                        _ = LandBy;
                         SoilX = X;
                         SoilY = Y;
                         SoilHx = HeadingX;
@@ -2241,10 +2511,9 @@ namespace HaulBuilder
                     ReverseSteps = 0;
                 }
                 Int32 Before = Taken.Count;
-                foreach ((Int32 Bx, Int32 By) Cell in BladeFootprint(X, Y, NextX, NextY, BladeWidthM, Grid))
-                {
-                    ProbeTake(Cell.Bx, Cell.By, Remaining, BcyPerDepthM, MaxDepthM, ref LeftBcy, Taken, Obstacles, Grid, Counted);
-                }
+                Sweep.Credit(
+                    X, Y, NextX, NextY, Remaining, BcyPerDepthM, MaxDepthM, ref LeftBcy, Taken,
+                    null, Counted, Obstacles, Grid, BladeWidthM, preferStart: false);
                 if (Taken.Count > Before)
                 {
                     Misses = 0;
@@ -2283,6 +2552,7 @@ namespace HaulBuilder
                 ref SoilHy,
                 ref LeftBcy,
                 Taken,
+                Sweep,
                 FieldEdge,
                 Remaining,
                 BcyPerDepthM,
@@ -2320,7 +2590,9 @@ namespace HaulBuilder
                 Fill,
                 SoilX,
                 SoilY,
-                MinimumRadiusM);
+                MinimumRadiusM,
+                Sweep);
+            ProbeMemory.NoteReach(Taken);
             return Math.Min(QuotaBcy, Kept + Extra);
         }
 
@@ -3484,6 +3756,7 @@ namespace HaulBuilder
         /// When true, a short run of still-high ground does not end a fill.
         /// The dirt stays in the bowl until the basin past that ridge.
         /// </param>
+        /// <param name="Sweep">Fraction mask for this pass. Steps add to it.</param>
         private static void ExtendFromEnd
             (
             ref Double X,
@@ -3492,6 +3765,7 @@ namespace HaulBuilder
             ref Double HeadingY,
             ref Double LeftBcy,
             HashSet<(Int32 Bx, Int32 By)> Taken,
+            PassSweep Sweep,
             Boolean[,] FieldEdge,
             Double[,] Remaining,
             Double BcyPerDepthM,
@@ -3664,21 +3938,10 @@ namespace HaulBuilder
                 if (TookForward)
                 {
                     RidgeSteps = 0;
-                    foreach ((Int32 Bx, Int32 By) Cell in Foot)
-                    {
-                        if (Output != null)
-                        {
-                            TakeAt(
-                                Cell.Bx, Cell.By, Remaining, BcyPerDepthM, MaxDepthM,
-                                ref LeftBcy, Taken, Output, Obstacles, Grid);
-                        }
-                        else
-                        {
-                            ProbeTake(
-                                Cell.Bx, Cell.By, Remaining, BcyPerDepthM, MaxDepthM,
-                                ref LeftBcy, Taken, Obstacles, Grid, Counted);
-                        }
-                    }
+                    // The step is credited by the share the blade sweeps, not the whole cell.
+                    Sweep.Credit(
+                        X, Y, NextX, NextY, Remaining, BcyPerDepthM, MaxDepthM, ref LeftBcy, Taken,
+                        Output, Counted, Obstacles, Grid, BladeWidthM, preferStart: false);
                     Misses = 0;
                 }
                 else
@@ -3844,13 +4107,14 @@ namespace HaulBuilder
             List<((Int32 Bx, Int32 By) Cell, Double DepthM)> Away =
                 new List<((Int32 Bx, Int32 By) Cell, Double DepthM)>();
             Double LeftBcy = QuotaBcy;
-            TakeAt(Seed.Bx, Seed.By, Remaining, BcyPerDepthM, MaxDepthM, ref LeftBcy, Taken, Away, Obstacles, Grid);
-            Double X = Seed.Bx + 0.5;
-            Double Y = Seed.By + 0.5;
-            foreach ((Int32 Bx, Int32 By) Cell in BladeFootprint(X, Y, X, Y, BladeWidthM, Grid))
-            {
-                TakeAt(Cell.Bx, Cell.By, Remaining, BcyPerDepthM, MaxDepthM, ref LeftBcy, Taken, Away, Obstacles, Grid);
-            }
+            // The seed is credited by the blade sitting on it, not as a whole cell.
+            PassSweep Sweep = new PassSweep(writeRemaining: true);
+            // Start on the part of the seed cell that still needs work, so a
+            // cell finished on one side is not worked again on that side.
+            (Double X, Double Y) = GroundSamples.SeedPoint(Remaining, Seed.By, Seed.Bx);
+            Sweep.Credit(
+                X, Y, X, Y, Remaining, BcyPerDepthM, MaxDepthM, ref LeftBcy, Taken,
+                Away, null, Obstacles, Grid, BladeWidthM, preferStart: true);
             (Double StartUx, Double StartUy) = PoissonAhead(Fx, Fy, Grid, X, Y, Fill);
             // Sign -1 works back up the Poisson flow. Sign +1 follows it on.
             Double HeadingX = Sign * StartUx;
@@ -3919,17 +4183,12 @@ namespace HaulBuilder
                             out Int32 LandBx,
                             out Int32 LandBy))
                     {
-                        TakeAt(
-                            LandBx,
-                            LandBy,
-                            Remaining,
-                            BcyPerDepthM,
-                            MaxDepthM,
-                            ref LeftBcy,
-                            Taken,
-                            Away,
-                            Obstacles,
-                            Grid);
+                        // The landing is the blade at that cell, not a whole-cell take.
+                        Sweep.Credit(
+                            X, Y, X, Y, Remaining, BcyPerDepthM, MaxDepthM, ref LeftBcy, Taken,
+                            Away, null, Obstacles, Grid, BladeWidthM, preferStart: true);
+                        _ = LandBx;
+                        _ = LandBy;
                         SoilX = X;
                         SoilY = Y;
                         SoilHx = HeadingX;
@@ -3954,10 +4213,9 @@ namespace HaulBuilder
                     ReverseSteps = 0;
                 }
                 Int32 Before = Away.Count;
-                foreach ((Int32 Bx, Int32 By) Cell in BladeFootprint(X, Y, NextX, NextY, BladeWidthM, Grid))
-                {
-                    TakeAt(Cell.Bx, Cell.By, Remaining, BcyPerDepthM, MaxDepthM, ref LeftBcy, Taken, Away, Obstacles, Grid);
-                }
+                Sweep.Credit(
+                    X, Y, NextX, NextY, Remaining, BcyPerDepthM, MaxDepthM, ref LeftBcy, Taken,
+                    Away, null, Obstacles, Grid, BladeWidthM, preferStart: false);
                 if (Away.Count > Before)
                 {
                     Misses = 0;
@@ -4023,6 +4281,7 @@ namespace HaulBuilder
                 ref SoilHy,
                 ref LeftBcy,
                 Taken,
+                Sweep,
                 FieldEdge,
                 Remaining,
                 BcyPerDepthM,
@@ -4066,7 +4325,8 @@ namespace HaulBuilder
                     Fill,
                     SoilX,
                     SoilY,
-                    MinimumRadiusM);
+                    MinimumRadiusM,
+                    Sweep);
             }
             FitToQuota(Away, Remaining, BcyPerDepthM, QuotaBcy);
             // Upstream was collected away from the haul. Drive it back toward the seed.
@@ -4293,8 +4553,8 @@ namespace HaulBuilder
         }
 
         /// <summary>
-        /// Fills a corner-only join. The two cells stay, and the cell that shares
-        /// an edge with both is taken when it still holds dirt.
+        /// Fills a corner-only join. The bridge is credited only for the share
+        /// this pass has already swept. A cell the blade missed stays untaken.
         /// </summary>
         /// <param name="Taken">Cells already on this ribbon.</param>
         /// <param name="Remaining">Depth still available.</param>
@@ -4307,6 +4567,7 @@ namespace HaulBuilder
         private static void CloseCornerGaps
             (
             HashSet<(Int32 Bx, Int32 By)> Taken,
+            PassSweep Sweep,
             Double[,] Remaining,
             Double BcyPerDepthM,
             Double MaxDepthM,
@@ -4335,8 +4596,8 @@ namespace HaulBuilder
                         (Int32 Bx, Int32 By) BridgeA = (Cell.Bx + Step.Dx, Cell.By);
                         (Int32 Bx, Int32 By) BridgeB = (Cell.Bx, Cell.By + Step.Dy);
                         if (Taken.Contains(BridgeA) || Taken.Contains(BridgeB)) continue;
-                        if (TakeBridge(BridgeA, Remaining, BcyPerDepthM, MaxDepthM, ref LeftBcy, Taken, Obstacles, Grid, Output)
-                            || TakeBridge(BridgeB, Remaining, BcyPerDepthM, MaxDepthM, ref LeftBcy, Taken, Obstacles, Grid, Output))
+                        if (TakeBridge(BridgeA, Sweep, Remaining, BcyPerDepthM, MaxDepthM, ref LeftBcy, Taken, Obstacles, Grid, Output)
+                            || TakeBridge(BridgeB, Sweep, Remaining, BcyPerDepthM, MaxDepthM, ref LeftBcy, Taken, Obstacles, Grid, Output))
                         {
                             Grew = true;
                         }
@@ -4345,7 +4606,10 @@ namespace HaulBuilder
             }
         }
 
-        /// <summary>Takes one bridge cell when it still holds dirt.</summary>
+        /// <summary>
+        /// Credits one bridge cell for the share this pass has already swept.
+        /// Below five percent, or none, the cell is left for a later pass.
+        /// </summary>
         /// <param name="Cell">Cell that would join two corner-touching cells.</param>
         /// <param name="Remaining">Depth still available.</param>
         /// <param name="BcyPerDepthM">Bank cubic yards per metre of depth.</param>
@@ -4359,6 +4623,7 @@ namespace HaulBuilder
         private static Boolean TakeBridge
             (
             (Int32 Bx, Int32 By) Cell,
+            PassSweep Sweep,
             Double[,] Remaining,
             Double BcyPerDepthM,
             Double MaxDepthM,
@@ -4370,15 +4635,21 @@ namespace HaulBuilder
             )
         {
             if (Taken.Contains(Cell)) return false;
-            if (Output == null)
-            {
-                ProbeTake(Cell.Bx, Cell.By, Remaining, BcyPerDepthM, MaxDepthM, ref LeftBcy, Taken, Obstacles, Grid);
-            }
-            else
-            {
-                TakeAt(Cell.Bx, Cell.By, Remaining, BcyPerDepthM, MaxDepthM, ref LeftBcy, Taken, Output, Obstacles, Grid);
-            }
-            return Taken.Contains(Cell);
+            Double Fraction = Sweep.Fraction(Cell.Bx, Cell.By);
+            // No separate footprint. The join takes only ground the blade already covered.
+            return Sweep.CreditShare(
+                Cell.Bx,
+                Cell.By,
+                Fraction,
+                Remaining,
+                BcyPerDepthM,
+                MaxDepthM,
+                ref LeftBcy,
+                Taken,
+                Output,
+                null,
+                Obstacles,
+                Grid);
         }
 
         /// <summary>
@@ -4391,10 +4662,9 @@ namespace HaulBuilder
         private static List<(Int32 Bx, Int32 By)>? FootprintCells;
 
         /// <summary>
-        /// Every grid cell the blade overlaps while it moves from one point to the next.
-        /// A diagonal sample of three cells leaves gaps. The blade is a solid width.
-        /// Cells the centerline clearly covers or clearly misses skip the sample grid.
-        /// A cell in between still uses that grid, so the same cells are kept.
+        /// Every grid cell the blade overlaps by at least <see cref="MIN_CREDIT_FRACTION"/>
+        /// while it moves from one point to the next. The share is the real one.
+        /// A nick below that share is left out.
         /// </summary>
         /// <param name="FromX">Start column, in cell coordinates.</param>
         /// <param name="FromY">Start row, in cell coordinates.</param>
@@ -4427,238 +4697,18 @@ namespace HaulBuilder
             // the ribbon walk spent its time on, and the cells are read immediately.
             List<(Int32 Bx, Int32 By)> Cells = FootprintCells ??= new List<(Int32 Bx, Int32 By)>(32);
             Cells.Clear();
-            // Squared reach of the sample grid around the cell center. Inside the
-            // inner radius every sample is under the blade. Outside the outer
-            // radius none is. The band between them is the sample grid.
-            Double Inner = Half - COVERAGE_SAMPLE_REACH_CELLS;
-            Double InnerSq = (Inner > 0.0) ? (Inner * Inner) : -1.0;
-            Double Outer = Half + COVERAGE_SAMPLE_REACH_CELLS;
-            Double OuterSq = Outer * Outer;
             for (Int32 By = Y0; By <= Y1; By += 1)
             {
                 for (Int32 Bx = X0; Bx <= X1; Bx += 1)
                 {
-                    // Same rule as the lane builder: the blade has to pass over
-                    // the cell, not merely touch a corner.
-                    // Sampling sits a hair under a quarter on a diagonal bridge.
-                    // That bridge is the cell between two corner-touching centers.
-                    if (BladeCoversCell(FromX, FromY, ToX, ToY, Bx, By, Half, InnerSq, OuterSq))
+                    // A nick under five percent is not part of the pass.
+                    if (SegmentFraction(FromX, FromY, ToX, ToY, Bx, By, Half) >= MIN_CREDIT_FRACTION)
                     {
                         Cells.Add((Bx, By));
                     }
                 }
             }
             return Cells;
-        }
-
-        /// <summary>
-        /// True when the blade covers enough of one cell to take it.
-        /// A cell whose center is inside the inner radius is fully covered.
-        /// A cell whose center is outside the outer radius is missed.
-        /// Anything between those radii uses the sample grid.
-        /// </summary>
-        /// <param name="FromX">Start column, in cell coordinates.</param>
-        /// <param name="FromY">Start row, in cell coordinates.</param>
-        /// <param name="ToX">End column, in cell coordinates.</param>
-        /// <param name="ToY">End row, in cell coordinates.</param>
-        /// <param name="Bx">Cell column.</param>
-        /// <param name="By">Cell row.</param>
-        /// <param name="Half">Blade half-width in cells.</param>
-        /// <param name="InnerSq">Squared radius inside which every sample is covered. Negative when the blade is narrower than the sample reach.</param>
-        /// <param name="OuterSq">Squared radius outside which no sample is covered.</param>
-        /// <returns>True when this cell belongs on the ribbon.</returns>
-        private static Boolean BladeCoversCell
-            (
-            Double FromX,
-            Double FromY,
-            Double ToX,
-            Double ToY,
-            Int32 Bx,
-            Int32 By,
-            Double Half,
-            Double InnerSq,
-            Double OuterSq
-            )
-        {
-            Double CenterSq = DistanceSqPointToSegment(
-                Bx + 0.5,
-                By + 0.5,
-                FromX,
-                FromY,
-                ToX,
-                ToY);
-            // The sample grid cannot reach this far from the center.
-            if (CenterSq > OuterSq) return false;
-            // Every sample sits under the blade, so the share is the whole cell.
-            if ((InnerSq >= 0.0) && (CenterSq <= InnerSq)) return true;
-            return CellCoverage(FromX, FromY, ToX, ToY, Bx, By, Half) >= (MIN_CELL_COVERAGE - 0.02);
-        }
-
-        /// <summary>
-        /// Checks the footprint shortcut against a full sample grid.
-        /// A mismatch would add or drop a cell, and the ribbon would change.
-        /// </summary>
-        /// <returns>A description of the first cell that disagrees, or null when every case matches.</returns>
-        internal static String? CoverageShortcutMismatch
-            (
-            )
-        {
-            Double[] Halves = { 0.25, 0.5, 1.0, 2.125, 4.0, 8.0 };
-            (Double X, Double Y)[] Offsets =
-            {
-                (0.0, 0.0),
-                (0.45, 0.0),
-                (0.45, 0.45),
-                (2.0, 0.2),
-                (5.0, -3.0),
-                (-1.2, 4.0),
-            };
-            (Double X, Double Y)[] Origins =
-            {
-                (10.0, 10.0),
-                (10.2, 10.7),
-                (3.01, 8.4),
-            };
-            foreach (Double Half in Halves)
-            {
-                Double Inner = Half - COVERAGE_SAMPLE_REACH_CELLS;
-                Double InnerSq = (Inner > 0.0) ? (Inner * Inner) : -1.0;
-                Double Outer = Half + COVERAGE_SAMPLE_REACH_CELLS;
-                Double OuterSq = Outer * Outer;
-                Int32 Pad = (Int32)Math.Ceiling(Half) + 3;
-                foreach ((Double X, Double Y) Origin in Origins)
-                {
-                    foreach ((Double X, Double Y) Offset in Offsets)
-                    {
-                        Double ToX = Origin.X + Offset.X;
-                        Double ToY = Origin.Y + Offset.Y;
-                        Int32 X0 = (Int32)Math.Floor(Math.Min(Origin.X, ToX)) - Pad;
-                        Int32 X1 = (Int32)Math.Floor(Math.Max(Origin.X, ToX)) + Pad;
-                        Int32 Y0 = (Int32)Math.Floor(Math.Min(Origin.Y, ToY)) - Pad;
-                        Int32 Y1 = (Int32)Math.Floor(Math.Max(Origin.Y, ToY)) + Pad;
-                        for (Int32 By = Y0; By <= Y1; By += 1)
-                        {
-                            for (Int32 Bx = X0; Bx <= X1; Bx += 1)
-                            {
-                                Boolean Fast = BladeCoversCell(
-                                    Origin.X, Origin.Y, ToX, ToY, Bx, By, Half, InnerSq, OuterSq);
-                                Boolean Slow = FullSampleCoverage(
-                                    Origin.X, Origin.Y, ToX, ToY, Bx, By, Half)
-                                    >= (MIN_CELL_COVERAGE - 0.02);
-                                if (Fast == Slow) continue;
-                                return String.Format(
-                                    System.Globalization.CultureInfo.InvariantCulture,
-                                    "half={0} cell={1},{2} from={3},{4} to={5},{6} fast={7} slow={8}",
-                                    Half,
-                                    Bx,
-                                    By,
-                                    Origin.X,
-                                    Origin.Y,
-                                    ToX,
-                                    ToY,
-                                    Fast,
-                                    Slow);
-                            }
-                        }
-                    }
-                }
-            }
-            return null;
-        }
-
-        /// <summary>
-        /// Full 8 by 8 sample share. This is the coverage the shortcut has to match.
-        /// </summary>
-        /// <param name="FromX">Start column, in cell coordinates.</param>
-        /// <param name="FromY">Start row, in cell coordinates.</param>
-        /// <param name="ToX">End column, in cell coordinates.</param>
-        /// <param name="ToY">End row, in cell coordinates.</param>
-        /// <param name="Bx">Cell column.</param>
-        /// <param name="By">Cell row.</param>
-        /// <param name="Half">Blade half-width in cells.</param>
-        /// <returns>Covered fraction from 0 to 1.</returns>
-        private static Double FullSampleCoverage
-            (
-            Double FromX,
-            Double FromY,
-            Double ToX,
-            Double ToY,
-            Int32 Bx,
-            Int32 By,
-            Double Half
-            )
-        {
-            Double HalfSq = Half * Half;
-            Int32 Hits = 0;
-            Int32 Samples = COVERAGE_SAMPLES * COVERAGE_SAMPLES;
-            for (Int32 Jy = 0; Jy < COVERAGE_SAMPLES; Jy += 1)
-            {
-                Double Y = By + ((Jy + 0.5) / COVERAGE_SAMPLES);
-                for (Int32 Ix = 0; Ix < COVERAGE_SAMPLES; Ix += 1)
-                {
-                    Double X = Bx + ((Ix + 0.5) / COVERAGE_SAMPLES);
-                    if (DistanceSqPointToSegment(X, Y, FromX, FromY, ToX, ToY) <= HalfSq)
-                    {
-                        Hits += 1;
-                    }
-                }
-            }
-            return (Double)Hits / Samples;
-        }
-
-        /// <summary>
-        /// Share of a cell that lies under the blade while it moves from one point to the next.
-        /// The blade is a strip of the given half-width about that segment.
-        /// The walk stops once the share has passed the cell test, or once the
-        /// remaining samples cannot reach it. Both decisions match a full grid.
-        /// </summary>
-        /// <param name="FromX">Start column, in cell coordinates.</param>
-        /// <param name="FromY">Start row, in cell coordinates.</param>
-        /// <param name="ToX">End column, in cell coordinates.</param>
-        /// <param name="ToY">End row, in cell coordinates.</param>
-        /// <param name="Bx">Cell column.</param>
-        /// <param name="By">Cell row.</param>
-        /// <param name="Half">Blade half-width in cells.</param>
-        /// <returns>Covered fraction from 0 to 1. An early result is on the same side of the cell test as the full grid.</returns>
-        private static Double CellCoverage
-            (
-            Double FromX,
-            Double FromY,
-            Double ToX,
-            Double ToY,
-            Int32 Bx,
-            Int32 By,
-            Double Half
-            )
-        {
-            Double HalfSq = Half * Half;
-            Int32 Hits = 0;
-            Int32 Examined = 0;
-            Int32 Samples = COVERAGE_SAMPLES * COVERAGE_SAMPLES;
-            // The footprint keeps a cell at this share. Stopping on either side
-            // of it does not add or drop a cell.
-            Double Accept = MIN_CELL_COVERAGE - 0.02;
-            for (Int32 Jy = 0; Jy < COVERAGE_SAMPLES; Jy += 1)
-            {
-                Double Y = By + ((Jy + 0.5) / COVERAGE_SAMPLES);
-                for (Int32 Ix = 0; Ix < COVERAGE_SAMPLES; Ix += 1)
-                {
-                    Double X = Bx + ((Ix + 0.5) / COVERAGE_SAMPLES);
-                    Examined += 1;
-                    if (DistanceSqPointToSegment(X, Y, FromX, FromY, ToX, ToY) <= HalfSq)
-                    {
-                        Hits += 1;
-                    }
-                    Double Covered = (Double)Hits / Samples;
-                    if (Covered >= Accept) return Covered;
-                    // Even if every sample still waiting landed under the blade.
-                    if (((Double)(Hits + (Samples - Examined)) / Samples) < Accept)
-                    {
-                        return Covered;
-                    }
-                }
-            }
-            return (Double)Hits / Samples;
         }
 
         /// <summary>Squared distance from a point to a segment, in cell coordinates.</summary>

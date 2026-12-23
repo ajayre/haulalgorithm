@@ -733,6 +733,8 @@ namespace HaulBuilder
             To.FillHeadingDeg = From.FillHeadingDeg;
             To.Stage = From.Stage;
             To.RibbonOrder = From.RibbonOrder;
+            WalkPath.Carry(From.CutCells, To.CutCells);
+            WalkPath.Carry(From.FillCells, To.FillCells);
             // Same cut cells, so the piece boundaries still name the strips the planner chose.
             if ((From.CutPieceEnds != null)
                 && (From.CutPieceEnds.Count > 0)

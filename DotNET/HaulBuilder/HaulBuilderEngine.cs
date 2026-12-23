@@ -67,7 +67,7 @@ namespace HaulBuilder
                     return RunCore(
                         Opt,
                         Result,
-                        GuidanceProgress,
+                        GuidanceProgress == null ? null : new ForwardOnlyProgress(GuidanceProgress),
                         CancellationToken);
                 }
             }
@@ -354,17 +354,8 @@ namespace HaulBuilder
                     OptimizedPasses = RouteConsolidation.Passes;
                     Result.HaulRouteConsolidation = RouteConsolidation;
                 }
-                // Bulk stages are done. A cell sitting on a run's line joins that
-                // run before the short trips are packed into their own loads.
-                Double LaneM = Opt.BladeWidthMm / Constants.MILLIMETERS_PER_METER;
-                IReadOnlyList<HaulDeferredWork> LooseBeforePack =
-                    Ledger.BuildDeferredWork(OptimizedPasses, "OPTIMIZER_UNASSIGNED");
-                Boolean DidExtend = BulkRunExtender.Extend(
-                    Grid,
-                    OptimizedPasses,
-                    LooseBeforePack,
-                    ScraperBcy,
-                    LaneM);
+                // A loose cell is ground the drawn lanes missed. Adding it to a lane that
+                // only passes beside it would pay for soil the blade never touches.
                 // Short flow, thin-cut, and cluster trips are one pool, packed out to a carry load.
                 Int32 PassCountBeforePack = OptimizedPasses.Count;
                 Double ReachM = SmallLoadRules.ReachMetres(
@@ -389,8 +380,7 @@ namespace HaulBuilder
                 if ((PairRefinement != null)
                     || (EdgeCompletion != null)
                     || (RouteConsolidation != null)
-                    || DidPack
-                    || DidExtend)
+                    || DidPack)
                 {
                     IReadOnlyList<HaulDeferredWork> Deferred =
                         PreserveExistingDeferredReasons(
@@ -548,6 +538,11 @@ namespace HaulBuilder
                         OrderByDistance: Opt.Optimization.OptimizeRouteOrderByDistance);
                 }
             }
+            Route = DigOrder.Apply(
+                Route,
+                PassResult.Passes,
+                Grid.MaxDepthMm / Constants.MILLIMETERS_PER_METER,
+                Obstacles);
             Result.Messages.Add(Opt.Optimization.OptimizeRouteOrderByDistance
                 ? "Route order scored by distance (empty hop plus turn arc)."
                 : "Route order scored by transition time.");
@@ -792,6 +787,37 @@ namespace HaulBuilder
             // CloseBowls has already shaved or extended the published cells.
             // Checking before that reported hauls the published plan had already balanced.
             PublishCycleCheck(Result, GuidedRouteNumber);
+        }
+
+        /// <summary>
+        /// Keeps progress moving forward across a whole run. Guidance is built again after a
+        /// haul is handed to finishing, and that second build starts from zero.
+        /// </summary>
+        private sealed class ForwardOnlyProgress : IProgress<GuidanceBuildProgress>
+        {
+            private readonly IProgress<GuidanceBuildProgress> Target;
+            private readonly Object Gate = new Object();
+            private Double LastPercent;
+
+            /// <summary>Wraps the caller's progress sink.</summary>
+            /// <param name="Target">Underlying progress sink.</param>
+            public ForwardOnlyProgress(IProgress<GuidanceBuildProgress> Target)
+            {
+                this.Target = Target;
+            }
+
+            /// <summary>Passes a snapshot on unless it is behind the last one.</summary>
+            /// <param name="Value">Progress snapshot.</param>
+            public void Report(GuidanceBuildProgress Value)
+            {
+                lock (Gate)
+                {
+                    if (Value.PercentComplete < LastPercent) return;
+                    LastPercent = Value.PercentComplete;
+                    // Inside the lock, or two threads can hand their snapshots on in the wrong order.
+                    Target.Report(Value);
+                }
+            }
         }
 
         /// <summary>Ensures guidance progress percentages never move backward.</summary>
@@ -1753,6 +1779,7 @@ namespace HaulBuilder
             }
         }
 
+
         /// <summary>
         /// Checks every published haul is one balanced cycle.
         /// Tests throw. A reference run keeps the plan and lists the hauls.
@@ -2472,6 +2499,8 @@ namespace HaulBuilder
             To.FillHeadingDeg = From.FillHeadingDeg;
             To.Stage = From.Stage;
             To.RibbonOrder = From.RibbonOrder;
+            WalkPath.Carry(From.CutCells, To.CutCells);
+            WalkPath.Carry(From.FillCells, To.FillCells);
             // The rebuilt trip kept the same cut cells, so the piece boundaries still apply.
             if ((From.CutPieceEnds != null)
                 && (From.CutPieceEnds.Count > 0)
