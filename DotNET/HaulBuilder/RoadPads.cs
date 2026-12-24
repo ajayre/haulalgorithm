@@ -43,6 +43,15 @@ namespace HaulBuilder
     /// </summary>
     internal sealed class RoadPads
     {
+        /// <summary>Lanes added along each side of a road, so no field is missed beside an angled one.</summary>
+        private const Int32 SHOULDER_LANES = 2;
+
+        /// <summary>Lanes run past a well at this many evenly spaced angles, on both sides of it.</summary>
+        private const Int32 WELL_ANGLES = 4;
+
+        /// <summary>The nearest lane stays this much further from a well than it has to.</summary>
+        private const Double WELL_SLACK_M = 0.35;
+
         /// <summary>Surface number of ground the machine cannot reach beside a well.</summary>
         public const Int32 HAND = -1;
 
@@ -138,7 +147,7 @@ namespace HaulBuilder
                     (Ay + By) * Constants.HALF_SCALE,
                     Math.Atan2(By - Ay, Bx - Ax),
                     (Length * Constants.HALF_SCALE) + Half,
-                    Lanes));
+                    Lanes + (2 * SHOULDER_LANES)));
             }
         }
 
@@ -160,6 +169,9 @@ namespace HaulBuilder
             Double Y = Pad.Y - Ground.OriginY;
             Int32 Surface = Surfaces.Count + 1;
             Double Hand = 0.0;
+
+            // The inside edge of the blade when the machine passes as close to the well as it may.
+            Double Nearest = Casing + Machine.HalfWidth + WELL_SLACK_M - (Machine.Blade * Constants.HALF_SCALE);
             for (Int32 I = 0; I < Ground.Count; I += 1)
             {
                 Double Distance = Geometry.Distance(X, Y, Ground.X[I], Ground.Y[I]);
@@ -171,8 +183,7 @@ namespace HaulBuilder
                 Raise[I] = Flat;
                 Ground.Surface[I] = Surface;
 
-                // The blade cannot reach ground its own half width inside the casing's clear ring.
-                if (Distance < Math.Max(0.0, Casing + Machine.HalfWidth - (Machine.Blade * Constants.HALF_SCALE)))
+                if (Distance < Nearest)
                 {
                     Ground.Surface[I] = HAND;
                     Hand += Math.Max(0.0, Flat - Ground.Delta[I]) * Ground.YardsPerMetre * Machine.Shrink;
@@ -190,12 +201,19 @@ namespace HaulBuilder
             Wells.Add((X, Y, Casing + Machine.HalfWidth));
             Double Heading = NearestRoadHeading(Ground, Options, Pad);
 
-            // The well stops the machine driving straight up a road onto its pad, so lanes across the pad
-            // carry on far enough past its edge to build the end of the road.
+            // Straight lanes cannot reach round a well at one angle, but several angles between them can.
+            // The well also stops the machine driving straight up a road onto its pad, so these lanes carry on
+            // far enough past the pad to build the end of the road.
             Double Reaches = Radius + (Machine.Lead * Constants.HALF_SCALE) + Machine.Radius;
-            Int32 Lanes = (Int32)Math.Ceiling(2.0 * Reaches / Machine.Blade);
-            Guides.Add(new LaneGuide(Surface, X, Y, Heading, Reaches, Lanes));
-            Guides.Add(new LaneGuide(Surface, X, Y, Heading + (Math.PI * Constants.HALF_SCALE), Reaches, Lanes));
+            Int32 Lanes = (Int32)Math.Ceiling((Reaches - Nearest) / Machine.Blade);
+            Double Middle = Nearest + (Lanes * Machine.Blade * Constants.HALF_SCALE);
+            for (Int32 A = 0; A < WELL_ANGLES; A += 1)
+            {
+                Double Angle = Heading + (A * Math.PI / WELL_ANGLES);
+                (Double Sin, Double Cos) = Math.SinCos(Angle);
+                Guides.Add(new LaneGuide(Surface, X - (Middle * Sin), Y + (Middle * Cos), Angle, Reaches, Lanes));
+                Guides.Add(new LaneGuide(Surface, X + (Middle * Sin), Y - (Middle * Cos), Angle, Reaches, Lanes));
+            }
         }
 
         /// <summary>A pad is worked in line with the road that reaches it.</summary>

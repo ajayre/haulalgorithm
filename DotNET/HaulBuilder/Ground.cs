@@ -95,12 +95,12 @@ namespace HaulBuilder
         }
 
         /// <summary>Bank yards needed to raise everything below the design by more than the tolerance.</summary>
-        public Double FillLeft(Double Tolerance, Double Shrink, Boolean RaisedOnly = false)
+        public Double FillLeft(Double Tolerance, Double Shrink)
         {
             Double Sum = 0.0;
             for (Int32 I = 0; I < Count; I += 1)
             {
-                if ((Delta[I] < -Tolerance) && (!RaisedOnly || (Surface[I] != FIELD)))
+                if (Delta[I] < -Tolerance)
                 {
                     Sum -= Delta[I];
                 }

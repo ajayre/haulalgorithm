@@ -85,7 +85,7 @@ namespace HaulBuilder
         {
             List<Haul> Hauls = new List<Haul>();
             Double Start = Math.Max(1e-6, _Ground.CutLeft(_Machine.Tolerance));
-            Boolean Raised = _Ground.FillLeft(_Machine.Tolerance, _Machine.Shrink, true) > 0.0;
+            Boolean Raised = _Ground.Surface.Any(S => S > Ground.FIELD);
             Int32 Refresh = Math.Clamp((Int32)(Start / _Machine.Bowl / 20.0), 5, 150);
             while (true)
             {
@@ -236,6 +236,10 @@ namespace HaulBuilder
             List<Run> Dig = new List<Run> { First };
             Double Score = Drive + CutScore(First);
             Double Load = First.Yards;
+
+            // While roads and pads are being finished, every load either cuts one down or builds one up.
+            Boolean Lowering = _RaisedOnly && First.Raised;
+            Boolean Raising = _RaisedOnly && !First.Raised;
             while ((Dig.Count < MOST_RUNS) && (Load < FULL * _Machine.Bowl))
             {
                 Pose Out = Exit(Dig[^1]);
@@ -243,6 +247,11 @@ namespace HaulBuilder
                 Run? Extra = null;
                 foreach (Run Cut in Cuts)
                 {
+                    if (Lowering && !Cut.Raised)
+                    {
+                        continue;
+                    }
+
                     Pose In = Entry(Cut);
                     if ((Geometry.Distance(Out.X, Out.Y, In.X, In.Y) > SECOND_CUT_REACH_M) || Dig.Any(R => Clash(R, Cut)))
                     {
@@ -283,7 +292,7 @@ namespace HaulBuilder
                 Run? Drop = null;
                 foreach (Run Fill in Fills)
                 {
-                    if (Dump.Any(R => Clash(R, Fill)))
+                    if ((Raising && !Fill.Raised) || Dump.Any(R => Clash(R, Fill)))
                     {
                         continue;
                     }
@@ -534,11 +543,6 @@ namespace HaulBuilder
             {
                 List<Run> Runs = new List<Run>();
                 Found[Lane] = Runs;
-                if (!Cutting && _RaisedOnly && (_Lanes.SurfaceOf(Lane) == Ground.FIELD))
-                {
-                    return;
-                }
-
                 Int32 First = _Lanes.First(Lane);
                 Int32 Count = _Lanes.Stations(Lane);
                 for (Int32 Direction = -1; Direction <= 1; Direction += 2)
@@ -579,7 +583,7 @@ namespace HaulBuilder
             Int32 First = _Lanes.First(Lane);
             Int32 Count = _Lanes.Stations(Lane);
             Int32 LongestGap = (Int32)(LONGEST_GAP_M / FieldLanes.STATION);
-            Run Best = new Run(Lane, From, From, Direction, 0.0, 0.0, 0.0);
+            Run Best = new Run(Lane, From, From, Direction, 0.0, 0.0, 0.0, false);
             if (!_Lanes.Lead(First + From, -Direction))
             {
                 return Best;
@@ -587,6 +591,7 @@ namespace HaulBuilder
 
             Double Total = 0.0;
             Double Real = 0.0;
+            Double Raised = 0.0;
             Double Far = 0.0;
             Double Most = 0.0;
             Int32 Gap = 0;
@@ -602,6 +607,7 @@ namespace HaulBuilder
                 Double Share = (Yards[K] > 0.0) ? Take / Yards[K] : 0.0;
                 Total += Take;
                 Real += Work[K] * Share;
+                Raised += _Lanes.Raised(K) ? Work[K] * Share : 0.0;
                 Far += Worth[K] * Share;
                 Gap = (Work[K] > 0.0) ? 0 : Gap + 1;
                 if (Gap > LongestGap)
@@ -613,7 +619,7 @@ namespace HaulBuilder
                 if ((Value > Most) && _Lanes.Lead(K, Direction))
                 {
                     Most = Value;
-                    Best = new Run(Lane, From, S, Direction, Total, Real, Far);
+                    Best = new Run(Lane, From, S, Direction, Total, Real, Far, Raised > Real * Constants.HALF_SCALE);
                 }
 
                 if (Total >= Limit - 1e-9)

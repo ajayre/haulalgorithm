@@ -10,12 +10,10 @@ namespace HaulBuilder
         /// <summary>Length of one station.</summary>
         public const Double STATION = 0.6;
 
-        /// <summary>Open-field lanes added along each side of a road, so nothing is missed beside an angled one.</summary>
-        private const Int32 SHOULDER_LANES = 2;
-
         /// <summary>
-        /// The least share of the ground under a field lane's blade that must belong to one surface.
-        /// Across the edge of a road the blade would dig into one side to reach the other.
+        /// The least share of the ground under the blade that must belong to one surface.
+        /// Across the edge of a road the blade would dig into one side to reach the other. Lanes ruled for a road or
+        /// pad may hang over its edge, where the spill becomes the side slope.
         /// </summary>
         private const Double ONE_SURFACE = 0.90;
 
@@ -34,6 +32,7 @@ namespace HaulBuilder
         private readonly Int32[][] _StationOfPoint;
         private readonly Boolean[] _Open;
         private readonly Boolean[] _FillOpen;
+        private readonly Boolean[] _Raised;
         private readonly Boolean[] _Pass;
         private readonly Boolean[] _LeadAhead;
         private readonly Boolean[] _LeadBehind;
@@ -48,9 +47,7 @@ namespace HaulBuilder
             _Sets.Add(LaneSet.OverField(Ground, Machine, Square + (Math.PI * Constants.HALF_SCALE)));
             foreach (LaneGuide Guide in Guides)
             {
-                // Pads are round, so lanes beside them would miss the edge anyway.
-                Boolean Road = Guide.HalfLength > Guide.Lanes * Machine.Blade * Constants.HALF_SCALE * 1.01;
-                _Sets.Add(LaneSet.Along(Guide, Machine, Road ? SHOULDER_LANES : 0));
+                _Sets.Add(LaneSet.Along(Guide, Machine));
             }
 
             LaneCount = _Sets.Sum(S => S.Lanes);
@@ -64,7 +61,7 @@ namespace HaulBuilder
                 for (Int32 K = 0; K < Set.Lanes; K += 1)
                 {
                     _SetOfLane[Lane] = _Sets.IndexOf(Set);
-                    _SurfaceOfLane[Lane] = ((K >= Set.Shoulder) && (K < Set.Lanes - Set.Shoulder)) ? Set.Surface : Ground.FIELD;
+                    _SurfaceOfLane[Lane] = Set.Surface;
                     _FirstStation[Lane + 1] = _FirstStation[Lane] + Set.Stations;
                     Lane += 1;
                 }
@@ -79,6 +76,7 @@ namespace HaulBuilder
             FillWork = new Double[Total];
             _Open = new Boolean[Total];
             _FillOpen = new Boolean[Total];
+            _Raised = new Boolean[Total];
             _Pass = new Boolean[Total];
             _LeadAhead = new Boolean[Total];
             _LeadBehind = new Boolean[Total];
@@ -128,6 +126,12 @@ namespace HaulBuilder
         public Double Pitch(Int32 Lane)
         {
             return _Sets[_SetOfLane[Lane]].Pitch;
+        }
+
+        /// <summary>True when a station is on a road or pad.</summary>
+        public Boolean Raised(Int32 Station)
+        {
+            return _Raised[Station];
         }
 
         /// <summary>True when the machine can drive over a station. The blade is lifted where it is not open, to cross a road.</summary>
@@ -396,11 +400,10 @@ namespace HaulBuilder
                     }
 
                     Works[K] = Most - 1;
-                    Boolean Raised = Works[K] > Ground.FIELD;
-                    _Open[K] = (Own == Ground.FIELD)
-                        ? (Works[K] != RoadPads.HAND) && (Under[(K * Kinds) + Most] >= ONE_SURFACE * All)
-                        : Raised;
-                    _FillOpen[K] = _Open[K] && (Raised == (Own != Ground.FIELD));
+                    Boolean Pure = Under[(K * Kinds) + Most] >= ONE_SURFACE * All;
+                    _Raised[K] = Works[K] > Ground.FIELD;
+                    _Open[K] = (Works[K] != RoadPads.HAND) && (Pure || (_Raised[K] && (Own != Ground.FIELD)));
+                    _FillOpen[K] = _Open[K] && (!_Raised[K] || (Own != Ground.FIELD));
                 }
             }
 
@@ -561,9 +564,6 @@ namespace HaulBuilder
 
             public Int32 Surface { get; private init; }
 
-            /// <summary>Field lanes along each side of a road.</summary>
-            public Int32 Shoulder { get; private init; }
-
             public Int32 FirstLane { get; set; }
 
             public static LaneSet OverField(Ground Ground, Machine Machine, Double Heading)
@@ -599,21 +599,19 @@ namespace HaulBuilder
                 };
             }
 
-            public static LaneSet Along(LaneGuide Guide, Machine Machine, Int32 Shoulder)
+            public static LaneSet Along(LaneGuide Guide, Machine Machine)
             {
                 (Double Uy, Double Ux) = Math.SinCos(Guide.Heading);
                 Double U = (Guide.X * Ux) + (Guide.Y * Uy);
                 Double W = (Guide.Y * Ux) - (Guide.X * Uy);
-                Int32 Lanes = Guide.Lanes + (2 * Shoulder);
                 return new LaneSet(Guide.Heading)
                 {
                     UMin = U - Guide.HalfLength - OFF_LINE_M,
-                    WMin = W - (Lanes * Machine.Blade * Constants.HALF_SCALE) - OFF_LINE_M,
+                    WMin = W - (Guide.Lanes * Machine.Blade * Constants.HALF_SCALE) - OFF_LINE_M,
                     Pitch = Machine.Blade,
-                    Lanes = Lanes,
+                    Lanes = Guide.Lanes,
                     Stations = Math.Max(1, (Int32)Math.Ceiling(2.0 * Guide.HalfLength / STATION)),
                     Surface = Guide.Surface,
-                    Shoulder = Shoulder,
                 };
             }
         }

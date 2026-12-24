@@ -8,7 +8,8 @@ namespace HaulBuilder
     /// <param name="Yards">Bank yards moved.</param>
     /// <param name="Work">The part of those yards that was outside the tolerance.</param>
     /// <param name="Worth">Carrying worth, in yard-metres.</param>
-    internal readonly record struct Run(Int32 Lane, Int32 From, Int32 To, Int32 Direction, Double Yards, Double Work, Double Worth)
+    /// <param name="Raised">True when most of the work is on a road or pad.</param>
+    internal readonly record struct Run(Int32 Lane, Int32 From, Int32 To, Int32 Direction, Double Yards, Double Work, Double Worth, Boolean Raised)
     {
         public Double Length
         {

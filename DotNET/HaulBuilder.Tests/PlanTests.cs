@@ -82,11 +82,24 @@ namespace HaulBuilder.Tests
             RaisedSurface Road = Plan.RoadsAndPads[0];
             RaisedSurface Pad = Plan.RoadsAndPads[1];
             Assert.True(Road.FillLeftBcy < 0.12 * Road.FillBcy, Plan.Summary());
-            Assert.True(Pad.FillLeftBcy < 0.25 * Pad.FillBcy, Plan.Summary());
+            Assert.True(Pad.FillLeftBcy < 0.08 * Pad.FillBcy, Plan.Summary());
+            Assert.True(Pad.FinishedShare > 0.75, Plan.Summary());
 
             // Nothing drives over the well.
             Double Clear = (10.0 + 7.0) * 0.3048;
             Assert.All(Plan.Route, P => Assert.True(Math.Sqrt(((P.X - X) * (P.X - X)) + ((P.Y - Y) * (P.Y - Y))) > Clear - 1.0));
+        }
+
+        [Fact]
+        public void A_pad_on_high_ground_is_cut_down()
+        {
+            HaulBuilderOptions Options = new HaulBuilderOptions();
+            Options.WellPads.Add(new WellPad(TestFields.EAST + 40.0, TestFields.NORTH + 80.0));
+            HaulBuilderResult Plan = new HaulBuilderEngine().Run(Options, TestFields.Slope(Depth: 0.70));
+            TestFields.AssertDrivable(Plan);
+            SurfacePoint[] Pad = Plan.Surface.Where(P => P.Surface == 1).ToArray();
+            Assert.True(Pad.Average(P => P.StartM) > 0.02, "The pad was meant to start high.");
+            Assert.True(Pad.Count(P => P.EndM > 0.0101) < 0.15 * Pad.Length, Plan.Summary());
         }
 
         [Fact]
