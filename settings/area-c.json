@@ -1,35 +1,4 @@
 {
-  "field": "area-c",
-  "source": "Designer trace C:\\Users\\andy\\AppData\\Local\\Temp\\haulbuilder\\haulbuilder-bee95695d39e4f7495a914c388561637.txt (Shop Test Area C, written 2026-11-30 20:39:32 UTC). Same equipment, diesel, and depth as The Shop 2. Allow leave field is yes on this field. An earlier Area C trace (haulbuilder-1527f41ffcac405a82e4e1e62c45b2ca.txt, five minutes before) turned route consolidation, banding, and distance ordering off; that run is not the reference. DrivabilityCheck.ThrowOnViolation is not in the trace: Designer never sets it, so it stays false.",
-  "allowLeaveField": true,
-  "includeGuidanceCsv": false,
-  "maxDepthMm": 60.999878,
-  "toleranceMm": 9.99998,
-  "diesel": {
-    "maxFuelGalPerHour": 12.5,
-    "maxDrawbarHp": 176.35,
-    "pricePerGallon": 4.82
-  },
-  "ignoredAtHead": [
-    {
-      "option": "GradeToleranceMm",
-      "traceValue": "25 mm",
-      "reason": "The library has the option. This reference file leaves it at 0. The band-on run passes 25 mm on the command line. The Designer trace value is not applied by this file."
-    },
-    {
-      "option": "MinTripLoadPct publish floor",
-      "traceValue": "15%",
-      "reason": "The library now has HaulBuilderOptions.MinTripLoadPct, default 0. This file does not set it, so the publish floor stays off and the baseline fingerprint is unchanged. The 15% in the Designer trace is not applied. Optimization.PackingMinLoadPct remains the 0.15 top-up threshold."
-    },
-    {
-      "option": "MaxBladeUpTransitM",
-      "traceValue": "30 m",
-      "reason": "The library now has MaxBladeUpTransitM, default 0. This file does not set it, so the cap stays off and the baseline fingerprint is unchanged. The 30 m in the Designer trace is not applied."
-    },
-    {
-      "option": "FlowLoading",
-      "traceValue": "Ribbon",
-      "reason": "No property at HEAD. The ribbon search is already the only haul search."
-    }
-  ]
+  "note": "Shop Test Area C, kept inside its own edges.",
+  "leaveFieldFt": 0
 }

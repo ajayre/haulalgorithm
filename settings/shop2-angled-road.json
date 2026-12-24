@@ -1,0 +1,5 @@
+{
+  "note": "The Shop 2 with a road at an odd angle from the east edge to a pad in the middle. The machine never leaves the field.",
+  "roads": [ { "bedWidthM": 4.2672, "heightM": 0.3048, "sideSlope": 3, "latLon": [[36.4484, -90.72150], [36.4476, -90.72360]] } ],
+  "pads": [ { "lat": 36.4476, "lon": -90.72360, "padDiameterM": 27.432 } ]
+}

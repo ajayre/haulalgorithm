@@ -1,632 +1,185 @@
 namespace HaulBuilder
 {
     /// <summary>
-    /// User-facing inputs for the production haul planner. Flow-ribbon haul
-    /// selection and production guidance are always used unless
-    /// <see cref="SkipGuidance"/> requests a fast plan-only preview. This type
-    /// does not expose the retired greedy allocation mode. Dubins path rules
-    /// are fixed. <see cref="AllowLeaveField"/> is the leave-field choice.
+    /// Everything the planner needs to know about the job, the field, the machine and the fuel.
+    /// There are no search or tuning settings.
     /// </summary>
     public sealed class HaulBuilderOptions
     {
-        /// <summary>Initializes production options with measured defaults.</summary>
-        public HaulBuilderOptions()
+        // ---- The job ----
+
+        /// <summary>Gets or sets the AGD survey and design file.</summary>
+        public String AgdPath { get; set; } = String.Empty;
+
+        /// <summary>Gets or sets the vertical accuracy of the RTK. Ground closer to the design than this is finished.</summary>
+        public Double ToleranceMm { get; set; } = 10.0;
+
+        /// <summary>Gets or sets the yards per acre still to cut at which an operator stops hauling.</summary>
+        public Double StopBcyPerAcre { get; set; } = 20.0;
+
+        /// <summary>
+        /// Gets or sets the smallest load worth sending the operator for, as a percentage of a full bowl.
+        /// Hauling ends when only smaller loads are left, even above the stop point.
+        /// </summary>
+        public Double SmallestLoadPct { get; set; } = 25.0;
+
+        /// <summary>
+        /// Gets or sets how far the machine may drive past the edge of the field, in feet.
+        /// Zero keeps it inside, for fields edged with trees or ditches.
+        /// </summary>
+        public Double LeaveFieldFt { get; set; }
+
+        /// <summary>Gets areas the machine must never enter. Each is a ring in project metres.</summary>
+        public List<List<(Double X, Double Y)>> KeepOut { get; } = new List<List<(Double X, Double Y)>>();
+
+        /// <summary>Gets the roads to build.</summary>
+        public List<RoadCentreline> Roads { get; } = new List<RoadCentreline>();
+
+        /// <summary>Gets the well pads to build.</summary>
+        public List<WellPad> WellPads { get; } = new List<WellPad>();
+
+        // ---- The machine ----
+
+        /// <summary>Gets or sets the bowl capacity in loose cubic yards.</summary>
+        public Double ScraperCapacityLcy { get; set; } = 20.0;
+
+        /// <summary>Gets or sets loose yards per bank yard.</summary>
+        public Double SwellFactor { get; set; } = 1.3;
+
+        /// <summary>Gets or sets the bank yards of cut needed for one yard of finished fill.</summary>
+        public Double CutFillRatio { get; set; } = 1.2;
+
+        /// <summary>Gets or sets the deepest cut or lift in one pass.</summary>
+        public Double MaxDepthMm { get; set; } = 61.0;
+
+        /// <summary>Gets or sets the blade width.</summary>
+        public Double BladeWidthMm { get; set; } = 2590.8;
+
+        /// <summary>Gets or sets the tractor and scraper length. The machine drives this far straight into and out of every cut and dump.</summary>
+        public Double EquipmentLengthFt { get; set; } = 43.0;
+
+        /// <summary>Gets or sets the machine width, used to stay clear of wells and keep-out areas.</summary>
+        public Double EquipmentWidthFt { get; set; } = 14.0;
+
+        /// <summary>Gets or sets the smallest circle the machine can drive.</summary>
+        public Double MinimumTurningDiameterFt { get; set; } = 45.0;
+
+        /// <summary>Gets or sets the speed while cutting.</summary>
+        public Double CutSpeedMph { get; set; } = 4.0;
+
+        /// <summary>Gets or sets the loaded travel speed.</summary>
+        public Double LoadedTravelSpeedMph { get; set; } = 10.0;
+
+        /// <summary>Gets or sets the speed while dumping.</summary>
+        public Double FillSpeedMph { get; set; } = 5.0;
+
+        /// <summary>Gets or sets the speed while grading back over a dump.</summary>
+        public Double GradeSpeedMph { get; set; } = 8.0;
+
+        /// <summary>Gets or sets the empty travel speed.</summary>
+        public Double UnloadedTravelSpeedMph { get; set; } = 13.0;
+
+        /// <summary>Gets or sets the speed while turning.</summary>
+        public Double TurnSpeedMph { get; set; } = 4.0;
+
+        /// <summary>Gets or sets the share of the working day spent hauling. Scheduled hours are driving hours divided by this.</summary>
+        public Double FieldEfficiency { get; set; } = 0.8;
+
+        // ---- The fuel ----
+
+        /// <summary>Gets or sets the fuel burned in an hour at full load.</summary>
+        public Double MaxFuelGalPerHour { get; set; } = 12.5;
+
+        /// <summary>Gets or sets the diesel price in dollars.</summary>
+        public Double DieselPricePerGallon { get; set; } = 4.82;
+
+        /// <summary>Gets or sets the engine load while cutting, from 0 to 1.</summary>
+        public Double CutEngineLoad { get; set; } = 1.0;
+
+        /// <summary>Gets or sets the engine load while hauling loaded.</summary>
+        public Double HaulEngineLoad { get; set; } = 0.60;
+
+        /// <summary>Gets or sets the engine load while dumping.</summary>
+        public Double FillEngineLoad { get; set; } = 0.55;
+
+        /// <summary>Gets or sets the engine load while grading.</summary>
+        public Double GradeEngineLoad { get; set; } = 0.60;
+
+        /// <summary>Gets or sets the engine load while driving empty.</summary>
+        public Double ReturnEngineLoad { get; set; } = 0.35;
+
+        // ---- Road and pad shape. A road or pad may override these. ----
+
+        /// <summary>Gets or sets the narrowest finished roadbed.</summary>
+        public Double RoadMinRoadbedFt { get; set; } = 14.0;
+
+        /// <summary>Gets or sets the fewest blade widths in a road.</summary>
+        public Int32 RoadMinLanes { get; set; } = 2;
+
+        /// <summary>Gets or sets the shoulder height above the field.</summary>
+        public Double RoadHeightFt { get; set; } = 1.0;
+
+        /// <summary>Gets or sets the road side slope, run over rise.</summary>
+        public Double RoadSideSlope { get; set; } = 3.0;
+
+        /// <summary>Gets or sets the crown slope.</summary>
+        public Double RoadCrossSlopePct { get; set; } = 2.0;
+
+        /// <summary>Gets or sets the turning radius a pad must hold.</summary>
+        public Double PadDesignTurnRadiusFt { get; set; } = 42.0;
+
+        /// <summary>Gets or sets the pad clearance outside that radius.</summary>
+        public Double PadClearanceFt { get; set; } = 3.0;
+
+        /// <summary>Gets or sets the distance the machine keeps from the well casing.</summary>
+        public Double PadExclusionRadiusFt { get; set; } = 10.0;
+
+        /// <summary>Gets or sets the pad slope away from the well.</summary>
+        public Double PadSlopeAwayPct { get; set; } = 1.5;
+
+        /// <summary>Gets or sets the pad side slope, run over rise.</summary>
+        public Double PadSideSlope { get; set; } = 3.0;
+
+        /// <summary>Throws when a value cannot describe a real machine or job.</summary>
+        internal void Validate()
         {
-            AgdPath = String.Empty;
-            GridSizeFt = Constants.DEFAULT_GRID_SIZE_FT;
-            ToleranceMm = Constants.DEFAULT_TOLERANCE_MM;
-            ScraperCapacityLcy = Constants.DEFAULT_SCRAPER_CAPACITY_LCY;
-            SwellFactor = Constants.DEFAULT_SWELL_FACTOR;
-            CutFillRatio = Constants.DEFAULT_COMPACTION;
-            MaxDepthMm = Constants.DEFAULT_MAX_DEPTH_MM;
-            BladeWidthMm = Constants.DEFAULT_BLADE_WIDTH_MM;
-            FieldEfficiency = Constants.DEFAULT_FIELD_EFFICIENCY;
-            CutSpeedMph = Constants.DEFAULT_CUT_SPEED_MPH;
-            LoadedTravelSpeedMph = Constants.DEFAULT_LOADED_TRAVEL_SPEED_MPH;
-            FillSpeedMph = Constants.DEFAULT_FILL_SPEED_MPH;
-            UnloadedTravelSpeedMph = Constants.DEFAULT_UNLOADED_TRAVEL_SPEED_MPH;
-            AccelerationTimeS = Constants.DEFAULT_ACCELERATION_TIME_S;
-            DecelerationTimeS = Constants.DEFAULT_DECELERATION_TIME_S;
-            TurnSpeedMph = Constants.DEFAULT_TURN_SPEED_MPH;
-            GradeSpeedMph = Constants.DEFAULT_GRADE_SPEED_MPH;
-            MinimumTurningDiameterFt = Constants.DEFAULT_TURNING_CIRCLE_FT;
-            EquipmentLengthFt = Constants.DEFAULT_EQUIPMENT_LENGTH_FT;
-            AnimationMode = "cutfill";
-            PivotCenter = null;
-            PivotWheelbaseFt = Constants.DEFAULT_PIVOT_WHEELBASE_FT;
-            PivotClearanceFt = Constants.DEFAULT_PIVOT_CLEARANCE_FT;
-            PivotMoveCost = 25.0;
-            PivotMode = "cutfill";
-            PivotPixelsPerCell = 6;
-            PivotAnimationStride = 15;
-            EquipmentWidthFt = 14.0;
-            Optimization = new HaulOptimizationOptions();
-            Ponding = new PondingOptions();
-            Diesel = new DieselOptions();
-            ExcludePolygonSpecs = new List<String>();
-            RoadNrcsMinRoadbedFt = 14.0;
-            RoadMinLanes = 2;
-            RoadHeightFt = 1.0;
-            RoadSideSlope = 3.0;
-            RoadCrossSlopePct = 2.0;
-            RoadMaxGradePct = 8.0;
-            PadDesignTurnRadiusFt = 42.0;
-            PadClearanceFt = 3.0;
-            PadExclusionRadiusFt = 10.0;
-            PadSlopeAwayPct = 1.5;
-            PadSideSlope = 3.0;
-            BladeShapingHoursPerFt = 0.0;
-            BladeShapingHoursPerPad = 0.0;
-            RoadMinTripLoadPct = 0.15;
-            RoadBladeMoveMaxFt = 100.0;
-            ReserveMaxDepthFt = 0.2;
-            Roads = new List<RoadCentreline>();
-            WellPads = new List<WellPad>();
-            DebugTracePath = String.Empty;
-            // Existing callers keep the guidance CSV. An unset work length is half the equipment.
-            IncludeGuidanceCsv = true;
+            Positive(ToleranceMm, nameof(ToleranceMm));
+            Positive(ScraperCapacityLcy, nameof(ScraperCapacityLcy));
+            Positive(SwellFactor, nameof(SwellFactor));
+            Positive(CutFillRatio, nameof(CutFillRatio));
+            Positive(MaxDepthMm, nameof(MaxDepthMm));
+            Positive(BladeWidthMm, nameof(BladeWidthMm));
+            Positive(EquipmentLengthFt, nameof(EquipmentLengthFt));
+            Positive(EquipmentWidthFt, nameof(EquipmentWidthFt));
+            Positive(MinimumTurningDiameterFt, nameof(MinimumTurningDiameterFt));
+            Positive(CutSpeedMph, nameof(CutSpeedMph));
+            Positive(LoadedTravelSpeedMph, nameof(LoadedTravelSpeedMph));
+            Positive(FillSpeedMph, nameof(FillSpeedMph));
+            Positive(GradeSpeedMph, nameof(GradeSpeedMph));
+            Positive(UnloadedTravelSpeedMph, nameof(UnloadedTravelSpeedMph));
+            Positive(TurnSpeedMph, nameof(TurnSpeedMph));
+            Positive(FieldEfficiency, nameof(FieldEfficiency));
+            Positive(MaxFuelGalPerHour, nameof(MaxFuelGalPerHour));
+            Positive(DieselPricePerGallon, nameof(DieselPricePerGallon));
+            NotNegative(StopBcyPerAcre, nameof(StopBcyPerAcre));
+            NotNegative(LeaveFieldFt, nameof(LeaveFieldFt));
+            NotNegative(SmallestLoadPct, nameof(SmallestLoadPct));
         }
 
-        /// <summary>Gets or sets the required AGD input file path.</summary>
-        public String AgdPath { get; set; }
-
-        /// <summary>Gets or sets grid spacing in feet.</summary>
-        public Double GridSizeFt { get; set; }
-
-        /// <summary>Gets or sets finishing tolerance in millimetres.</summary>
-        public Double ToleranceMm { get; set; }
-
-        /// <summary>
-        /// Options the caller assigned. The profile does not replace these.
-        /// The constructor leaves this empty, so a new options object is all profile.
-        /// </summary>
-        private ProfileOptionMarks _ExplicitProfileOptions;
-
-        /// <summary>
-        /// Gets or sets the preset that fills profile options the caller did not assign.
-        /// <see cref="PlanProfile.Finish"/> is the default and matches today's plan.
-        /// </summary>
-        public PlanProfile PlanProfile { get; set; }
-
-        /// <summary>
-        /// Gets or sets the grade band in millimetres.
-        /// Zero is off: a cell is scraper work under the existing <see cref="ToleranceMm"/>.
-        /// Above zero, a cell is done when its remaining cut or fill is within this band.
-        /// Road cells keep <see cref="ToleranceMm"/> either way.
-        /// Assigning this, including zero, keeps the profile from replacing it.
-        /// </summary>
-        public Double GradeToleranceMm
+        private static void Positive(Double Value, String Name)
         {
-            get
+            if (!(Value > 0.0) || Double.IsInfinity(Value))
             {
-                return _GradeToleranceMm;
-            }
-
-            set
-            {
-                _GradeToleranceMm = value;
-                _ExplicitProfileOptions |= ProfileOptionMarks.GradeToleranceMm;
-            }
-        }
-
-        /// <summary>Grade band assigned by the caller, or the profile when the caller did not assign it.</summary>
-        private Double _GradeToleranceMm;
-
-        /// <summary>
-        /// Gets or sets the publish floor, as a fraction of the bowl.
-        /// Zero is off: every haul is published, including the existing top-up packing.
-        /// Above zero, a haul whose load is below this share is not published and its cells stay on the grid.
-        /// This is not <see cref="HaulOptimizationOptions.MinTripLoadPct"/>, which only decides when a short trip is topped up.
-        /// Assigning this, including zero, keeps the profile from replacing it.
-        /// </summary>
-        public Double MinTripLoadPct
-        {
-            get
-            {
-                return _MinTripLoadPct;
-            }
-
-            set
-            {
-                _MinTripLoadPct = value;
-                _ExplicitProfileOptions |= ProfileOptionMarks.MinTripLoadPct;
-            }
-        }
-
-        /// <summary>Publish floor assigned by the caller, or the profile when the caller did not assign it.</summary>
-        private Double _MinTripLoadPct;
-
-        /// <summary>
-        /// Gets or sets whether leftover scraper-depth cells are packed into hauls after the floor.
-        /// Off leaves that soil as residue. On publishes a haul only when it meets <see cref="MinTripLoadPct"/>.
-        /// Assigning this keeps the profile from replacing it.
-        /// </summary>
-        public Boolean ResidueSweep
-        {
-            get
-            {
-                return _ResidueSweep;
-            }
-
-            set
-            {
-                _ResidueSweep = value;
-                _ExplicitProfileOptions |= ProfileOptionMarks.ResidueSweep;
-            }
-        }
-
-        /// <summary>Residue sweep assigned by the caller, or the profile when the caller did not assign it.</summary>
-        private Boolean _ResidueSweep;
-
-        /// <summary>
-        /// Gets or sets the most blade-up, in metres, a haul may drive between detached cut pieces while the bowl is growing.
-        /// Zero is off: every piece that today's search would add is still added. A haul is never split after it is built.
-        /// Assigning this, including zero, keeps the profile from replacing it.
-        /// </summary>
-        public Double MaxBladeUpTransitM
-        {
-            get
-            {
-                return _MaxBladeUpTransitM;
-            }
-
-            set
-            {
-                _MaxBladeUpTransitM = value;
-                _ExplicitProfileOptions |= ProfileOptionMarks.MaxBladeUpTransitM;
-            }
-        }
-
-        /// <summary>Blade-up cap assigned by the caller, or the profile when the caller did not assign it.</summary>
-        private Double _MaxBladeUpTransitM;
-
-        /// <summary>
-        /// Gets or sets the straight driven on the run's line before the blade drops, in feet.
-        /// Null means <see cref="EquipmentLengthFt"/>. The shortest accepted value is 3.28 ft (1 m).
-        /// Cut, fill, and grade runs use this. Assigning this, including a later null, keeps the profile from replacing it.
-        /// </summary>
-        public Double? EntryLineupFt
-        {
-            get
-            {
-                return _EntryLineupFt;
-            }
-
-            set
-            {
-                _EntryLineupFt = value;
-                _ExplicitProfileOptions |= ProfileOptionMarks.EntryLineupFt;
+                throw new ArgumentOutOfRangeException(Name, Value, "Must be above zero.");
             }
         }
 
-        /// <summary>Entry length assigned by the caller, or stored by the profile without that mark.</summary>
-        private Double? _EntryLineupFt;
-
-        /// <summary>
-        /// Gets or sets the straight driven after the blade lifts, before the turn, in feet.
-        /// Null means <see cref="EquipmentLengthFt"/>. Zero draws no exit straight. A negative value is rejected.
-        /// Assigning this, including a later null, keeps the profile from replacing it.
-        /// </summary>
-        public Double? ExitStraightFt
+        private static void NotNegative(Double Value, String Name)
         {
-            get
+            if (!(Value >= 0.0) || Double.IsInfinity(Value))
             {
-                return _ExitStraightFt;
-            }
-
-            set
-            {
-                _ExitStraightFt = value;
-                _ExplicitProfileOptions |= ProfileOptionMarks.ExitStraightFt;
+                throw new ArgumentOutOfRangeException(Name, Value, "Must be zero or more.");
             }
         }
-
-        /// <summary>Exit length assigned by the caller, or stored by the profile without that mark.</summary>
-        private Double? _ExitStraightFt;
-
-        /// <summary>
-        /// Gets or sets whether equipment may leave the field.
-        /// False keeps an in-field path whenever one exists, and pulls a run
-        /// inward until its turn fits. True keeps the shorter path, including
-        /// one that leaves, and does not shorten a run to stay inside.
-        /// Assigning this keeps an Intermediate profile from replacing it.
-        /// </summary>
-        public Boolean AllowLeaveField
-        {
-            get
-            {
-                return _AllowLeaveField;
-            }
-
-            set
-            {
-                _AllowLeaveField = value;
-                _AllowLeaveFieldWasSet = true;
-            }
-        }
-
-        /// <summary>Leave-field permission assigned by the caller, or the profile when the caller did not assign it.</summary>
-        private Boolean _AllowLeaveField;
-
-        /// <summary>True after the caller assigns <see cref="AllowLeaveField"/>.</summary>
-        private Boolean _AllowLeaveFieldWasSet;
-
-        /// <summary>
-        /// True when the caller assigned <see cref="AllowLeaveField"/>.
-        /// An Intermediate profile turns leaving on only when this is false.
-        /// </summary>
-        internal Boolean AllowLeaveFieldWasSet
-        {
-            get
-            {
-                return _AllowLeaveFieldWasSet;
-            }
-        }
-
-        /// <summary>
-        /// Copies whether the caller assigned leave-field permission.
-        /// The clone's setter marks the copied value as assigned. This puts the caller's mark back.
-        /// </summary>
-        /// <param name="Source">Options the caller built.</param>
-        internal void CopyAllowLeaveSelectionFrom
-            (
-            HaulBuilderOptions Source
-            )
-        {
-            _AllowLeaveFieldWasSet = Source._AllowLeaveFieldWasSet;
-        }
-
-        /// <summary>
-        /// Stores the profile's entry length without marking it as the caller's choice.
-        /// </summary>
-        /// <param name="Feet">Entry straight in feet. One metre for Intermediate.</param>
-        internal void SetEntryLineupFromProfile
-            (
-            Double Feet
-            )
-        {
-            _EntryLineupFt = Feet;
-        }
-
-        /// <summary>
-        /// Stores the profile's exit length without marking it as the caller's choice.
-        /// </summary>
-        /// <param name="Feet">Exit straight in feet. Zero for Intermediate.</param>
-        internal void SetExitStraightFromProfile
-            (
-            Double Feet
-            )
-        {
-            _ExitStraightFt = Feet;
-        }
-
-        /// <summary>
-        /// Where the profile options came from after the preset was applied.
-        /// Null until <see cref="PlanProfilePresets.Apply"/> runs. The planner does not read it.
-        /// </summary>
-        internal ProfileSources? ProfileSources { get; set; }
-
-        /// <summary>
-        /// True when the caller assigned this profile option.
-        /// </summary>
-        /// <param name="Mark">One profile option.</param>
-        /// <returns>True when that property was assigned.</returns>
-        internal Boolean ProfileOptionWasSet
-            (
-            ProfileOptionMarks Mark
-            )
-        {
-            return (_ExplicitProfileOptions & Mark) == Mark;
-        }
-
-        /// <summary>
-        /// Copies which profile options the caller assigned.
-        /// The clone's setters mark every copied value as assigned. This puts the caller's marks back.
-        /// </summary>
-        /// <param name="Source">Options the caller built.</param>
-        internal void CopyExplicitProfileOptionsFrom
-            (
-            HaulBuilderOptions Source
-            )
-        {
-            _ExplicitProfileOptions = Source._ExplicitProfileOptions;
-        }
-
-        /// <summary>Gets or sets scraper capacity in loose cubic yards.</summary>
-        public Double ScraperCapacityLcy { get; set; }
-
-        /// <summary>Gets or sets the LCY/BCY swell factor.</summary>
-        public Double SwellFactor { get; set; }
-
-        /// <summary>Gets or sets bank cut required per bank fill.</summary>
-        public Double CutFillRatio { get; set; }
-
-        /// <summary>Gets or sets maximum cut or fill depth per cycle in millimetres.</summary>
-        public Double MaxDepthMm { get; set; }
-
-        /// <summary>Gets or sets blade width in millimetres.</summary>
-        public Double BladeWidthMm { get; set; }
-
-        /// <summary>Gets or sets operational availability in [0, 1].</summary>
-        public Double FieldEfficiency { get; set; }
-
-        /// <summary>Gets or sets cut speed in miles per hour.</summary>
-        public Double CutSpeedMph { get; set; }
-
-        /// <summary>Gets or sets loaded travel speed in miles per hour.</summary>
-        public Double LoadedTravelSpeedMph { get; set; }
-
-        /// <summary>Gets or sets fill speed in miles per hour.</summary>
-        public Double FillSpeedMph { get; set; }
-
-        /// <summary>Gets or sets unloaded travel speed in miles per hour.</summary>
-        public Double UnloadedTravelSpeedMph { get; set; }
-
-        /// <summary>Gets or sets acceleration time in seconds.</summary>
-        public Double AccelerationTimeS { get; set; }
-
-        /// <summary>Gets or sets deceleration time in seconds.</summary>
-        public Double DecelerationTimeS { get; set; }
-
-        /// <summary>Gets or sets whether cut/fill pair CSV text is included.</summary>
-        public Boolean IncludeCutFillPairCsv { get; set; }
-
-        /// <summary>Gets or sets whether a cut/fill pair PNG is included.</summary>
-        public Boolean IncludeCutFillPairPng { get; set; }
-
-        /// <summary>Gets or sets whether a full guidance PNG is included.</summary>
-        public Boolean IncludeGuidancePng { get; set; }
-
-        /// <summary>
-        /// Gets or sets whether the <c>guidance</c> entry of
-        /// <see cref="HaulBuilderResult.CsvTextByName"/> is built.
-        /// Waypoints in <see cref="HaulBuilderResult.GuidancePoints"/> are unchanged.
-        /// </summary>
-        public Boolean IncludeGuidanceCsv { get; set; }
-
-        /// <summary>
-        /// Gets or sets turn speed in miles per hour for route order, the
-        /// production guidance planner, and Dubins arcs.
-        /// </summary>
-        public Double TurnSpeedMph { get; set; }
-
-        /// <summary>
-        /// Gets or sets grade-return speed in miles per hour for the production
-        /// guidance planner. A Dubins grade lane uses <see cref="FillSpeedMph"/>.
-        /// </summary>
-        public Double GradeSpeedMph { get; set; }
-
-        /// <summary>Gets or sets minimum tractor turning diameter in feet.</summary>
-        public Double MinimumTurningDiameterFt { get; set; }
-
-        /// <summary>Gets or sets tractor and scraper overall length in feet.</summary>
-        public Double EquipmentLengthFt { get; set; }
-
-        /// <summary>
-        /// Gets or sets the minimum blade-down cut/fill run length in feet.
-        /// Null, the default, is half of <see cref="EquipmentLengthFt"/>.
-        /// Zero keeps every coverage run, however short.
-        /// A positive value is that length. Shorter runs are omitted from automatic guidance and deferred.
-        /// </summary>
-        public Double? MinimumWorkLengthFt { get; set; }
-
-        /// <summary>
-        /// Resolves the effective minimum blade-down work length in feet.
-        /// </summary>
-        /// <returns>The configured length, zero when the rule is off, or half the equipment length when unset.</returns>
-        public Double ResolveMinimumWorkLengthFt
-            (
-            )
-        {
-            if (!MinimumWorkLengthFt.HasValue)
-            {
-                // The old switch was on and the length was zero, which meant half the equipment.
-                return EquipmentLengthFt * Constants.HALF_SCALE;
-            }
-
-            if (MinimumWorkLengthFt.Value <= 0.0)
-            {
-                // Zero is the value the coverage planner treats as "keep every run".
-                return 0.0;
-            }
-
-            return MinimumWorkLengthFt.Value;
-        }
-
-        /// <summary>
-        /// Makes an independent copy of every option, option group, and list.
-        /// </summary>
-        /// <returns>A new options object with equal values and no shared lists.</returns>
-        public HaulBuilderOptions Clone
-            (
-            )
-        {
-            // One copy routine for the engine and for callers, so a new option
-            // cannot be copied by one and forgotten by the other.
-            return HaulBuilderEngine.CloneOptions(this);
-        }
-
-        /// <summary>
-        /// Resolves the effective minimum blade-down work length in metres.
-        /// </summary>
-        /// <returns>Minimum work length used by coverage planning.</returns>
-        public Double ResolveMinimumWorkLengthM
-            (
-            )
-        {
-            return ResolveMinimumWorkLengthFt() * Constants.FEET_TO_METERS;
-        }
-
-        /// <summary>Gets or sets whether leveling animation GIF bytes are included.</summary>
-        public Boolean IncludeAnimationGif { get; set; }
-
-        /// <summary>Gets or sets whether leveling animation frame PNGs are included.</summary>
-        public Boolean IncludeAnimationFrames { get; set; }
-
-        /// <summary>Gets or sets animation mode: <c>cutfill</c> or <c>topology</c>.</summary>
-        public String AnimationMode { get; set; }
-
-        /// <summary>Gets or sets whether center-pivot scheduling is enabled.</summary>
-        public Boolean EnablePivot { get; set; }
-
-        /// <summary>Gets or sets an optional explicit pivot center as <c>lat,lon</c>.</summary>
-        public String? PivotCenter { get; set; }
-
-        /// <summary>Gets or sets pivot arm wheelbase in feet.</summary>
-        public Double PivotWheelbaseFt { get; set; }
-
-        /// <summary>Gets or sets extra pivot arm clearance per side in feet.</summary>
-        public Double PivotClearanceFt { get; set; }
-
-        /// <summary>
-        /// Gets or sets pivot reposition cost after guidance conflicts have been
-        /// minimized. Guidance clearance always has priority.
-        /// </summary>
-        public Double PivotMoveCost { get; set; }
-
-        /// <summary>Gets or sets pivot render mode: <c>cutfill</c> or <c>topology</c>.</summary>
-        public String PivotMode { get; set; }
-
-        /// <summary>Gets or sets pivot render pixels per grid cell.</summary>
-        public Int32 PivotPixelsPerCell { get; set; }
-
-        /// <summary>Gets or sets whether pivot animation GIF bytes are included.</summary>
-        public Boolean IncludePivotAnimationGif { get; set; }
-
-        /// <summary>Gets or sets whether pivot animation frame PNGs are included.</summary>
-        public Boolean IncludePivotAnimationFrames { get; set; }
-
-        /// <summary>Gets or sets pass stride for pivot animation.</summary>
-        public Int32 PivotAnimationStride { get; set; }
-
-        /// <summary>Gets or sets machine width in feet for obstacle buffering.</summary>
-        public Double EquipmentWidthFt { get; set; }
-
-        /// <summary>Gets current optimizer tuning. Production defaults are measured.</summary>
-        public HaulOptimizationOptions Optimization { get; }
-
-        /// <summary>Gets ponding-aware audit and sequencing options.</summary>
-        public PondingOptions Ponding { get; }
-
-        /// <summary>
-        /// Gets tractor and diesel-price inputs. Leave them unset to skip the
-        /// fuel estimate. Load-factor defaults are not on this object.
-        /// </summary>
-        public DieselOptions Diesel { get; }
-
-        /// <summary>Gets exclusion polygons as <c>lat,lon;lat,lon;...</c>.</summary>
-        public List<String> ExcludePolygonSpecs { get; }
-
-        /// <summary>Gets or sets the NRCS 560 minimum roadbed in feet. State value; Arkansas is still to be confirmed.</summary>
-        public Double RoadNrcsMinRoadbedFt { get; set; }
-
-        /// <summary>Gets or sets the minimum number of blade-width lanes.</summary>
-        public Int32 RoadMinLanes { get; set; }
-
-        /// <summary>Gets or sets the shoulder height above the final field design, in feet. The crown adds the cross slope times half the top width at the centreline. A pad uses this as the height at the well.</summary>
-        public Double RoadHeightFt { get; set; }
-
-        /// <summary>Gets or sets the road side slope, horizontal over vertical.</summary>
-        public Double RoadSideSlope { get; set; }
-
-        /// <summary>Gets or sets the crown slope on each side of the centreline, in percent.</summary>
-        public Double RoadCrossSlopePct { get; set; }
-
-        /// <summary>Gets or sets the centreline grade that raises a warning, in percent.</summary>
-        public Double RoadMaxGradePct { get; set; }
-
-        /// <summary>Gets or sets the design-vehicle turn radius for a pad, in feet. Utility bucket truck, AASHTO SU-30 class.</summary>
-        public Double PadDesignTurnRadiusFt { get; set; }
-
-        /// <summary>Gets or sets the clearance added to the design-vehicle turn radius, in feet.</summary>
-        public Double PadClearanceFt { get; set; }
-
-        /// <summary>Gets or sets the radius around the well casing that pans do not enter, in feet.</summary>
-        public Double PadExclusionRadiusFt { get; set; }
-
-        /// <summary>Gets or sets the pad slope away from the well, in percent.</summary>
-        public Double PadSlopeAwayPct { get; set; }
-
-        /// <summary>Gets or sets the pad side slope, horizontal over vertical.</summary>
-        public Double PadSideSlope { get; set; }
-
-        /// <summary>Gets or sets blade-shaping hours per foot of road centreline. Zero until a measured rate is known.</summary>
-        public Double BladeShapingHoursPerFt { get; set; }
-
-        /// <summary>Gets or sets blade-shaping hours per well pad. Zero until a measured rate is known.</summary>
-        public Double BladeShapingHoursPerPad { get; set; }
-
-        /// <summary>
-        /// Gets or sets the smallest road-stage load, as a fraction of the bowl, that is still a pan trip.
-        /// A lighter trip is merged into a same-heading trip with room, or handed to the blade.
-        /// </summary>
-        public Double RoadMinTripLoadPct { get; set; }
-
-        /// <summary>
-        /// Gets or sets how far the blade may push soil along the bank, in feet, when a road trip is too light for the pan.
-        /// </summary>
-        public Double RoadBladeMoveMaxFt { get; set; }
-
-        /// <summary>
-        /// Gets or sets the deepest field cut held back for the road stage, in feet.
-        /// Each borrowed cell keeps the rest of its cut, so it stays a flow-field source.
-        /// </summary>
-        public Double ReserveMaxDepthFt { get; set; }
-
-        /// <summary>Gets the access-road centrelines. Each road may override the road defaults.</summary>
-        public List<RoadCentreline> Roads { get; }
-
-        /// <summary>Gets the well-pad centres. Each pad may override the pad defaults.</summary>
-        public List<WellPad> WellPads { get; }
-
-        /// <summary>Gets or sets whether only field parsing, balance, flow, and map rendering run.</summary>
-        public Boolean SkipHaulPlan { get; set; }
-
-        /// <summary>
-        /// Gets or sets whether exact production guidance is omitted after haul
-        /// planning, routing, and optional ponding. Pair maps, zone sequencing,
-        /// and productivity metrics still run; metrics fall back to
-        /// <see cref="TimeModel"/> estimates until guidance is built.
-        /// </summary>
-        public Boolean SkipGuidance { get; set; }
-
-        /// <summary>Gets or sets random individual route image count; zero disables it.</summary>
-        public Int32 RandomRouteImageCount { get; set; }
-
-        /// <summary>
-        /// Gets or sets how many consecutive route PNGs to emit from route 1
-        /// through route N, each showing one route's cut/fill guidance geometry.
-        /// Zero disables sequential route renders.
-        /// </summary>
-        public Int32 RouteGuidanceImageCount { get; set; }
-
-        /// <summary>
-        /// Gets or sets how many random PNGs to emit, each showing three
-        /// consecutive routes with cut runs in red and fill runs in blue.
-        /// Zero disables triplet renders.
-        /// </summary>
-        public Int32 RandomRouteTripletCount { get; set; }
-
-        /// <summary>
-        /// Gets or sets whether this run writes a debug trace text file.
-        /// Off by default. When on, <see cref="DebugTracePath"/> is the file to write,
-        /// and the run fails before planning if that path is missing or not a file path.
-        /// </summary>
-        public Boolean EnableDebugTrace { get; set; }
-
-        /// <summary>
-        /// Gets or sets the debug trace file, including the directory and the file name.
-        /// Used only when <see cref="EnableDebugTrace"/> is true. The parent folder is created
-        /// if it does not exist. An empty path is rejected when the trace is on.
-        /// </summary>
-        public String DebugTracePath { get; set; } = String.Empty;
-
-        /// <summary>
-        /// Gets or sets an optional AGD path for the planned end surface.
-        /// Empty means the run does not write that file. The planner does not read it.
-        /// The file is written when the run leaves, including a run that throws after the hauls exist,
-        /// so the surface those hauls reached is not discarded with the exception.
-        /// </summary>
-        public String PredictedSurfaceAgdPath { get; set; } = String.Empty;
     }
 }
