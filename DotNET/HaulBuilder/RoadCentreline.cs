@@ -35,14 +35,11 @@ namespace HaulBuilder
         /// <summary>Gets or sets an override for the crown cross slope, percent each side of the centreline.</summary>
         public Double? CrossSlopePct { get; set; }
 
-        /// <summary>Gets or sets a local roadbed override in feet. Null keeps <see cref="HaulBuilderOptions.RoadNrcsMinRoadbedFt"/>.</summary>
+        /// <summary>Gets or sets a local roadbed override in feet. Null keeps <see cref="HaulBuilderOptions.RoadMinRoadbedFt"/>.</summary>
         public Double? MinRoadbedFt { get; set; }
 
         /// <summary>Gets or sets an override for the minimum lane count.</summary>
         public Int32? MinLanes { get; set; }
-
-        /// <summary>Gets or sets an override for the grade warning limit, in percent.</summary>
-        public Double? MaxGradePct { get; set; }
 
         /// <summary>
         /// Copies the centreline and its overrides.
@@ -58,7 +55,6 @@ namespace HaulBuilder
             Copy.CrossSlopePct = CrossSlopePct;
             Copy.MinRoadbedFt = MinRoadbedFt;
             Copy.MinLanes = MinLanes;
-            Copy.MaxGradePct = MaxGradePct;
             return Copy;
         }
     }

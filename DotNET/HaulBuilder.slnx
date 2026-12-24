@@ -1,5 +1,5 @@
-
 <Solution>
   <Project Path="HaulBuilder.Tests/HaulBuilder.Tests.csproj" />
   <Project Path="HaulBuilder/HaulBuilder.csproj" />
+  <Project Path="HaulRun/HaulRun.csproj" />
 </Solution>

@@ -1,0 +1,9 @@
+{
+  "note": "Shop Test Area A with both roads and the well, as placed in Designer. It is a patch inside a bigger field, so the machine may drive past its edges.",
+  "leaveFieldFt": 100,
+  "roads": [
+    { "bedWidthM": 4.2672, "heightM": 0.3048, "sideSlope": 3, "latLon": [[36.447216087278015, -90.724154982134152], [36.446804378084998, -90.725410012569654]] },
+    { "bedWidthM": 4.2672, "heightM": 0.3048, "sideSlope": 3, "latLon": [[36.447151473249932, -90.724920180082464], [36.446849246901245, -90.724795955731139]] }
+  ],
+  "pads": [ { "lat": 36.446785025870263, "lon": -90.724797781442405, "padDiameterM": 27.432 } ]
+}
