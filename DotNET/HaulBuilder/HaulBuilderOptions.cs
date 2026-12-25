@@ -35,8 +35,17 @@ namespace HaulBuilder
         /// <summary>Gets the roads to build.</summary>
         public List<RoadCentreline> Roads { get; } = new List<RoadCentreline>();
 
+        /// <summary>Gets or sets the center pivot to work around, or null when there is none.</summary>
+        public CenterPivot? Pivot { get; set; }
+
         /// <summary>Gets the well pads to build.</summary>
         public List<WellPad> WellPads { get; } = new List<WellPad>();
+
+        /// <summary>
+        /// Gets or sets the text file to write a debug trace to. Empty writes none.
+        /// The plan is the same either way.
+        /// </summary>
+        public String DebugTracePath { get; set; } = String.Empty;
 
         // ---- The machine ----
 
@@ -164,6 +173,13 @@ namespace HaulBuilder
             NotNegative(StopBcyPerAcre, nameof(StopBcyPerAcre));
             NotNegative(LeaveFieldFt, nameof(LeaveFieldFt));
             NotNegative(SmallestLoadPct, nameof(SmallestLoadPct));
+            if (Pivot != null)
+            {
+                NotNegative(Pivot.ArmLengthFt, nameof(Pivot.ArmLengthFt));
+                NotNegative(Pivot.ArmWidthFt, nameof(Pivot.ArmWidthFt));
+                NotNegative(Pivot.ClearanceFt, nameof(Pivot.ClearanceFt));
+                NotNegative(Pivot.PointClearanceFt, nameof(Pivot.PointClearanceFt));
+            }
         }
 
         private static void Positive(Double Value, String Name)

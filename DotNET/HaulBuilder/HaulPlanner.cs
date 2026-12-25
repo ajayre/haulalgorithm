@@ -44,6 +44,26 @@ namespace HaulBuilder
         /// <summary>The loads that finish a road or pad may be this share of the smallest load allowed elsewhere.</summary>
         private const Double RAISED_LOAD = 0.4;
 
+        /// <summary>The pivot arm is only moved when at least this many full loads are waiting on it.</summary>
+        private const Double LEAST_LOADS_PER_STOP = 5.0;
+
+        /// <summary>Places tried for the pivot arm each time it has to move.</summary>
+        private const Int32 PLACES_TRIED = 4;
+
+        /// <summary>
+        /// The arm is moved while this many times the yards needed under it are still to be cut. Some of that dirt goes
+        /// elsewhere, and the machine also needs room to turn beside the arm. Much more than this takes extra moves.
+        /// </summary>
+        private const Double HOLD_BACK = 1.75;
+
+        private const Double AROUND = 360.0;
+        private const Double PLACES_APART_DEG = 30.0;
+        private const Double BEARING_EVERY_DEG = 5.0;
+        private const Double BEARING_STEP_M = 5.0;
+
+        /// <summary>Yards that the arm was in the way of count this many times over when it moves.</summary>
+        private const Double NEWLY_CLEAR = 3.0;
+
         private readonly Ground _Ground;
         private readonly Machine _Machine;
         private readonly Clearance _Room;
@@ -57,13 +77,27 @@ namespace HaulBuilder
         /// is worked out once. An empty list means there is no room.
         /// </summary>
         private readonly Drive[]?[] _Turnround;
+        private readonly PivotArm? _Arm;
+        private readonly DebugTrace? _Trace;
+        private readonly List<PivotStop> _Stops = new List<PivotStop>();
+        private Int32[] _Covered = Array.Empty<Int32>();
+        private Double _Bearing;
+        private Double _StopBearing;
+        private Double _Turned;
+        private IProgress<Double>? _Progress;
+        private CancellationToken _Cancel;
+        private Double _Start;
+        private Double _Shown;
+        private Int32 _Refresh;
         private Double _YardWorth;
         private Pose? _At;
         private Pose? _LastCut;
         private Boolean _RaisedOnly;
 
-        public HaulPlanner(Ground Ground, Machine Machine, Clearance Room, FieldLanes Lanes, Double StopYards, Double LeastLoad)
+        public HaulPlanner(Ground Ground, Machine Machine, Clearance Room, FieldLanes Lanes, Double StopYards, Double LeastLoad, PivotArm? Arm = null, DebugTrace? Trace = null)
         {
+            _Trace = Trace;
+            _Arm = Arm;
             _Ground = Ground;
             _Machine = Machine;
             _Room = Room;
@@ -81,53 +115,95 @@ namespace HaulBuilder
 
         public Double AverageBestCarryM { get; private set; }
 
+        /// <summary>Where the pivot arm is parked, in order. Empty without a pivot.</summary>
+        public IReadOnlyList<PivotStop> Stops
+        {
+            get { return _Stops; }
+        }
+
         public List<Haul> Plan(IProgress<Double>? Progress, CancellationToken Cancel)
         {
             List<Haul> Hauls = new List<Haul>();
-            Double Start = Math.Max(1e-6, _Ground.CutLeft(_Machine.Tolerance));
-            Boolean Raised = _Ground.Surface.Any(S => S > Ground.FIELD);
-            Int32 Refresh = Math.Clamp((Int32)(Start / _Machine.Bowl / 20.0), 5, 150);
+            _Start = Math.Max(1e-6, _Ground.CutLeft(_Machine.Tolerance));
+            _Refresh = Math.Clamp((Int32)(_Start / _Machine.Bowl / 20.0), 5, 150);
+            _Progress = Progress;
+            _Cancel = Cancel;
+            DirtGuide Guide = new DirtGuide(_Ground);
+            AverageBestCarryM = Guide.AverageCarryM;
+            _YardWorth = DEAREST_YARD * OrdinaryYard(Guide.AverageCarryM);
+            _Trace?.Say($"Best possible average carry {Guide.AverageCarryM:F1} m. A yard is worth ${_YardWorth:F3}, carrying it a metre costs ${_CarryRate:F5}. Stop at {_StopYards:F0} yd left, smallest load {_LeastLoad:F2} yd");
+            _Trace?.Columns();
+            if (_Arm != null)
+            {
+                _StopBearing = Places(Guide, null)[0].Bearing;
+                Park(_StopBearing, Guide);
+            }
+
+            Work(Hauls, _Arm != null);
+            MoveArm(Hauls);
+            if ((_Arm != null) && (_Stops.Count == 0))
+            {
+                // Nowhere better to put the arm, so there is no use holding dirt back for the ground under it.
+                _Trace?.Say($"Nowhere better for the arm. Dirt is no longer held back for the ground under it");
+                Work(Hauls);
+                MoveArm(Hauls);
+            }
+
+            if (_Ground.Surface.Any(S => S > Ground.FIELD))
+            {
+                // The field is done as far as it can be. Whatever dirt is left can still finish the roads and pads.
+                FinishRaised();
+                Work(Hauls);
+                MoveArm(Hauls);
+            }
+
+            Double Over = _Ground.CutLeft(_Machine.Tolerance, _Lanes.Reachable) - _StopYards;
+            StopReason = (Over <= 0.0)
+                ? "The stop point was reached."
+                : ((_Arm != null) && (Over <= LEAST_LOADS_PER_STOP * _Machine.Bowl))
+                ? "The little left above the stop point is not worth another move of the pivot arm."
+                : "What is left would take loads smaller than the smallest allowed, or cost far more than it is worth." + (_RaisedOnly ? " The roads and pads are as finished as the scraper can make them." : String.Empty);
+            if (_Arm != null)
+            {
+                EndStop(Hauls.Count);
+            }
+
+            _Trace?.Planned(StopReason);
+            return Hauls;
+        }
+
+        /// <summary>
+        /// Makes the best haul there is, over and over, until the stop point or until none is worth making.
+        /// With <paramref name="HoldBack"/> it also stops while there is still enough dirt to fill the ground the pivot
+        /// arm is parked on. Otherwise that ground comes last, and whatever the field is short of ends up as one deep strip there.
+        /// </summary>
+        private void Work(List<Haul> Hauls, Boolean HoldBack = false)
+        {
             while (true)
             {
-                Cancel.ThrowIfCancellationRequested();
-                if ((Hauls.Count % Refresh) == 0)
+                _Cancel.ThrowIfCancellationRequested();
+                if ((Hauls.Count % _Refresh) == 0)
                 {
                     DirtGuide Guide = new DirtGuide(_Ground);
-                    if (Hauls.Count == 0)
-                    {
-                        AverageBestCarryM = Guide.AverageCarryM;
-                        _YardWorth = DEAREST_YARD * OrdinaryYard(Guide.AverageCarryM);
-                    }
-
                     _Lanes.Measure(Guide);
+                    _Trace?.Say($"Dirt matched again after haul {Hauls.Count}: best possible average carry {Guide.AverageCarryM:F1} m");
                 }
 
                 Double Left = _Ground.CutLeft(_Machine.Tolerance, _Lanes.Reachable);
-                Progress?.Report(1.0 - (Left / Start));
-                if (!_RaisedOnly && (Left <= _StopYards))
+                _Shown = Math.Max(_Shown, 1.0 - (Left / _Start));
+                _Progress?.Report(_Shown);
+                if (!_RaisedOnly && (Left <= _StopYards + (HoldBack ? UnderArm() : 0.0)))
                 {
-                    FinishRaised();
+                    _Trace?.Say($"Enough cut. {Left:F1} yd left, stop point {_StopYards:F1} yd, held back for under the arm {(HoldBack ? UnderArm() : 0.0):F1} yd");
+                    return;
                 }
 
-                if (_RaisedOnly && !Raised)
-                {
-                    StopReason = "The stop point was reached.";
-                    break;
-                }
-
+                _Trace?.Look();
                 Haul? Next = Best();
-                if ((Next == null) && Raised && !_RaisedOnly)
-                {
-                    // The field is done as far as it can be. Whatever dirt is left can still finish the roads and pads.
-                    FinishRaised();
-                    continue;
-                }
-
                 if (Next == null)
                 {
-                    StopReason = ((Left <= _StopYards) ? "The stop point was reached." : "What is left would take loads smaller than the smallest allowed, or cost far more than it is worth.")
-                        + (_RaisedOnly ? " The roads and pads are as finished as the scraper can make them." : String.Empty);
-                    break;
+                    _Trace?.NoHaul(Left);
+                    return;
                 }
 
                 foreach (Run Cut in Next.Cuts)
@@ -141,12 +217,178 @@ namespace HaulBuilder
                 }
 
                 Hauls.Add(Next);
+                _Trace?.Chose(Hauls.Count, Next, _Machine.Bowl, _Ground.CutLeft(_Machine.Tolerance, _Lanes.Reachable));
                 _LastCut = Entry(Next.Cuts[0]);
                 Run Last = Next.Fills[0];
                 _At = _Lanes.At(Last.Lane, Last.From, -Last.Direction, _Machine.Lead);
             }
+        }
 
-            return Hauls;
+        /// <summary>
+        /// Moves the pivot arm for as long as that is worth it. Each time, every haul is planned with the arm in several
+        /// places, and the place where the most dirt gets moved is kept. For the roads and pads alone it is moved once at
+        /// most, and only when it has not been moved yet. After one move every place has been clear of the arm for a while.
+        /// </summary>
+        private void MoveArm(List<Haul> Hauls)
+        {
+            Double Worthwhile = (_RaisedOnly ? 1.0 : LEAST_LOADS_PER_STOP) * _Machine.Bowl;
+            while ((_Arm != null) && (_RaisedOnly ? (_Stops.Count == 0) : (_Ground.CutLeft(_Machine.Tolerance, _Lanes.Reachable) - _StopYards > Worthwhile)))
+            {
+                Double[] Before = (Double[])_Ground.Delta.Clone();
+                Double Bearing = _Bearing;
+                Pose? At = _At;
+                Pose? LastCut = _LastCut;
+                DirtGuide Guide = new DirtGuide(_Ground);
+                (Double Bearing, List<Haul> Hauls, Double Yards, Double[] After, Pose? At, Pose? LastCut)? Most = null;
+                foreach (Double Place in PlacesToTry(Guide))
+                {
+                    Array.Copy(Before, _Ground.Delta, Before.Length);
+                    _At = At;
+                    _LastCut = LastCut;
+                    _Trace?.Say($"Trial: arm at {Place:F0} deg. The hauls that follow are only kept if this place is chosen");
+                    Park(Place, Guide);
+                    List<Haul> Tried = new List<Haul>(Hauls);
+                    Work(Tried);
+                    Double Yards = Tried.Skip(Hauls.Count).Sum(H => H.Yards);
+                    _Trace?.Say($"Trial over: arm at {Place:F0} deg moves {Yards:F0} yd in {Tried.Count - Hauls.Count} hauls. At least {Worthwhile:F0} yd are needed to move the arm");
+                    if ((Yards >= Worthwhile) && ((Most == null) || (Yards > Most.Value.Yards)))
+                    {
+                        Most = (Place, Tried, Yards, (Double[])_Ground.Delta.Clone(), _At, _LastCut);
+                    }
+                }
+
+                Array.Copy(Most?.After ?? Before, _Ground.Delta, Before.Length);
+                _At = At;
+                if (Most == null)
+                {
+                    _LastCut = LastCut;
+                    _Trace?.Say($"No trial kept. The arm stays at {Bearing:F0} deg");
+                    Park(Bearing, new DirtGuide(_Ground));
+                    return;
+                }
+
+                EndStop(Hauls.Count);
+                _Turned = Turn(Bearing, Most.Value.Bearing);
+                _StopBearing = Most.Value.Bearing;
+                _Trace?.Say($"Kept: arm turned {_Turned:F0} deg to {_StopBearing:F0} deg for hauls {Hauls.Count + 1} to {Most.Value.Hauls.Count}");
+                Hauls.AddRange(Most.Value.Hauls.Skip(Hauls.Count).ToList());
+                _At = Most.Value.At;
+                _LastCut = Most.Value.LastCut;
+                Park(Most.Value.Bearing, new DirtGuide(_Ground));
+            }
+        }
+
+        /// <summary>
+        /// Parks the pivot arm and finds again where the machine can work. The arm then stays put until every haul
+        /// worth making beside it has been made. That is what keeps the moves few.
+        /// </summary>
+        private void Park(Double Bearing, DirtGuide Guide)
+        {
+            _Bearing = Bearing;
+            _Covered = Enumerable.Range(0, _Ground.Count).Where(I => _Lanes.Reachable[I] && (_Arm!.Room(_Ground.X[I], _Ground.Y[I], Bearing) < 0.0)).ToArray();
+            _Room.Park(_Arm!, Bearing);
+            _Lanes.Resurvey();
+            _Lanes.Measure(Guide);
+            Array.Clear(_Turnround);
+            _Trace?.Say($"Arm parked at {Bearing:F0} deg, keeping the machine off {_Covered.Length} points");
+        }
+
+        /// <summary>Yards still needed on the ground the parked arm keeps the machine off.</summary>
+        private Double UnderArm()
+        {
+            Double Sum = 0.0;
+            foreach (Int32 I in _Covered)
+            {
+                if (_Ground.Delta[I] < -_Machine.Tolerance)
+                {
+                    Sum -= _Ground.Delta[I];
+                }
+            }
+
+            return Sum * _Ground.YardsPerMetre * HOLD_BACK;
+        }
+
+        /// <summary>
+        /// Places to park the arm, the best first. A place is as good as the yards the arm leaves clear there,
+        /// and yards that were in its way at <paramref name="Before"/> count more.
+        /// </summary>
+        private List<(Double Bearing, Double Yards)> Places(DirtGuide Guide, Double? Before)
+        {
+            Boolean Clear((Double FromX, Double FromY, Double ToX, Double ToY, Double Yards) Trip, Double Bearing)
+            {
+                Int32 Steps = (Int32)(Geometry.Distance(Trip.FromX, Trip.FromY, Trip.ToX, Trip.ToY) / BEARING_STEP_M) + 1;
+                for (Int32 N = 0; N <= Steps; N += 1)
+                {
+                    Double T = N / (Double)Steps;
+                    if (_Arm!.Room(Trip.FromX + (T * (Trip.ToX - Trip.FromX)), Trip.FromY + (T * (Trip.ToY - Trip.FromY)), Bearing) < 0.0)
+                    {
+                        return false;
+                    }
+                }
+
+                return true;
+            }
+
+            HashSet<(Double FromX, Double FromY, Double ToX, Double ToY, Double Yards)> Waiting = Guide.Trips.Where(T => (Before != null) && !Clear(T, Before.Value)).ToHashSet();
+            return Enumerable.Range(0, (Int32)(AROUND / BEARING_EVERY_DEG))
+                .Select(N => N * BEARING_EVERY_DEG)
+                .Select(Bearing => (Bearing, Yards: Guide.Trips.Where(T => Clear(T, Bearing)).Sum(T => Waiting.Contains(T) ? NEWLY_CLEAR * T.Yards : T.Yards)))
+                .OrderByDescending(P => P.Yards)
+                .ThenBy(P => P.Bearing)
+                .ToList();
+        }
+
+        /// <summary>The most promising places to move the arm to, well apart from each other, and clear of the machine where it stands.</summary>
+        private List<Double> PlacesToTry(DirtGuide Guide)
+        {
+            List<Double> Found = new List<Double>();
+            foreach ((Double Bearing, _) in Places(Guide, _Bearing))
+            {
+                if (((_At == null) || (_Arm!.Room(_At.Value.X, _At.Value.Y, Bearing) >= 0.0))
+                    && (Apart(Bearing, _Bearing) > BEARING_EVERY_DEG)
+                    && Found.All(F => Apart(F, Bearing) >= PLACES_APART_DEG))
+                {
+                    Found.Add(Bearing);
+                }
+
+                if (Found.Count == PLACES_TRIED)
+                {
+                    break;
+                }
+            }
+
+            return Found;
+        }
+
+        private static Double Apart(Double A, Double B)
+        {
+            Double Gap = Math.Abs(A - B) % AROUND;
+            return Math.Min(Gap, AROUND - Gap);
+        }
+
+        /// <summary>Notes the hauls made with the arm in one place.</summary>
+        private void EndStop(Int32 Hauls)
+        {
+            Int32 First = (_Stops.Count == 0) ? 1 : _Stops[^1].LastHaul + 1;
+            if (Hauls >= First)
+            {
+                _Stops.Add(new PivotStop(First, Hauls, _StopBearing, _Turned));
+            }
+        }
+
+        /// <summary>Degrees to turn the arm, clockwise when positive: the short way round, unless the machine is standing in it.</summary>
+        private Double Turn(Double From, Double To)
+        {
+            if (_Stops.Count == 0)
+            {
+                return 0.0;
+            }
+
+            Double Clockwise = (To - From + AROUND) % AROUND;
+            Double Short = (Clockwise <= AROUND * Constants.HALF_SCALE) ? Clockwise : Clockwise - AROUND;
+            Int32 Steps = (Int32)Math.Ceiling(Math.Abs(Short));
+            Boolean Hit = (_At != null) && Enumerable.Range(0, Steps + 1).Any(N => _Arm!.Room(_At.Value.X, _At.Value.Y, From + (Short * N / Math.Max(1, Steps))) < 0.0);
+            return Hit ? Short - (Math.Sign(Short) * AROUND) : Short;
         }
 
         private void FinishRaised()
@@ -154,6 +396,7 @@ namespace HaulBuilder
             _RaisedOnly = true;
             _YardWorth *= RAISED_WORTH;
             _LeastLoad *= RAISED_LOAD;
+            _Trace?.Say($"Field done. Finishing roads and pads: a yard is worth ${_YardWorth:F3}, smallest load {_LeastLoad:F2} yd");
         }
 
         /// <summary>Diesel for one yard of a full load that is dug, carried and dumped without trouble.</summary>
@@ -174,9 +417,11 @@ namespace HaulBuilder
                 return null;
             }
 
-            List<Run> Fills = Starts(false).Where(R => CanTurn(R)).ToList();
+            List<Run> Dumps = Starts(false);
+            List<Run> Fills = Dumps.Where(R => CanTurn(R)).ToList();
             if (Fills.Count == 0)
             {
+                _Trace?.Found(new DebugTrace.Search(Cuts.Count, 0, Dumps.Count, 0, 0, 0.0, 0.0, 0.0, 0.0));
                 return null;
             }
 
@@ -189,6 +434,9 @@ namespace HaulBuilder
             Int32[] Order = Enumerable.Range(0, Cuts.Count).OrderBy(I => Score[I]).ThenBy(I => I).ToArray();
             Int32 Looked = 0;
             Double BestScore = 0.0;
+            Double NextScore = 0.0;
+            Double DriveIn = 0.0;
+            Int32 Trips = 0;
             Haul? Chosen = null;
 
             // Usually the first batch decides it. Later batches only matter when the machine is boxed in.
@@ -210,6 +458,10 @@ namespace HaulBuilder
                     {
                         Batch.Add((Cut, Drive + Wander(Cut)));
                     }
+                    else
+                    {
+                        _Trace?.Missed(Miss.NoWayToCut);
+                    }
                 }
 
                 (Double Score, Haul? Haul)[] Found = new (Double Score, Haul? Haul)[Batch.Count];
@@ -217,14 +469,29 @@ namespace HaulBuilder
                 {
                     Found[I] = Complete(Batch[I].Cut, Batch[I].Drive, Cuts, Fills);
                 });
-                foreach ((Double Score, Haul? Haul) Trip in Found)
+                for (Int32 I = 0; I < Found.Length; I += 1)
                 {
+                    (Double Score, Haul? Haul) Trip = Found[I];
                     if ((Trip.Haul != null) && (Trip.Score < BestScore))
                     {
+                        NextScore = BestScore;
                         BestScore = Trip.Score;
                         Chosen = Trip.Haul;
+                        DriveIn = Batch[I].Drive;
+                    }
+                    else if (Trip.Haul != null)
+                    {
+                        NextScore = Math.Min(NextScore, Trip.Score);
                     }
                 }
+
+                Trips += Found.Length;
+            }
+
+            if (_Trace != null)
+            {
+                Double Strayed = (Chosen == null) ? 0.0 : Wander(Chosen.Cuts[0]);
+                _Trace.Found(new DebugTrace.Search(Cuts.Count, Score.Count(S => S < 0.0), Dumps.Count, Fills.Count, Trips, BestScore, NextScore, DriveIn - Strayed, Strayed));
             }
 
             return Chosen;
@@ -333,7 +600,7 @@ namespace HaulBuilder
 
             if (Dump.Count == 0)
             {
-                return (0.0, null);
+                return Nothing(Miss.NoDump);
             }
 
             // Dig only what there was room to dump.
@@ -357,25 +624,32 @@ namespace HaulBuilder
                 Score += Last.Yards * _YardWorth;
                 if (Dig.Count == 0)
                 {
-                    return (0.0, null);
+                    return Nothing(Miss.NoRoomInDump);
                 }
             }
 
             if ((Dig.Count == 0) || (Score >= 0.0) || (Dig.Sum(R => R.Yards) < _LeastLoad))
             {
-                return (0.0, null);
+                return Nothing((Dig.Count == 0) ? Miss.NoRoomInDump : (Score >= 0.0) ? Miss.NotWorthIt : Miss.TooSmall);
             }
 
             // A shortened cut has to end where the machine can drive off, so it can come up a little light.
             Double Over = Dump.Sum(R => R.Yards) - Dig.Sum(R => R.Yards);
             if (Over >= Dump[^1].Yards)
             {
-                return (0.0, null);
+                return Nothing(Miss.TooSmall);
             }
 
             Dump[^1] = Dump[^1] with { Yards = Dump[^1].Yards - Over };
             List<Drive[]>? Drives = Join(Dig, Dump);
-            return (Drives == null) ? (0.0, null) : (Score, new Haul { Cuts = Dig, Fills = Dump, Drives = Drives });
+            return (Drives == null) ? Nothing(Miss.CannotJoin) : (Score, new Haul { Cuts = Dig, Fills = Dump, Drives = Drives });
+        }
+
+        /// <summary>No trip, and why.</summary>
+        private (Double Score, Haul? Haul) Nothing(Miss Why)
+        {
+            _Trace?.Missed(Why);
+            return (0.0, null);
         }
 
         /// <summary>Joins every run of a trip. Null when any part of it cannot be driven.</summary>

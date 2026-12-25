@@ -34,6 +34,15 @@ Corners the machine cannot drive over are reported separately. Roads and pads ar
 
 `LeaveFieldFt` is how far the machine may drive past the field edge. Zero keeps it inside.
 
+## Working around a center pivot
+
+`Options.Pivot` puts a pivot in the field. The machine stays 25 ft from the arm and 10 ft from the pivot point.
+The arm stays parked while every haul worth making beside it is made. Then the rest is planned with the arm in several
+places, and the place where the most dirt gets moved is kept. The arm is not moved for fewer than five full loads.
+The first place is left while there is still dirt to fill the ground under the arm, so it does not end up as a deep strip.
+To finish roads and pads the arm is moved once at most, and only if it has not been moved before.
+`PivotStops` lists where to park it, and for which hauls.
+
 ## Running it
 
 ```powershell
@@ -42,6 +51,10 @@ dotnet test DotNET/HaulBuilder.Tests -c Release --filter "Speed!=Slow"
 ```
 
 `--out` writes `summary.txt`, `route.csv`, `runs.csv` and `surface.csv`.
+
+`--debug trace.txt`, or `Options.DebugTracePath`, writes down what the planner did: every option, the lanes, each haul as
+it was chosen with what it beat and what was dropped, pivot arm trials, why it stopped, where any route fault is, and each
+haul as driven. The file is written as the run goes, so a run that hangs or fails still leaves one. It never changes the plan.
 
 ```csharp
 HaulBuilderResult Plan = new HaulBuilderEngine().Run(new HaulBuilderOptions { AgdPath = "field.agd" });
@@ -52,5 +65,4 @@ Console.WriteLine(Plan.Summary());
 
 - How the scraper trails inside the tractor's line on a turn.
 - Building the crown and side slopes. The scraper builds a flat with the same volume, and the blade shapes it.
-- Center pivots and ponding, which the old engine had.
-- AgGrade Designer still uses the old engine's DLL.
+- Ponding, which the old engine had.

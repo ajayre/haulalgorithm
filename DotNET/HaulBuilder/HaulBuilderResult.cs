@@ -68,6 +68,12 @@ namespace HaulBuilder
         /// <summary>Gets how far the field design was lowered to supply the roads and pads.</summary>
         public Double FieldLoweredM { get; internal init; }
 
+        /// <summary>Gets where to park the pivot arm, in order. Empty without a pivot.</summary>
+        public IReadOnlyList<PivotStop> PivotStops { get; internal init; } = Array.Empty<PivotStop>();
+
+        /// <summary>Gets the length of the pivot arm in metres. Zero without a pivot.</summary>
+        public Double PivotArmM { get; internal init; }
+
         /// <summary>Gets why hauling stopped.</summary>
         public String StopReason { get; internal init; } = String.Empty;
 
@@ -133,8 +139,13 @@ namespace HaulBuilder
                 Line("{0,-16} {1:F0} yd, {2:F0} mm high, {3:F1} m wide: {4:F1}% within {5:F0} mm, {6:F1} yd short{7}", Built.Name, Built.FillBcy, 1000.0 * Built.BuildHeightM, Built.WidthM, 100.0 * Built.FinishedShare, Options.ToleranceMm, Built.FillLeftBcy, (Built.HandFillBcy > 0.05) ? String.Format(CultureInfo.InvariantCulture, ", {0:F1} yd by hand at the well", Built.HandFillBcy) : String.Empty);
             }
 
+            foreach (PivotStop Stop in PivotStops)
+            {
+                Line("Pivot arm        hauls {0} to {1} at {2:F0} degrees{3}", Stop.FirstHaul, Stop.LastHaul, Stop.BearingDeg, (Stop.TurnDeg == 0.0) ? String.Empty : String.Format(CultureInfo.InvariantCulture, ", turned {0:F0} degrees {1}", Math.Abs(Stop.TurnDeg), (Stop.TurnDeg > 0.0) ? "clockwise" : "counterclockwise"));
+            }
+
             Line("Stopped          {0}", StopReason);
-            Line("Route check      {0}: {1} breaks, {2} tight turns, {3} points without room, {4} unbalanced hauls, worst run off by {5:F2} yd", Check.Good ? "good" : "FAULTS", Check.Breaks, Check.TightTurns, Check.NoRoom, Check.Unbalanced, Check.WorstRunErrorBcy);
+            Line("Route check      {0}: {1} breaks, {2} tight turns, {3} points without room, {4} unbalanced hauls, worst run off by {5:F2} yd{6}", Check.Good ? "good" : "FAULTS", Check.Breaks, Check.TightTurns, Check.NoRoom, Check.Unbalanced, Check.WorstRunErrorBcy, (PivotStops.Count == 0) ? String.Empty : String.Format(CultureInfo.InvariantCulture, ", {0} points too near the pivot", Check.NearPivot));
             return Text.ToString();
         }
     }

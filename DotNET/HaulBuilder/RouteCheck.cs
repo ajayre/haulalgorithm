@@ -12,6 +12,9 @@ namespace HaulBuilder
         /// <summary>Gets points where the machine has no room: past the field limit, at a well, or in a keep-out area. Any at all is a fault.</summary>
         public Int32 NoRoom { get; internal set; }
 
+        /// <summary>Gets points closer to the pivot arm than allowed, where it was parked at the time. Any at all is a fault.</summary>
+        public Int32 NearPivot { get; internal set; }
+
         /// <summary>Gets hauls whose cut and dump differ by more than a tenth of a yard. Any at all is a fault.</summary>
         public Int32 Unbalanced { get; internal set; }
 
@@ -21,7 +24,7 @@ namespace HaulBuilder
         /// <summary>Gets a value indicating whether the route has no faults.</summary>
         public Boolean Good
         {
-            get { return (Breaks == 0) && (TightTurns == 0) && (NoRoom == 0) && (Unbalanced == 0) && (WorstRunErrorBcy < 0.25); }
+            get { return (Breaks == 0) && (TightTurns == 0) && (NoRoom == 0) && (NearPivot == 0) && (Unbalanced == 0) && (WorstRunErrorBcy < RouteCheck.WORST_RUN_BCY); }
         }
 
         /// <summary>Gets metres driven in each phase.</summary>
@@ -46,12 +49,21 @@ namespace HaulBuilder
         /// <summary>A curve sampled every half metre reads a little tight. This allows for it.</summary>
         private const Double RADIUS_SLACK = 0.97;
 
+        /// <summary>The planner reads the room off a map with half-metre cells.</summary>
+        private const Double MAP_SLACK_M = 0.75;
+
+        /// <summary>A run this far from its planned yards is a fault.</summary>
+        internal const Double WORST_RUN_BCY = 0.25;
+
         public static RouteReport Drive(
             IReadOnlyList<RoutePoint> Points,
             IReadOnlyList<RouteRun> Runs,
             Ground Ground,
             Machine Machine,
-            Clearance Room)
+            Clearance Room,
+            PivotArm? Arm = null,
+            IReadOnlyList<PivotStop>? Stops = null,
+            DebugTrace? Trace = null)
         {
             RouteReport Report = new RouteReport();
             foreach (RoutePhase Phase in Enum.GetValues<RoutePhase>())
@@ -59,12 +71,29 @@ namespace HaulBuilder
                 Report.DistanceM[Phase] = 0.0;
             }
 
+            Int32 Stop = 0;
             for (Int32 I = 0; I < Points.Count; I += 1)
             {
                 RoutePoint To = Points[I];
-                if (Room.At(To.X - Ground.OriginX, To.Y - Ground.OriginY) < -0.75)
+                if ((Arm != null) && (Stops != null))
+                {
+                    while ((Stop < Stops.Count) && (To.Haul > Stops[Stop].LastHaul))
+                    {
+                        Stop += 1;
+                    }
+
+                    // A haul that no stop covers is a fault as well.
+                    if ((Stop >= Stops.Count) || (Arm.Room(To.X - Ground.OriginX, To.Y - Ground.OriginY, Stops[Stop].BearingDeg) < -MAP_SLACK_M))
+                    {
+                        Report.NearPivot += 1;
+                        Trace?.Fault("too near the pivot", To.Haul, To.X, To.Y, 0.0);
+                    }
+                }
+
+                if (Room.At(To.X - Ground.OriginX, To.Y - Ground.OriginY) < -MAP_SLACK_M)
                 {
                     Report.NoRoom += 1;
+                    Trace?.Fault("no room, metres short", To.Haul, To.X, To.Y, -Room.At(To.X - Ground.OriginX, To.Y - Ground.OriginY));
                 }
 
                 if (I == 0)
@@ -77,16 +106,10 @@ namespace HaulBuilder
                 if (Length > 0.75)
                 {
                     Report.Breaks += 1;
+                    Trace?.Fault("break, metres jumped", To.Haul, To.X, To.Y, Length);
                 }
 
-                Gait Gait = To.Phase switch
-                {
-                    RoutePhase.Cut => Machine.Cut,
-                    RoutePhase.Fill => Machine.Fill,
-                    RoutePhase.Grade => Machine.Grade,
-                    RoutePhase.Haul => To.Turning ? Machine.HaulTurn : Machine.Haul,
-                    _ => To.Turning ? Machine.ReturnTurn : Machine.Return,
-                };
+                Gait Gait = GaitFor(Machine, To);
                 Double Seconds = Length / Gait.Speed;
                 Report.Hours += Seconds / Constants.SECONDS_PER_HOUR;
                 Report.Gallons += Seconds * Gait.GallonsPerSecond;
@@ -94,13 +117,26 @@ namespace HaulBuilder
                 Report.TurningM += To.Turning ? Length : 0.0;
             }
 
-            Report.TightTurns = CountTight(Points, Machine.Radius * RADIUS_SLACK);
-            MoveDirt(Points, Runs, Ground, Machine, Report);
+            Report.TightTurns = CountTight(Points, Machine.Radius * RADIUS_SLACK, Trace);
+            MoveDirt(Points, Runs, Ground, Machine, Report, Trace);
             return Report;
         }
 
+        /// <summary>How the machine drives the step that ends at a point.</summary>
+        public static Gait GaitFor(Machine Machine, in RoutePoint To)
+        {
+            return To.Phase switch
+            {
+                RoutePhase.Cut => Machine.Cut,
+                RoutePhase.Fill => Machine.Fill,
+                RoutePhase.Grade => Machine.Grade,
+                RoutePhase.Haul => To.Turning ? Machine.HaulTurn : Machine.Haul,
+                _ => To.Turning ? Machine.ReturnTurn : Machine.Return,
+            };
+        }
+
         /// <summary>Measures the turn over every four metres of route from the positions alone.</summary>
-        private static Int32 CountTight(IReadOnlyList<RoutePoint> Points, Double Radius)
+        private static Int32 CountTight(IReadOnlyList<RoutePoint> Points, Double Radius, DebugTrace? Trace)
         {
             const Double REACH = 2.0;
             Int32 Tight = 0;
@@ -137,6 +173,7 @@ namespace HaulBuilder
                 if ((Twice > 1e-9) && ((Ab * Bc * Ac / (2.0 * Twice)) < Radius))
                 {
                     Tight += 1;
+                    Trace?.Fault("tight turn, metres radius", Points[B].Haul, Points[B].X, Points[B].Y, Ab * Bc * Ac / (2.0 * Twice));
                 }
             }
 
@@ -149,12 +186,22 @@ namespace HaulBuilder
             IReadOnlyList<RouteRun> Runs,
             Ground Ground,
             Machine Machine,
-            RouteReport Report)
+            RouteReport Report,
+            DebugTrace? Trace)
         {
             PointIndex Index = new PointIndex(Ground.X, Ground.Y, 5.0);
             Int32 At = 0;
             Double Bowl = 0.0;
             Int32 Haul = 0;
+            void Balance()
+            {
+                if (Math.Abs(Bowl) > 0.1)
+                {
+                    Report.Unbalanced += 1;
+                    Trace?.Fault("unbalanced, yards left in the bowl", Haul, Points[At].X, Points[At].Y, Bowl);
+                }
+            }
+
             foreach (RouteRun Run in Runs)
             {
                 while (Points[At].Run != Run.Run)
@@ -176,7 +223,7 @@ namespace HaulBuilder
 
                 if (Run.Haul != Haul)
                 {
-                    Report.Unbalanced += (Math.Abs(Bowl) > 0.1) ? 1 : 0;
+                    Balance();
                     Haul = Run.Haul;
                     Bowl = 0.0;
                 }
@@ -184,10 +231,15 @@ namespace HaulBuilder
                 Boolean Cutting = Run.Phase == RoutePhase.Cut;
                 Double Moved = Sweep(First, Last, Run, Cutting, Index, Ground, Machine);
                 Report.WorstRunErrorBcy = Math.Max(Report.WorstRunErrorBcy, Math.Abs(Moved - Run.Bcy));
+                if (Math.Abs(Moved - Run.Bcy) >= WORST_RUN_BCY)
+                {
+                    Trace?.Fault("run off its plan, yards", Run.Haul, First.X, First.Y, Moved - Run.Bcy);
+                }
+
                 Bowl += Cutting ? Moved : -Moved;
             }
 
-            Report.Unbalanced += (Math.Abs(Bowl) > 0.1) ? 1 : 0;
+            Balance();
         }
 
         private static Double Sweep(RoutePoint First, RoutePoint Last, RouteRun Run, Boolean Cutting, PointIndex Index, Ground Ground, Machine Machine)

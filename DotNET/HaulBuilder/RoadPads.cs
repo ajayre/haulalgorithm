@@ -172,6 +172,13 @@ namespace HaulBuilder
 
             // The inside edge of the blade when the machine passes as close to the well as it may.
             Double Nearest = Casing + Machine.HalfWidth + WELL_SLACK_M - (Machine.Blade * Constants.HALF_SCALE);
+            (Double X, Double Y, Double Nearest)? Point = null;
+            if (Options.Pivot != null)
+            {
+                Double Keep = (Options.Pivot.PointClearanceFt * Constants.FEET_TO_METERS) + Machine.HalfWidth + WELL_SLACK_M - (Machine.Blade * Constants.HALF_SCALE);
+                Point = (Options.Pivot.X - Ground.OriginX, Options.Pivot.Y - Ground.OriginY, Keep);
+            }
+
             for (Int32 I = 0; I < Ground.Count; I += 1)
             {
                 Double Distance = Geometry.Distance(X, Y, Ground.X[I], Ground.Y[I]);
@@ -183,7 +190,7 @@ namespace HaulBuilder
                 Raise[I] = Flat;
                 Ground.Surface[I] = Surface;
 
-                if (Distance < Nearest)
+                if ((Distance < Nearest) || ((Point != null) && (Geometry.Distance(Point.Value.X, Point.Value.Y, Ground.X[I], Ground.Y[I]) < Point.Value.Nearest)))
                 {
                     Ground.Surface[I] = HAND;
                     Hand += Math.Max(0.0, Flat - Ground.Delta[I]) * Ground.YardsPerMetre * Machine.Shrink;
@@ -205,14 +212,24 @@ namespace HaulBuilder
             // The well also stops the machine driving straight up a road onto its pad, so these lanes carry on
             // far enough past the pad to build the end of the road.
             Double Reaches = Radius + (Machine.Lead * Constants.HALF_SCALE) + Machine.Radius;
-            Int32 Lanes = (Int32)Math.Ceiling((Reaches - Nearest) / Machine.Blade);
-            Double Middle = Nearest + (Lanes * Machine.Blade * Constants.HALF_SCALE);
+
             for (Int32 A = 0; A < WELL_ANGLES; A += 1)
             {
                 Double Angle = Heading + (A * Math.PI / WELL_ANGLES);
                 (Double Sin, Double Cos) = Math.SinCos(Angle);
-                Guides.Add(new LaneGuide(Surface, X - (Middle * Sin), Y + (Middle * Cos), Angle, Reaches, Lanes));
-                Guides.Add(new LaneGuide(Surface, X + (Middle * Sin), Y - (Middle * Cos), Angle, Reaches, Lanes));
+                foreach (Int32 Way in new[] { 1, -1 })
+                {
+                    // Start the lanes beyond the pivot point as well, when it stands on this side of the pad.
+                    Double Inside = Nearest;
+                    if ((Point != null) && (Geometry.Distance(X, Y, Point.Value.X, Point.Value.Y) < Radius))
+                    {
+                        Inside = Math.Max(Inside, (Way * (((Point.Value.Y - Y) * Cos) - ((Point.Value.X - X) * Sin))) + Point.Value.Nearest);
+                    }
+
+                    Int32 Lanes = (Int32)Math.Ceiling((Reaches - Inside) / Machine.Blade);
+                    Double Middle = Way * (Inside + (Lanes * Machine.Blade * Constants.HALF_SCALE));
+                    Guides.Add(new LaneGuide(Surface, X - (Middle * Sin), Y + (Middle * Cos), Angle, Reaches, Lanes));
+                }
             }
         }
 

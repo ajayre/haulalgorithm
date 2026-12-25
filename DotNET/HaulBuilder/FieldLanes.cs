@@ -32,6 +32,8 @@ namespace HaulBuilder
         private readonly Int32[][] _StationOfPoint;
         private readonly Boolean[] _Open;
         private readonly Boolean[] _FillOpen;
+        private readonly Boolean[] _CanOpen;
+        private readonly Boolean[] _CanFill;
         private readonly Boolean[] _Raised;
         private readonly Boolean[] _Pass;
         private readonly Boolean[] _LeadAhead;
@@ -81,6 +83,8 @@ namespace HaulBuilder
             _LeadAhead = new Boolean[Total];
             _LeadBehind = new Boolean[Total];
             (_StationOfPoint, _PointStart, _Point) = Assign(Total);
+            _CanOpen = (Boolean[])_Open.Clone();
+            _CanFill = (Boolean[])_FillOpen.Clone();
             Survey(Total);
             Reachable = FindReachable();
         }
@@ -147,6 +151,26 @@ namespace HaulBuilder
         public Boolean Lead(Int32 Station, Int32 Direction)
         {
             return (Direction > 0) ? _LeadAhead[Station] : _LeadBehind[Station];
+        }
+
+        /// <summary>Writes which lanes run where, to make sense of the lane numbers in the trace.</summary>
+        public void Describe(DebugTrace Trace)
+        {
+            foreach (LaneSet Set in _Sets)
+            {
+                Double Compass = 90.0 - (Set.Heading * Constants.DEGREES_PER_HALF_TURN / Math.PI);
+                Trace.Say($"Lanes {Set.FirstLane} to {Set.FirstLane + Set.Lanes - 1}: heading {((Compass % 180.0) + 180.0) % 180.0:F1} deg, {Set.Pitch:F3} m apart, {Set.Stations} stations, surface {Set.Surface}");
+            }
+        }
+
+        /// <summary>Finds again where the machine can work, after the room has changed.</summary>
+        public void Resurvey()
+        {
+            Array.Copy(_CanOpen, _Open, _Open.Length);
+            Array.Copy(_CanFill, _FillOpen, _FillOpen.Length);
+            Array.Clear(_LeadAhead);
+            Array.Clear(_LeadBehind);
+            Survey(_FirstStation[LaneCount]);
         }
 
         /// <summary>Same direction of travel, whichever way along it.</summary>

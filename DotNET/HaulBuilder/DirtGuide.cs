@@ -14,6 +14,7 @@ namespace HaulBuilder
         private readonly Int32 _Height;
         private readonly Single[] _Cut;
         private readonly Single[] _Fill;
+        private readonly List<(Double FromX, Double FromY, Double ToX, Double ToY, Double Yards)> _Trips = new List<(Double FromX, Double FromY, Double ToX, Double ToY, Double Yards)>();
 
         public DirtGuide(Ground Ground)
         {
@@ -59,7 +60,7 @@ namespace HaulBuilder
                 return;
             }
 
-            (Double[] U, Double[] V, Double Mean) = Match(From, To);
+            (Double[] U, Double[] V, Double Mean) = Match(From, To, (I, J, Mass) => _Trips.Add((From[I].X, From[I].Y, To[J].X, To[J].Y, Mass * Cut * Ground.YardsPerMetre)));
             AverageCarryM = Mean;
             Parallel.For(0, _Cut.Length, K =>
             {
@@ -85,6 +86,12 @@ namespace HaulBuilder
         /// <summary>Metres the average yard would be carried in the best possible plan.</summary>
         public Double AverageCarryM { get; }
 
+        /// <summary>Where the best possible plan carries dirt from and to, and how many yards.</summary>
+        public IReadOnlyList<(Double FromX, Double FromY, Double ToX, Double ToY, Double Yards)> Trips
+        {
+            get { return _Trips; }
+        }
+
         /// <summary>Worth of digging here, in metres of carrying.</summary>
         public Double Cut(Double X, Double Y)
         {
@@ -103,7 +110,8 @@ namespace HaulBuilder
         /// </summary>
         internal static (Double[] U, Double[] V, Double Mean) Match(
             List<(Double X, Double Y, Double Mass)> From,
-            List<(Double X, Double Y, Double Mass)> To)
+            List<(Double X, Double Y, Double Mass)> To,
+            Action<Int32, Int32, Double>? Each = null)
         {
             Int32 N = From.Count;
             Int32 M = To.Count;
@@ -263,6 +271,10 @@ namespace HaulBuilder
                 for (Int32 J = 0; J < M; J += 1)
                 {
                     Sum += Flow[I, J] * Cost[I, J];
+                    if (Flow[I, J] > Small)
+                    {
+                        Each?.Invoke(I, J, Flow[I, J]);
+                    }
                 }
             }
 

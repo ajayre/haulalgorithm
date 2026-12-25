@@ -14,7 +14,14 @@ namespace HaulBuilder
         /// <summary>The outer lane may sit this far off square with the field edge.</summary>
         private const Double EDGE_SLACK_M = 0.6;
 
-        private readonly Single[] _Room;
+        /// <summary>Room with nothing parked in the field.</summary>
+        private readonly Single[] _Bare;
+
+        /// <summary>Distance to the field edge.</summary>
+        private readonly Single[] _Edge;
+
+        /// <summary>Room now, beside the pivot arm where it is parked.</summary>
+        private Single[] _Room;
         private readonly Int32 _Width;
         private readonly Int32 _Height;
         private readonly Double _Margin;
@@ -81,6 +88,37 @@ namespace HaulBuilder
                     _Room[K] = (Single)Room;
                 }
             });
+            _Bare = _Room;
+            _Edge = In;
+        }
+
+        /// <summary>Metres from a place in the field to its edge.</summary>
+        public Double ToEdge(Double X, Double Y)
+        {
+            Int32 Column = (Int32)((X + _Margin) / CELL);
+            Int32 Row = (Int32)((Y + _Margin) / CELL);
+            return ((X < -_Margin) || (Y < -_Margin) || (Column >= _Width) || (Row >= _Height)) ? 0.0 : _Edge[(Row * _Width) + Column];
+        }
+
+        /// <summary>Takes the room beside the pivot arm out of the map, with the arm at one bearing.</summary>
+        public void Park(PivotArm Arm, Double BearingDeg)
+        {
+            Single[] Now = new Single[_Bare.Length];
+            Parallel.For(0, _Height, Row =>
+            {
+                for (Int32 Column = 0; Column < _Width; Column += 1)
+                {
+                    Int32 K = (Row * _Width) + Column;
+                    Now[K] = Math.Min(_Bare[K], (Single)Arm.Room(((Column + 0.5) * CELL) - _Margin, ((Row + 0.5) * CELL) - _Margin, BearingDeg));
+                }
+            });
+            _Room = Now;
+        }
+
+        /// <summary>Forgets the pivot arm.</summary>
+        public void Unpark()
+        {
+            _Room = _Bare;
         }
 
         /// <summary>Metres of room at a place. Below zero the machine may not be there.</summary>

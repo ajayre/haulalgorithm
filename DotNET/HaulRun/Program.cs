@@ -8,7 +8,7 @@ namespace HaulRun
 {
     /// <summary>
     /// Plans one field from a settings file.
-    /// HaulRun survey.agd [settings.json] [--out folder] [--leave-ft 33] [--stop 20]
+    /// HaulRun survey.agd [settings.json] [--out folder] [--leave-ft 33] [--stop 20] [--debug trace.txt]
     /// </summary>
     internal static class Program
     {
@@ -23,8 +23,15 @@ namespace HaulRun
                     case "--out":
                         Out = Args[++I];
                         break;
+                    case "--debug":
+                        Options.DebugTracePath = Args[++I];
+                        break;
                     case "--leave-ft":
                         Options.LeaveFieldFt = Double.Parse(Args[++I], CultureInfo.InvariantCulture);
+                        break;
+                    case "--pivot":
+                        String[] Xy = Args[++I].Split(',');
+                        Options.Pivot = new CenterPivot(Double.Parse(Xy[0], CultureInfo.InvariantCulture), Double.Parse(Xy[1], CultureInfo.InvariantCulture)) { ClearanceFt = Double.Parse(Xy[2], CultureInfo.InvariantCulture) };
                         break;
                     case "--stop":
                         Options.StopBcyPerAcre = Double.Parse(Args[++I], CultureInfo.InvariantCulture);
@@ -45,7 +52,7 @@ namespace HaulRun
 
             if (Options.AgdPath.Length == 0)
             {
-                Console.Error.WriteLine("HaulRun survey.agd [settings.json] [--out folder] [--leave-ft 33] [--stop 20]");
+                Console.Error.WriteLine("HaulRun survey.agd [settings.json] [--out folder] [--leave-ft 33] [--stop 20] [--debug trace.txt]");
                 return 2;
             }
 

@@ -12,7 +12,15 @@ namespace HaulBuilder
         /// <returns>The plan. It has been driven over the original survey and measured.</returns>
         public HaulBuilderResult Run(HaulBuilderOptions Options, IProgress<Double>? Progress = null, CancellationToken Cancel = default)
         {
-            return Run(Options, Agd.Parse(Options.AgdPath), Progress, Cancel);
+            return Traced(
+                Options,
+                Trace =>
+                {
+                    Trace?.Input(Options.AgdPath);
+                    return Agd.Parse(Options.AgdPath);
+                },
+                Progress,
+                Cancel);
         }
 
         /// <summary>
@@ -25,30 +33,94 @@ namespace HaulBuilder
         /// <returns>The plan. It has been driven over the original survey and measured.</returns>
         public HaulBuilderResult Run(HaulBuilderOptions Options, AgdField Field, IProgress<Double>? Progress = null, CancellationToken Cancel = default)
         {
+            return Traced(Options, _ => Field, Progress, Cancel);
+        }
+
+        /// <summary>Makes the plan, with a debug trace when one is asked for. A run that fails is traced as well.</summary>
+        private static HaulBuilderResult Traced(HaulBuilderOptions Options, Func<DebugTrace?, AgdField> Read, IProgress<Double>? Progress, CancellationToken Cancel)
+        {
+            if (String.IsNullOrWhiteSpace(Options.DebugTracePath))
+            {
+                return Plan(Options, Read(null), null, Progress, Cancel);
+            }
+
+            using DebugTrace Trace = new DebugTrace(Options.DebugTracePath);
+            try
+            {
+                Trace.Begin(Options);
+                Trace.Heading("Field");
+                return Plan(Options, Read(Trace), Trace, Progress, Cancel);
+            }
+            catch (Exception Problem)
+            {
+                Trace.Fail(Problem);
+                throw;
+            }
+        }
+
+        private static HaulBuilderResult Plan(HaulBuilderOptions Options, AgdField Field, DebugTrace? Trace, IProgress<Double>? Progress, CancellationToken Cancel)
+        {
             Options.Validate();
             Machine Machine = new Machine(Options);
+            Trace?.Say($"Survey read: {Field.Points.Count} points, {Field.Boundary.Count} on the boundary, {Field.Skipped} skipped");
             Ground Ground = Ground.FromField(Field);
+            Trace?.Say($"Ground: {Ground.Count} points {Ground.Spacing:F3} m apart, {Ground.Acres:F2} acres, origin {Ground.OriginX:F2}, {Ground.OriginY:F2}");
             RoadPads Raised = RoadPads.Apply(Ground, Options, Machine);
+            foreach (RaisedSurface Built in Raised.Surfaces)
+            {
+                Trace?.Say($"{Built.Name} is surface {Built.Surface}: {Built.FillBcy:F0} yd, {Built.BuildHeightM * 1000.0:F0} mm high, {Built.WidthM:F1} m wide, {Built.HandFillBcy:F1} yd by hand");
+            }
+
+            Trace?.Say($"Field lowered {Raised.FieldLoweredM * 1000.0:F1} mm to supply roads and pads");
             Double[] Start = (Double[])Ground.Delta.Clone();
             Double Cut = Ground.CutLeft(Machine.Tolerance);
             Double Surplus = Ground.CutLeft(0.0) - Ground.FillLeft(0.0, Machine.Shrink);
 
+            Trace?.Say($"To cut {Cut:F0} yd, to fill {Ground.FillLeft(Machine.Tolerance, Machine.Shrink):F0} yd, surplus {Surplus:F0} yd");
             Clearance Room = new Clearance(Ground, Machine, Options.LeaveFieldFt * Constants.FEET_TO_METERS, Options.KeepOut, Raised.Wells);
+            PivotArm? Arm = null;
+            if (Options.Pivot != null)
+            {
+                Double ToEdge = Room.ToEdge(Options.Pivot.X - Ground.OriginX, Options.Pivot.Y - Ground.OriginY);
+                if (ToEdge <= 0.0)
+                {
+                    throw new InvalidOperationException("The pivot point is outside the field.");
+                }
+
+                Arm = new PivotArm(Options.Pivot, Ground, Machine, ToEdge);
+
+                // The machine may never drive over the pivot point, wherever the arm is.
+                Room = new Clearance(Ground, Machine, Options.LeaveFieldFt * Constants.FEET_TO_METERS, Options.KeepOut, Raised.Wells.Append((Arm.X, Arm.Y, Arm.KeepFromPoint)));
+                Trace?.Say($"Pivot arm {Arm.Length:F1} m long, machine keeps {Arm.KeepAway:F1} m from it and {Arm.KeepFromPoint:F1} m from the pivot point");
+            }
+
             FieldLanes Lanes = new FieldLanes(Ground, Machine, Room, Raised.Guides);
-            HaulPlanner Planner = new HaulPlanner(Ground, Machine, Room, Lanes, Options.StopBcyPerAcre * Ground.Acres, Options.SmallestLoadPct / 100.0 * Machine.Bowl);
+            if (Trace != null)
+            {
+                Trace.Say($"Lanes: {Lanes.LaneCount}. Points in reach: {Lanes.Reachable.Count(R => R)} of {Ground.Count}, with {Ground.CutLeft(Machine.Tolerance, Lanes.Reachable):F0} yd to cut");
+                Lanes.Describe(Trace);
+                Trace.Machine(Machine);
+                Trace.Heading("Planning");
+            }
+
+            HaulPlanner Planner = new HaulPlanner(Ground, Machine, Room, Lanes, Options.StopBcyPerAcre * Ground.Acres, Options.SmallestLoadPct / 100.0 * Machine.Bowl, Arm, Trace);
             List<Haul> Hauls = Planner.Plan(Progress, Cancel);
             (List<RoutePoint> Route, List<RouteRun> Runs) = new RouteWriter(Lanes, Machine, Ground).Write(Hauls);
+            Trace?.Heading("Route check");
+            Trace?.Say($"Route written: {Hauls.Count} hauls, {Runs.Count} runs, {Route.Count} points");
 
             // Start again from the survey and drive the route for real. Everything reported comes from this.
             Array.Copy(Start, Ground.Delta, Start.Length);
-            RouteReport Check = RouteCheck.Drive(Route, Runs, Ground, Machine, Room);
+            Room.Unpark();
+            RouteReport Check = RouteCheck.Drive(Route, Runs, Ground, Machine, Room, Arm, Planner.Stops, Trace);
+            Trace?.Say($"Route driven over the survey");
             foreach (RaisedSurface Built in Raised.Surfaces)
             {
                 Built.FillLeftBcy = RoadPads.Missing(Ground, Machine, Built.Surface, Machine.Tolerance);
                 Built.FinishedShare = Share(Ground, Machine.Tolerance, Built.Surface);
             }
 
-            return new HaulBuilderResult
+            HaulBuilderResult Result = new HaulBuilderResult
             {
                 Options = Options,
                 Field = Field,
@@ -70,8 +142,12 @@ namespace HaulBuilder
                 SurplusBcy = Surplus,
                 FieldLoweredM = Raised.FieldLoweredM,
                 StopReason = Planner.StopReason,
+                PivotStops = Planner.Stops,
+                PivotArmM = Arm?.Length ?? 0.0,
                 FinishedShare = Share(Ground, Machine.Tolerance, null),
             };
+            Trace?.Finish(Result, Machine);
+            return Result;
         }
 
         private static Double Share(Ground Ground, Double Tolerance, Int32? Surface)
