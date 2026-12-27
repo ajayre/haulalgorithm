@@ -164,6 +164,112 @@ namespace HaulBuilder.Tests
         }
 
         [Fact]
+        public void A_road_round_a_curve_is_built_right_across_with_no_slots()
+        {
+            HaulBuilderOptions Options = new HaulBuilderOptions();
+            (Double X, Double Y)[] Curve =
+            {
+                (25.0, 70.0), (60.0, 70.0), (68.0, 71.4), (75.0, 75.5), (80.2, 81.7), (83.0, 89.3), (83.0, 135.0),
+            };
+            Options.Roads.Add(new RoadCentreline(Curve.Select(P => (TestFields.EAST + P.X, TestFields.NORTH + P.Y)).ToList()));
+            HaulBuilderResult Plan = new HaulBuilderEngine().Run(Options, TestFields.Slope());
+            TestFields.AssertDrivable(Plan);
+            Assert.True(MissingAcross(Plan, Curve) < 0.10, Plan.Summary());
+        }
+
+        /// <summary>The most that is missing, on average, from any line straight across a road. A slot shows up as a line that was never filled.</summary>
+        private static Double MissingAcross(HaulBuilderResult Plan, (Double X, Double Y)[] Road)
+        {
+            Double Most = 0.0;
+            for (Int32 V = 1; V < Road.Length; V += 1)
+            {
+                Double Dx = Road[V].X - Road[V - 1].X;
+                Double Dy = Road[V].Y - Road[V - 1].Y;
+                Double Length = Math.Sqrt((Dx * Dx) + (Dy * Dy));
+                foreach (IGrouping<Int32, Double> Line in Plan.Surface
+                    .Where(P => P.Surface == 1)
+                    .Select(P => (Along: (((P.X - TestFields.EAST - Road[V - 1].X) * Dx) + ((P.Y - TestFields.NORTH - Road[V - 1].Y) * Dy)) / Length,
+                        Across: (((P.Y - TestFields.NORTH - Road[V - 1].Y) * Dx) - ((P.X - TestFields.EAST - Road[V - 1].X) * Dy)) / Length,
+                        P.EndM))
+                    .Where(P => (P.Along >= 0.0) && (P.Along <= Length) && (Math.Abs(P.Across) < 2.0))
+                    .GroupBy(P => (Int32)(P.Along / 0.7), P => P.EndM))
+                {
+                    Most = (Line.Count() >= 4) ? Math.Max(Most, -Line.Average()) : Most;
+                }
+            }
+
+            return Most;
+        }
+
+        [Fact]
+        public void The_checker_finds_the_road_that_cannot_be_built()
+        {
+            RoadChecker Checker = new RoadChecker(new HaulBuilderOptions(), TestFields.Slope());
+            RoadCentreline Road(params (Double X, Double Y)[] At)
+            {
+                return new RoadCentreline(At.Select(P => (TestFields.EAST + P.X, TestFields.NORTH + P.Y)).ToList());
+            }
+
+            Assert.All(Checker.Check(Road((40.0, 80.0), (120.0, 80.0))), S => Assert.True(S.CanBuild));
+
+            // Along the edge there is room beside it, but none to run out at the far end.
+            List<RoadStretch> Edge = Checker.Check(Road((40.0, 4.0), (159.0, 4.0)));
+            Assert.Equal(2, Edge.Count);
+            Assert.True(Edge[0].CanBuild);
+            Assert.False(Edge[1].CanBuild);
+            Assert.InRange(Edge[1].FromM, 90.0, 110.0);
+
+            // The outer blade would hang over the edge.
+            Assert.All(Checker.Check(Road((40.0, 1.0), (100.0, 1.0))), S => Assert.False(S.CanBuild));
+        }
+
+        [Fact]
+        public void The_reach_map_agrees_with_the_checker()
+        {
+            const Int32 LANES = 2;
+            RoadChecker Checker = new RoadChecker(new HaulBuilderOptions(), TestFields.Slope());
+            RoadReachMap Map = Checker.Reach(LANES, 1.0);
+            RoadReach At(Double X, Double Y)
+            {
+                Int32 Column = (Int32)(TestFields.EAST + X - Map.WestM);
+                Int32 Row = (Int32)(TestFields.NORTH + Y - Map.SouthM);
+                return Map.Cells[(Row * Map.Width) + Column];
+            }
+
+            Assert.Equal(RoadReach.AnyDirection, At(80.0, 80.0));
+            Assert.Equal(RoadReach.SomeDirections, At(80.0, 5.0));
+            Assert.Equal(RoadReach.Nowhere, At(80.0, 0.5));
+            Assert.Equal(RoadReach.Nowhere, At(3.0, 3.0));
+
+            // No road that can be built has its middle where the map says none can go.
+            for (Double Turn = 0.0; Turn < Math.PI; Turn += Math.PI / 12.0)
+            {
+                for (Double Off = 1.5; Off < 80.0; Off += 6.0)
+                {
+                    (Double Sin, Double Cos) = Math.SinCos(Turn);
+                    RoadCentreline Road = new RoadCentreline(new[]
+                    {
+                        (TestFields.EAST + Off - (3.0 * Cos), TestFields.NORTH + Off - (3.0 * Sin)),
+                        (TestFields.EAST + Off + (3.0 * Cos), TestFields.NORTH + Off + (3.0 * Sin)),
+                    });
+                    if (Checker.LanesAcross(Road) == LANES && Checker.Check(Road).All(S => S.CanBuild))
+                    {
+                        Assert.NotEqual(RoadReach.Nowhere, At(Off, Off));
+                    }
+                }
+            }
+        }
+
+        [Fact]
+        public void A_road_keeps_its_name_in_the_report()
+        {
+            HaulBuilderOptions Options = new HaulBuilderOptions();
+            Options.Roads.Add(new RoadCentreline(new[] { (TestFields.EAST + 40.0, TestFields.NORTH + 80.0), (TestFields.EAST + 120.0, TestFields.NORTH + 80.0) }) { Name = "South levee" });
+            HaulBuilderResult Plan = new HaulBuilderEngine().Run(Options, TestFields.Slope());
+            Assert.Equal("South levee", Plan.RoadsAndPads[0].Name);
+        }
+
+        [Fact]
         public void A_pad_on_high_ground_is_cut_down()
         {
             HaulBuilderOptions Options = new HaulBuilderOptions();

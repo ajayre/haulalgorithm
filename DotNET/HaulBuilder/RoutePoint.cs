@@ -150,6 +150,11 @@ namespace HaulBuilder
                 At = Last + Math.Sign(Back ? Run.From - Run.To : Run.To - Run.From);
             }
 
+            // The run can end a little past the last place the blade was down, where there is room to drive off.
+            Int32 End = Back ? Run.From : Run.To;
+            Int32 Way = Math.Sign(Back ? Run.From - Run.To : Run.To - Run.From);
+            Go(Haul, Phase, 0, Math.Max(0, ((End - At) * Way) + Math.Abs(Way)) * FieldLanes.STATION, 0);
+
             Go(Haul, Out, 0, _Machine.Lead, 0);
         }
 

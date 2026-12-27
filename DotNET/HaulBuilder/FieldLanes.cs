@@ -17,6 +17,9 @@ namespace HaulBuilder
         /// </summary>
         private const Double ONE_SURFACE = 0.90;
 
+        /// <summary>Runs that meet at a sharper bend than this, in radians, are left to overlap.</summary>
+        private const Double SHARPEST_SHARED_BEND = 1.6;
+
         /// <summary>Keeps survey points from landing exactly on the line between two lanes.</summary>
         private const Double OFF_LINE_M = 0.0013;
 
@@ -86,6 +89,7 @@ namespace HaulBuilder
             _CanOpen = (Boolean[])_Open.Clone();
             _CanFill = (Boolean[])_FillOpen.Clone();
             Survey(Total);
+            ShareBends(Guides);
             Reachable = FindReachable();
         }
 
@@ -501,6 +505,86 @@ namespace HaulBuilder
             });
         }
 
+        /// <summary>
+        /// Splits the ground at each bend in a road between the two runs that meet there.
+        /// Left to overlap, each run fills some of the other's ground. All that is left between them is a slot across
+        /// the road, too short to be worth a dump, and water would run out through it.
+        /// </summary>
+        private void ShareBends(IReadOnlyList<LaneGuide> Guides)
+        {
+            Int32 First = _Sets.Count - Guides.Count;
+            for (Int32 G = 0; G < Guides.Count; G += 1)
+            {
+                if (Guides[G].Follows < 0)
+                {
+                    continue;
+                }
+
+                LaneGuide From = Guides[Guides[G].Follows];
+                LaneSet Before = _Sets[First + Guides[G].Follows];
+                LaneSet After = _Sets[First + G];
+                Double Bend = Math.IEEERemainder(Guides[G].Heading - From.Heading, 2.0 * Math.PI);
+                if (Math.Abs(Bend) > SHARPEST_SHARED_BEND)
+                {
+                    continue;
+                }
+
+                Double Slant = Math.Tan(Bend * Constants.HALF_SCALE);
+                Double Spare = Math.Abs(Slant) * _Machine.Blade * Constants.HALF_SCALE;
+                for (Int32 K = 0; K < After.Lanes; K += 1)
+                {
+                    // The line that halves the bend crosses the lanes on the inside of it sooner.
+                    Double Left = (K + Constants.HALF_SCALE - (After.Lanes * Constants.HALF_SCALE)) * _Machine.Blade;
+                    Int32 Last = Math.Min(Before.Stations - 1, (Int32)Math.Floor(((2.0 * From.HalfLength) - From.Beyond - (Left * Slant) + Spare) / STATION));
+                    Int32 Start = Math.Max(0, (Int32)Math.Floor((Guides[G].Beyond + (Left * Slant) - Spare) / STATION));
+
+                    // Where only one of the two can get at the ground, it keeps all of it.
+                    if (Works(Before.FirstLane + K, Last) && Works(After.FirstLane + K, Start))
+                    {
+                        CloseFill(Before.FirstLane + K, Last + 1, Before.Stations - 1);
+                        CloseFill(After.FirstLane + K, 0, Start - 1);
+                    }
+                }
+            }
+        }
+
+        /// <summary>True when the machine can be driven onto a lane before a station, over it, and off after it.</summary>
+        private Boolean Works(Int32 Lane, Int32 Station)
+        {
+            if ((Station < 0) || (Station >= Stations(Lane)))
+            {
+                return false;
+            }
+
+            Boolean Reaches(Int32 Direction)
+            {
+                for (Int32 S = Station; (S >= 0) && (S < Stations(Lane)) && _Pass[_FirstStation[Lane] + S]; S += Direction)
+                {
+                    if (Lead(_FirstStation[Lane] + S, Direction))
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+            }
+
+            return Reaches(1) && Reaches(-1);
+        }
+
+        /// <summary>Stops a lane building the road over some of its stations. It may still drive over them and cut.</summary>
+        private void CloseFill(Int32 Lane, Int32 From, Int32 To)
+        {
+            for (Int32 K = _FirstStation[Lane] + From; K <= _FirstStation[Lane] + To; K += 1)
+            {
+                if (_Raised[K])
+                {
+                    _FillOpen[K] = false;
+                    _CanFill[K] = false;
+                }
+            }
+        }
+
         private Boolean[] FindReachable()
         {
             Boolean[] Result = new Boolean[_Ground.Count];
@@ -548,16 +632,22 @@ namespace HaulBuilder
 
         private Boolean CanLeave(Pose At)
         {
-            Double HalfCircle = Math.PI * _Machine.Radius;
-            if (!Dubins.Sweep(ref At, 0, _Machine.Lead, _Machine.Radius, _Room))
+            return CanLeave(At, _Machine, _Room);
+        }
+
+        /// <summary>True when the machine can drive straight on from a place for its own length and then has room to turn round.</summary>
+        internal static Boolean CanLeave(Pose At, Machine Machine, Clearance Room)
+        {
+            Double HalfCircle = Math.PI * Machine.Radius;
+            if (!Dubins.Sweep(ref At, 0, Machine.Lead, Machine.Radius, Room))
             {
                 return false;
             }
 
             Pose Left = At;
             Pose Right = At;
-            return Dubins.Sweep(ref Left, 1, HalfCircle, _Machine.Radius, _Room)
-                || Dubins.Sweep(ref Right, -1, HalfCircle, _Machine.Radius, _Room);
+            return Dubins.Sweep(ref Left, 1, HalfCircle, Machine.Radius, Room)
+                || Dubins.Sweep(ref Right, -1, HalfCircle, Machine.Radius, Room);
         }
 
         /// <summary>Parallel lanes at one heading.</summary>

@@ -7,7 +7,9 @@ namespace HaulBuilder
     /// <param name="Heading">Direction of the lanes, in radians from east.</param>
     /// <param name="HalfLength">Half the length of the run.</param>
     /// <param name="Lanes">Blade widths across the run.</param>
-    internal readonly record struct LaneGuide(Int32 Surface, Double X, Double Y, Double Heading, Double HalfLength, Int32 Lanes);
+    /// <param name="Follows">The guide this one carries on from at a bend in a road, or -1.</param>
+    /// <param name="Beyond">How far each end of the run reaches past the road vertex there, in metres.</param>
+    internal readonly record struct LaneGuide(Int32 Surface, Double X, Double Y, Double Heading, Double HalfLength, Int32 Lanes, Int32 Follows = -1, Double Beyond = 0.0);
 
     /// <summary>What was built for one road or pad.</summary>
     public sealed class RaisedSurface
@@ -87,17 +89,23 @@ namespace HaulBuilder
             return Built;
         }
 
+        /// <summary>Enough whole blade widths that the finished top, after one side slope is trimmed, is the roadbed.</summary>
+        public static Int32 LanesAcross(RoadCentreline Road, HaulBuilderOptions Options, Machine Machine)
+        {
+            Double Height = (Road.HeightFt ?? Options.RoadHeightFt) * Constants.FEET_TO_METERS;
+            Double Side = Road.SideSlope ?? Options.RoadSideSlope;
+            Double Bed = (Road.MinRoadbedFt ?? Options.RoadMinRoadbedFt) * Constants.FEET_TO_METERS;
+            Int32 Lanes = Math.Max(1, (Int32)Math.Ceiling(((Bed + (Side * Height)) / Machine.Blade) - 1e-6));
+            return Math.Max(Lanes, Road.MinLanes ?? Options.RoadMinLanes);
+        }
+
         private void AddRoad(Ground Ground, HaulBuilderOptions Options, Machine Machine, RoadCentreline Road, Int32 Number, Double[] Raise)
         {
             Double Lane = Machine.Blade;
             Double Height = (Road.HeightFt ?? Options.RoadHeightFt) * Constants.FEET_TO_METERS;
             Double Side = Road.SideSlope ?? Options.RoadSideSlope;
-            Double Bed = (Road.MinRoadbedFt ?? Options.RoadMinRoadbedFt) * Constants.FEET_TO_METERS;
             Double Cross = (Road.CrossSlopePct ?? Options.RoadCrossSlopePct) / 100.0;
-
-            // Enough whole blade widths that the finished top, after one side slope is trimmed, is the roadbed.
-            Int32 Lanes = Math.Max(1, (Int32)Math.Ceiling(((Bed + (Side * Height)) / Lane) - 1e-6));
-            Lanes = Math.Max(Lanes, Road.MinLanes ?? Options.RoadMinLanes);
+            Int32 Lanes = LanesAcross(Road, Options, Machine);
             Double Half = Lanes * Lane * Constants.HALF_SCALE;
             Double Top = Math.Max(0.0, (Lanes * Lane) - (Side * Height));
             Double Section = (Height * Top) + (Cross * Top * Top * 0.25) + (Side * Height * Height);
@@ -105,11 +113,12 @@ namespace HaulBuilder
             Int32 Surface = Surfaces.Count + 1;
             Surfaces.Add(new RaisedSurface
             {
-                Name = "Road " + Number,
+                Name = String.IsNullOrWhiteSpace(Road.Name) ? "Road " + Number : Road.Name,
                 Surface = Surface,
                 BuildHeightM = Flat,
                 WidthM = Lanes * Lane,
             });
+            Int32 Before = -1;
             for (Int32 V = 1; V < Road.Vertices.Count; V += 1)
             {
                 Double Ax = Road.Vertices[V - 1].X - Ground.OriginX;
@@ -147,7 +156,10 @@ namespace HaulBuilder
                     (Ay + By) * Constants.HALF_SCALE,
                     Math.Atan2(By - Ay, Bx - Ax),
                     (Length * Constants.HALF_SCALE) + Half,
-                    Lanes + (2 * SHOULDER_LANES)));
+                    Lanes + (2 * SHOULDER_LANES),
+                    Before,
+                    Half));
+                Before = Guides.Count - 1;
             }
         }
 

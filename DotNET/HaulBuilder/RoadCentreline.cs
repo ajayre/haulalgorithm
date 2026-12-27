@@ -23,6 +23,9 @@ namespace HaulBuilder
             this.Vertices = new List<(Double X, Double Y)>(Vertices);
         }
 
+        /// <summary>Gets or sets the name used in reports. Empty gives the road a number.</summary>
+        public String Name { get; set; } = String.Empty;
+
         /// <summary>Gets the ordered centreline vertices in project metres.</summary>
         public List<(Double X, Double Y)> Vertices { get; }
 
@@ -50,6 +53,7 @@ namespace HaulBuilder
             )
         {
             RoadCentreline Copy = new RoadCentreline(Vertices);
+            Copy.Name = Name;
             Copy.HeightFt = HeightFt;
             Copy.SideSlope = SideSlope;
             Copy.CrossSlopePct = CrossSlopePct;
