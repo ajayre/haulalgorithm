@@ -145,6 +145,7 @@ namespace HaulBuilder
             }
 
             Line("Stopped          {0}", StopReason);
+            Line("Deepest trench   {0:F0} mm below both sides, after haul {1}", 1000.0 * Check.DeepestTrenchM, Check.DeepestTrenchHaul);
             Line("Route check      {0}: {1} breaks, {2} tight turns, {3} points without room, {4} unbalanced hauls, worst run off by {5:F2} yd{6}", Check.Good ? "good" : "FAULTS", Check.Breaks, Check.TightTurns, Check.NoRoom, Check.Unbalanced, Check.WorstRunErrorBcy, (PivotStops.Count == 0) ? String.Empty : String.Format(CultureInfo.InvariantCulture, ", {0} points too near the pivot", Check.NearPivot));
             return Text.ToString();
         }

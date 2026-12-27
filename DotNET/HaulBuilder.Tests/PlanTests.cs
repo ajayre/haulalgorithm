@@ -117,6 +117,19 @@ namespace HaulBuilder.Tests
         }
 
         [Fact]
+        public void A_deep_cut_comes_down_evenly()
+        {
+            AgdField Deep = TestFields.Slope(Depth: 0.6);
+            HaulBuilderResult Free = new HaulBuilderEngine().Run(new HaulBuilderOptions { MaxStepMm = 0.0 }, Deep);
+            HaulBuilderResult Level = new HaulBuilderEngine().Run(new HaulBuilderOptions { MaxStepMm = 200.0 }, Deep);
+            TestFields.AssertDrivable(Free);
+            TestFields.AssertDrivable(Level);
+            Assert.True(Free.Check.DeepestTrenchM > 0.25, Free.Summary());
+            Assert.True(Level.Check.DeepestTrenchM <= 0.2, Level.Summary());
+            Assert.True(Level.LeftPerAcre <= Free.LeftPerAcre + 5.0, Level.Summary());
+        }
+
+        [Fact]
         public void Without_a_pivot_there_is_nothing_to_move()
         {
             HaulBuilderResult Plan = new HaulBuilderEngine().Run(new HaulBuilderOptions(), TestFields.Slope());

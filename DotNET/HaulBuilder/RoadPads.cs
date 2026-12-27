@@ -86,6 +86,7 @@ namespace HaulBuilder
             }
 
             Built.Balance(Ground, Machine, Raise);
+            Ground.Rise = Built.Surfaces.Select(S => S.BuildHeightM).Prepend(0.0).ToArray();
             return Built;
         }
 

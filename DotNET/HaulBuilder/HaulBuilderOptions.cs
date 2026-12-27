@@ -61,6 +61,12 @@ namespace HaulBuilder
         /// <summary>Gets or sets the deepest cut or lift in one pass.</summary>
         public Double MaxDepthMm { get; set; } = 61.0;
 
+        /// <summary>
+        /// Gets or sets the most a lane may be cut below the ground beside it, or filled above it, while the field is worked.
+        /// It keeps the planner from digging one lane into a trench. Two passes are always allowed. Zero sets no limit.
+        /// </summary>
+        public Double MaxStepMm { get; set; } = 304.8;
+
         /// <summary>Gets or sets the blade width.</summary>
         public Double BladeWidthMm { get; set; } = 2590.8;
 
@@ -172,6 +178,7 @@ namespace HaulBuilder
             Positive(DieselPricePerGallon, nameof(DieselPricePerGallon));
             NotNegative(StopBcyPerAcre, nameof(StopBcyPerAcre));
             NotNegative(LeaveFieldFt, nameof(LeaveFieldFt));
+            NotNegative(MaxStepMm, nameof(MaxStepMm));
             NotNegative(SmallestLoadPct, nameof(SmallestLoadPct));
             if (Pivot != null)
             {

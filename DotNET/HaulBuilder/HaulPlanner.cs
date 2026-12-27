@@ -68,6 +68,7 @@ namespace HaulBuilder
         private readonly Machine _Machine;
         private readonly Clearance _Room;
         private readonly FieldLanes _Lanes;
+        private readonly StepLimit _Steps;
         private readonly Double _StopYards;
         private Double _LeastLoad;
         private readonly Double _CarryRate;
@@ -102,6 +103,7 @@ namespace HaulBuilder
             _Machine = Machine;
             _Room = Room;
             _Lanes = Lanes;
+            _Steps = new StepLimit(Ground, Machine, Lanes);
             _StopYards = StopYards;
             _LeastLoad = LeastLoad;
             _Turnround = new Drive[]?[2 * Lanes.First(Lanes.LaneCount)];
@@ -199,7 +201,20 @@ namespace HaulBuilder
                 }
 
                 _Trace?.Look();
+                _Steps.Look();
                 Haul? Next = Best();
+                if ((Next == null) && _Steps.Limits)
+                {
+                    // Ground that cannot be brought level with its surroundings first is better finished than left.
+                    _Steps.Eased = true;
+                    Next = Best();
+                    _Steps.Eased = false;
+                    if (Next != null)
+                    {
+                        _Trace?.Say($"Nothing left to do within the step limit, so it is eased for haul {Hauls.Count + 1}");
+                    }
+                }
+
                 if (Next == null)
                 {
                     _Trace?.NoHaul(Left);
@@ -825,7 +840,7 @@ namespace HaulBuilder
                     for (Int32 N = 0; N < Count; N += 1)
                     {
                         Int32 S = (Direction > 0) ? N : Count - 1 - N;
-                        if (!(Work[First + S] > 0.0) || !_Lanes.Lead(First + S, -Direction))
+                        if (!(Work[First + S] > 0.0) || !_Lanes.Lead(First + S, -Direction) || _Steps.TooFar(First + S, Cutting))
                         {
                             Unbroken = 0;
                             continue;
@@ -872,7 +887,7 @@ namespace HaulBuilder
             for (Int32 S = From, N = 1; (S >= 0) && (S < Count); S += Direction, N += 1)
             {
                 Int32 K = First + S;
-                if (!_Lanes.Pass(K))
+                if (!_Lanes.Pass(K) || ((Work[K] > 0.0) && _Steps.TooFar(K, Cutting)))
                 {
                     break;
                 }

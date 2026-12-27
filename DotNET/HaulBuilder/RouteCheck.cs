@@ -30,6 +30,12 @@ namespace HaulBuilder
         /// <summary>Gets metres driven in each phase.</summary>
         public Dictionary<RoutePhase, Double> DistanceM { get; } = new Dictionary<RoutePhase, Double>();
 
+        /// <summary>Gets the deepest a cut left its lane below the ground on both sides of it, in metres.</summary>
+        public Double DeepestTrenchM { get; internal set; }
+
+        /// <summary>Gets the haul that left the deepest trench.</summary>
+        public Int32 DeepestTrenchHaul { get; internal set; }
+
         /// <summary>Gets metres driven on full lock.</summary>
         public Double TurningM { get; internal set; }
 
@@ -237,9 +243,56 @@ namespace HaulBuilder
                 }
 
                 Bowl += Cutting ? Moved : -Moved;
+                Double Trench = Cutting ? TrenchLeft(First, Last, Run, Index, Ground) : 0.0;
+                if (Trench > Report.DeepestTrenchM)
+                {
+                    Report.DeepestTrenchM = Trench;
+                    Report.DeepestTrenchHaul = Run.Haul;
+                }
             }
 
             Balance();
+        }
+
+        /// <summary>
+        /// How far a cut lies below the ground on both sides of it. The lower side counts, because the machine can get out there.
+        /// It is the middle value along the cut, so one hole beside it does not decide it.
+        /// </summary>
+        private static Double TrenchLeft(RoutePoint First, RoutePoint Last, RouteRun Run, PointIndex Index, Ground Ground)
+        {
+            Double Ax = First.X - Ground.OriginX;
+            Double Ay = First.Y - Ground.OriginY;
+            Double Length = Geometry.Distance(First.X, First.Y, Last.X, Last.Y);
+            Double Ux = (Last.X - First.X) / Length;
+            Double Uy = (Last.Y - First.Y) / Length;
+            Int32 Count = (Int32)(Length / Run.WidthM);
+            if (Count < 3)
+            {
+                return 0.0;
+            }
+
+            // Along the cut in squares of one blade width: the lane itself, and the same width on its left and right.
+            Double[,] Sum = new Double[Count, 3];
+            Int32[,] Points = new Int32[Count, 3];
+            foreach (Int32 I in Index.Around(Ax + (Ux * Length * 0.5), Ay + (Uy * Length * 0.5), (Length * Constants.HALF_SCALE) + (2.0 * Run.WidthM)))
+            {
+                Double Dx = Ground.X[I] - Ax;
+                Double Dy = Ground.Y[I] - Ay;
+                Int32 Square = (Int32)Math.Floor(((Dx * Ux) + (Dy * Uy)) / Run.WidthM);
+                Int32 Side = (Int32)Math.Floor((((Dy * Ux) - (Dx * Uy)) / Run.WidthM) + 1.5);
+                if ((Square >= 0) && (Square < Count) && (Side >= 0) && (Side < 3))
+                {
+                    Sum[Square, Side] += Ground.AboveField(I);
+                    Points[Square, Side] += 1;
+                }
+            }
+
+            Double[] Depth = Enumerable.Range(0, Count)
+                .Where(S => (Points[S, 0] > 0) && (Points[S, 1] > 0) && (Points[S, 2] > 0))
+                .Select(S => Math.Min(Sum[S, 0] / Points[S, 0], Sum[S, 2] / Points[S, 2]) - (Sum[S, 1] / Points[S, 1]))
+                .Order()
+                .ToArray();
+            return (Depth.Length < 3) ? 0.0 : Depth[Depth.Length / 2];
         }
 
         private static Double Sweep(RoutePoint First, RoutePoint Last, RouteRun Run, Boolean Cutting, PointIndex Index, Ground Ground, Machine Machine)

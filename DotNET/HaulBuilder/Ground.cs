@@ -40,6 +40,15 @@ namespace HaulBuilder
         /// <summary>Which surface each point belongs to.</summary>
         public Int32[] Surface { get; }
 
+        /// <summary>Gets or sets how far each surface is built above the field, in metres, by surface number.</summary>
+        public Double[] Rise { get; set; } = new Double[1];
+
+        /// <summary>Height of a point above the finished field beside it. On a road or pad that is not its own design.</summary>
+        public Double AboveField(Int32 Point)
+        {
+            return Delta[Point] + Rise[Math.Max(FIELD, Surface[Point])];
+        }
+
         public Double Spacing { get; }
 
         public Double OriginX { get; }

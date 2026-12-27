@@ -136,6 +136,12 @@ namespace HaulBuilder
             return _Sets[_SetOfLane[Lane]].Pitch;
         }
 
+        /// <summary>The survey points under the blade at a station.</summary>
+        public ReadOnlySpan<Int32> PointsAt(Int32 Station)
+        {
+            return _Point.AsSpan(_PointStart[Station], _PointStart[Station + 1] - _PointStart[Station]);
+        }
+
         /// <summary>True when a station is on a road or pad.</summary>
         public Boolean Raised(Int32 Station)
         {

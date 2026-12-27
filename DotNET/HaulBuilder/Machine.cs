@@ -30,6 +30,7 @@ namespace HaulBuilder
             Bowl = Options.ScraperCapacityLcy / Options.SwellFactor;
             Blade = Options.BladeWidthMm / Constants.MILLIMETERS_PER_METER;
             Lift = Options.MaxDepthMm / Constants.MILLIMETERS_PER_METER;
+            MaxStep = Options.MaxStepMm / Constants.MILLIMETERS_PER_METER;
             Tolerance = Options.ToleranceMm / Constants.MILLIMETERS_PER_METER;
             Shrink = Options.CutFillRatio;
             Radius = Options.MinimumTurningDiameterFt * Constants.HALF_SCALE * Constants.FEET_TO_METERS;
@@ -48,6 +49,9 @@ namespace HaulBuilder
         public Double Bowl { get; }
 
         public Double Blade { get; }
+
+        /// <summary>Most a lane may end up below or above the ground beside it. Zero is no limit.</summary>
+        public Double MaxStep { get; }
 
         public Double Lift { get; }
 

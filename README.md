@@ -34,6 +34,15 @@ Corners the machine cannot drive over are reported separately. Roads and pads ar
 
 `LeaveFieldFt` is how far the machine may drive past the field edge. Zero keeps it inside.
 
+## Keeping the field level while it is worked
+
+Repeating one lane is the cheapest way to fill the bowl, but it digs a trench that is hard to drive and holds water.
+`MaxStepMm` (304.8, one foot) is the most a lane may be cut below the ground beside it, or filled above it. Past that, the ground
+beside it has to catch up first. Zero sets no limit. The limit is lifted for a haul only when nothing else is left to do.
+Roads and pads may be built up past it, since they are meant to stand above the field. (`StepLimit`)
+
+`RouteCheck` measures the deepest trench as the route is driven, and the summary reports it.
+
 ## Working around a center pivot
 
 `Options.Pivot` puts a pivot in the field. The machine stays 25 ft from the arm and 10 ft from the pivot point.
