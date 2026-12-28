@@ -25,8 +25,19 @@ namespace HaulBuilder
         private readonly Int32 _Height;
         private readonly Int32[] _Block;
         private readonly Double _LeastPoints;
+
+        /// <summary>Highest and lowest ground round each block.</summary>
         private readonly Double[] _Highest;
         private readonly Double[] _Lowest;
+
+        /// <summary>Average height of each block itself. Not a number where it has too few points.</summary>
+        private readonly Double[] _High;
+        private readonly Double[] _Low;
+
+        /// <summary>The survey points of each block, in order, and the lanes that work it.</summary>
+        private readonly Int32[] _Start;
+        private readonly Int32[] _Point;
+        private readonly Int32[][] _LanesOver;
 
         public StepLimit(Ground Ground, Machine Machine, FieldLanes Lanes)
         {
@@ -42,8 +53,31 @@ namespace HaulBuilder
                 .Select(I => ((Int32)(Ground.Y[I] / Machine.Blade) * _Width) + (Int32)(Ground.X[I] / Machine.Blade))
                 .ToArray();
             _LeastPoints = ENOUGH * (Machine.Blade / Ground.Spacing) * (Machine.Blade / Ground.Spacing);
-            _Highest = new Double[_Width * _Height];
-            _Lowest = new Double[_Width * _Height];
+            Int32 Size = _Width * _Height;
+            _Highest = new Double[Size];
+            _Lowest = new Double[Size];
+            _High = new Double[Size];
+            _Low = new Double[Size];
+            _Start = new Int32[Size + 1];
+            HashSet<Int32>[] Over = new HashSet<Int32>[Size];
+            for (Int32 I = 0; I < Ground.Count; I += 1)
+            {
+                _Start[_Block[I] + 1] += 1;
+                Lanes.AddLanesOver(I, Over[_Block[I]] ??= new HashSet<Int32>());
+            }
+
+            _LanesOver = Over.Select(O => (O == null) ? Array.Empty<Int32>() : O.ToArray()).ToArray();
+            for (Int32 K = 0; K < Size; K += 1)
+            {
+                _Start[K + 1] += _Start[K];
+            }
+
+            Int32[] Next = (Int32[])_Start.Clone();
+            _Point = new Int32[Ground.Count];
+            for (Int32 I = 0; I < Ground.Count; I += 1)
+            {
+                _Point[Next[_Block[I]]++] = I;
+            }
         }
 
         /// <summary>True when there is a limit.</summary>
@@ -52,61 +86,118 @@ namespace HaulBuilder
         /// <summary>Gets or sets a value indicating whether the limit is lifted for now.</summary>
         public Boolean Eased { get; set; }
 
-        /// <summary>Measures how high and how low the ground is round every blade-wide block of the field.</summary>
+        /// <summary>
+        /// Measures how high and how low the ground is round every blade-wide block of the field. Only blocks where the
+        /// ground has changed are measured again, and the lanes that this makes a difference to are marked stale.
+        /// </summary>
         public void Look()
         {
             if (!Limits)
             {
+                _Ground.Touched.Clear();
                 return;
             }
 
-            // A road that is already built never comes down, so it does not hold up the field beside it.
-            (Double[] High, Double[] Low) = (
-                Heights(I => (_Ground.Surface[I] == Ground.FIELD) || ((_Ground.Surface[I] > Ground.FIELD) && (_Ground.Delta[I] > 0.0))),
-                Heights(I => _Ground.Surface[I] == Ground.FIELD));
-
-            Parallel.For(0, _Height, Row =>
+            if (_Ground.AllTouched)
             {
-                for (Int32 Column = 0; Column < _Width; Column += 1)
-                {
-                    Double Highest = Double.MinValue;
-                    Double Lowest = Double.MaxValue;
-                    for (Int32 Y = Math.Max(0, Row - 1); Y <= Math.Min(_Height - 1, Row + 1); Y += 1)
-                    {
-                        for (Int32 X = Math.Max(0, Column - 1); X <= Math.Min(_Width - 1, Column + 1); X += 1)
-                        {
-                            Int32 K = (Y * _Width) + X;
-                            Highest = Double.IsNaN(High[K]) ? Highest : Math.Max(Highest, High[K]);
-                            Lowest = Double.IsNaN(Low[K]) ? Lowest : Math.Min(Lowest, Low[K]);
-                        }
-                    }
+                Parallel.For(0, _High.Length, Average);
+                Parallel.For(0, _High.Length, K => Round(K));
+                Array.Fill(_Lanes.Stale, true);
+                _Ground.AllTouched = false;
+                _Ground.Touched.Clear();
+                return;
+            }
 
-                    _Highest[(Row * _Width) + Column] = Highest;
-                    _Lowest[(Row * _Width) + Column] = Lowest;
+            HashSet<Int32> Blocks = new HashSet<Int32>();
+            foreach (Int32 I in _Ground.Touched)
+            {
+                Blocks.Add(_Block[I]);
+            }
+
+            _Ground.Touched.Clear();
+            HashSet<Int32> Near = new HashSet<Int32>();
+            foreach (Int32 K in Blocks)
+            {
+                Average(K);
+                Int32 Row = K / _Width;
+                Int32 Column = K % _Width;
+                for (Int32 Y = Math.Max(0, Row - 1); Y <= Math.Min(_Height - 1, Row + 1); Y += 1)
+                {
+                    for (Int32 X = Math.Max(0, Column - 1); X <= Math.Min(_Width - 1, Column + 1); X += 1)
+                    {
+                        Near.Add((Y * _Width) + X);
+                    }
                 }
-            });
+            }
+
+            foreach (Int32 K in Near)
+            {
+                if (Round(K))
+                {
+                    foreach (Int32 Lane in _LanesOver[K])
+                    {
+                        _Lanes.Stale[Lane] = true;
+                    }
+                }
+            }
         }
 
-        /// <summary>Average height of every block, counting the points asked for that the machine can reach. Not a number where there are too few.</summary>
-        private Double[] Heights(Func<Int32, Boolean> Counts)
+        /// <summary>Averages the height of one block, over the points the machine can reach.</summary>
+        private void Average(Int32 K)
         {
-            Double[] Sum = new Double[_Width * _Height];
-            Int32[] Points = new Int32[_Width * _Height];
-            for (Int32 I = 0; I < _Ground.Count; I += 1)
+            Double High = 0.0;
+            Double Low = 0.0;
+            Int32 Highs = 0;
+            Int32 Lows = 0;
+            for (Int32 N = _Start[K]; N < _Start[K + 1]; N += 1)
             {
-                if (_Lanes.Reachable[I] && Counts(I))
+                Int32 I = _Point[N];
+                if (!_Lanes.Reachable[I])
                 {
-                    Sum[_Block[I]] += _Ground.AboveField(I);
-                    Points[_Block[I]] += 1;
+                    continue;
+                }
+
+                Int32 Surface = _Ground.Surface[I];
+                if (Surface == Ground.FIELD)
+                {
+                    Low += _Ground.AboveField(I);
+                    Lows += 1;
+                }
+
+                // A road that is already built never comes down, so it does not hold up the field beside it.
+                if ((Surface == Ground.FIELD) || ((Surface > Ground.FIELD) && (_Ground.Delta[I] > 0.0)))
+                {
+                    High += _Ground.AboveField(I);
+                    Highs += 1;
                 }
             }
 
-            for (Int32 K = 0; K < Sum.Length; K += 1)
+            Double Least = Math.Max(1.0, _LeastPoints);
+            _High[K] = (Highs >= Least) ? High / Highs : Double.NaN;
+            _Low[K] = (Lows >= Least) ? Low / Lows : Double.NaN;
+        }
+
+        /// <summary>Finds the highest and lowest of a block and the eight round it. True when either has changed.</summary>
+        private Boolean Round(Int32 At)
+        {
+            Int32 Row = At / _Width;
+            Int32 Column = At % _Width;
+            Double Highest = Double.MinValue;
+            Double Lowest = Double.MaxValue;
+            for (Int32 Y = Math.Max(0, Row - 1); Y <= Math.Min(_Height - 1, Row + 1); Y += 1)
             {
-                Sum[K] = (Points[K] >= Math.Max(1.0, _LeastPoints)) ? Sum[K] / Points[K] : Double.NaN;
+                for (Int32 X = Math.Max(0, Column - 1); X <= Math.Min(_Width - 1, Column + 1); X += 1)
+                {
+                    Int32 K = (Y * _Width) + X;
+                    Highest = Double.IsNaN(_High[K]) ? Highest : Math.Max(Highest, _High[K]);
+                    Lowest = Double.IsNaN(_Low[K]) ? Lowest : Math.Min(Lowest, _Low[K]);
+                }
             }
 
-            return Sum;
+            Boolean Changed = (Highest != _Highest[At]) || (Lowest != _Lowest[At]);
+            _Highest[At] = Highest;
+            _Lowest[At] = Lowest;
+            return Changed;
         }
 
         /// <summary>True when one more pass at a station would leave it too far below or above the ground round it.</summary>

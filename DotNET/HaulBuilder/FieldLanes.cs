@@ -29,6 +29,7 @@ namespace HaulBuilder
         private readonly List<LaneSet> _Sets = new List<LaneSet>();
         private readonly Int32[] _SetOfLane;
         private readonly Int32[] _FirstStation;
+        private readonly Int32[] _LaneOf;
         private readonly Int32[] _SurfaceOfLane;
         private readonly Int32[] _PointStart;
         private readonly Int32[] _Point;
@@ -88,6 +89,14 @@ namespace HaulBuilder
             (_StationOfPoint, _PointStart, _Point) = Assign(Total);
             _CanOpen = (Boolean[])_Open.Clone();
             _CanFill = (Boolean[])_FillOpen.Clone();
+            Stale = new Boolean[LaneCount];
+            Array.Fill(Stale, true);
+            _LaneOf = new Int32[Total];
+            for (Int32 L = 0; L < LaneCount; L += 1)
+            {
+                Array.Fill(_LaneOf, L, _FirstStation[L], _FirstStation[L + 1] - _FirstStation[L]);
+            }
+
             Survey(Total);
             ShareBends(Guides);
             Reachable = FindReachable();
@@ -97,6 +106,21 @@ namespace HaulBuilder
         public Boolean[] Reachable { get; }
 
         public Int32 LaneCount { get; }
+
+        /// <summary>Lanes where something has changed since the planner last listed their runs. The planner clears it.</summary>
+        public Boolean[] Stale { get; }
+
+        /// <summary>Adds every lane that works a survey point.</summary>
+        public void AddLanesOver(Int32 Point, HashSet<Int32> Lanes)
+        {
+            foreach (Int32[] Station in _StationOfPoint)
+            {
+                if (Station[Point] >= 0)
+                {
+                    Lanes.Add(_LaneOf[Station[Point]]);
+                }
+            }
+        }
 
         /// <summary>Bank yards one pass cuts from each station.</summary>
         public Double[] CutYards { get; }
@@ -212,6 +236,7 @@ namespace HaulBuilder
                 Cut[I] = Guide.Cut(_Ground.X[I], _Ground.Y[I]);
                 Fill[I] = Guide.Fill(_Ground.X[I], _Ground.Y[I]);
             });
+            Array.Fill(Stale, true);
             _CutWorthAt = Cut;
             _FillWorthAt = Fill;
             Parallel.For(0, LaneCount, Lane =>
@@ -270,6 +295,7 @@ namespace HaulBuilder
                             continue;
                         }
 
+                        _Ground.Touched.Add(I);
                         foreach (Int32[] Station in _StationOfPoint)
                         {
                             if (Station[I] >= 0)
@@ -296,6 +322,7 @@ namespace HaulBuilder
 
             foreach (Int32 K in Changed)
             {
+                Stale[_LaneOf[K]] = true;
                 Measure(K);
             }
 

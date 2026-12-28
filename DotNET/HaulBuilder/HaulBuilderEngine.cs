@@ -76,6 +76,12 @@ namespace HaulBuilder
             Trace?.Say($"Survey read: {Field.Points.Count} points, {Field.Boundary.Count} on the boundary, {Field.Skipped} skipped");
             Ground Ground = Ground.FromField(Field);
             Trace?.Say($"Ground: {Ground.Count} points {Ground.Spacing:F3} m apart, {Ground.Acres:F2} acres, origin {Ground.OriginX:F2}, {Ground.OriginY:F2}");
+            Ground.KeepOut(Options.KeepOut);
+            if (Options.KeepOut.Count > 0)
+            {
+                Trace?.Say($"Keep-out areas: {Options.KeepOut.Count}, covering {Ground.Acres - Ground.WorkAcres:F2} acres of the field");
+            }
+
             if ((Options.Roads.Count > 0) || (Options.WellPads.Count > 0))
             {
                 Tell(0.01, "Laying out the roads and well pads");
@@ -121,7 +127,7 @@ namespace HaulBuilder
                 Trace.Heading("Planning");
             }
 
-            HaulPlanner Planner = new HaulPlanner(Ground, Machine, Room, Lanes, Options.StopBcyPerAcre * Ground.Acres, Options.SmallestLoadPct / 100.0 * Machine.Bowl, Arm, Trace);
+            HaulPlanner Planner = new HaulPlanner(Ground, Machine, Room, Lanes, Options.StopBcyPerAcre * Ground.WorkAcres, Options.SmallestLoadPct / 100.0 * Machine.Bowl, Arm, Trace);
             List<Haul> Hauls = Planner.Plan(Progress, PLANNING_FROM, PLANNING_TO, Cancel);
             Tell(PLANNING_TO, $"Writing the route for {Hauls.Count:N0} hauls");
             (List<RoutePoint> Route, List<RouteRun> Runs) = new RouteWriter(Lanes, Machine, Ground).Write(Hauls);
@@ -156,6 +162,7 @@ namespace HaulBuilder
                 Loads = Hauls.Select(H => H.Yards).ToArray(),
                 BowlBcy = Machine.Bowl,
                 Acres = Ground.Acres,
+                WorkAcres = Ground.WorkAcres,
                 CutBcy = Cut,
                 CutLeftBcy = Ground.CutLeft(Machine.Tolerance),
                 CutOutOfReachBcy = Ground.CutLeft(Machine.Tolerance) - Ground.CutLeft(Machine.Tolerance, Lanes.Reachable),

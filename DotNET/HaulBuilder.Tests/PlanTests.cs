@@ -308,6 +308,57 @@ namespace HaulBuilder.Tests
         }
 
         [Fact]
+        public void Dirt_is_driven_round_a_keep_out_area_and_what_is_inside_is_left_alone()
+        {
+            // It stands across the middle, between all of the cut and all of the fill.
+            AgdField Field = TestFields.Slope(Width: 250.0, Height: 250.0);
+            HaulBuilderOptions Options = new HaulBuilderOptions();
+            Options.KeepOut.Add(Block(75.0, 105.0, 175.0, 145.0));
+            HaulBuilderResult Plan = new HaulBuilderEngine().Run(Options, Field);
+            TestFields.AssertDrivable(Plan);
+            Assert.True(Plan.LeftPerAcre <= Options.StopBcyPerAcre + 0.1, Plan.Summary());
+            Assert.Equal(100.0 * 40.0 / Constants.M2_PER_ACRE, Plan.Acres - Plan.WorkAcres, 0.03);
+            SurfacePoint[] Inside = Plan.Surface.Where(P => Geometry.DistanceOutside(P.X, P.Y, Options.KeepOut[0]) < 0.0).ToArray();
+            Assert.NotEmpty(Inside);
+            Assert.All(Inside, P => Assert.Equal((0.0, 0.0), (P.StartM, P.EndM)));
+            Assert.All(Plan.Route, P => Assert.True(Geometry.DistanceOutside(P.X, P.Y, Options.KeepOut[0]) > 1.7));
+        }
+
+        [Fact]
+        public void Dirt_in_a_keep_out_area_is_not_counted_on_to_build_a_road()
+        {
+            HaulBuilderResult Build(Double Mound, Boolean KeepOut)
+            {
+                HaulBuilderOptions Options = new HaulBuilderOptions();
+                Options.Roads.Add(new RoadCentreline(new[] { (TestFields.EAST + 5.0, TestFields.NORTH + 20.0), (TestFields.EAST + 150.0, TestFields.NORTH + 20.0) }));
+                if (KeepOut)
+                {
+                    Options.KeepOut.Add(Block(60.0, 80.0, 100.0, 120.0));
+                }
+
+                return new HaulBuilderEngine().Run(Options, TestFields.Make(160.0, 160.0, 0.61, 0.0, (X, Y) => ((X > 62.0) && (X < 98.0) && (Y > 82.0) && (Y < 118.0)) ? Mound : 0.0));
+            }
+
+            // A tall mound inside makes no difference to how far the field is lowered for the road.
+            HaulBuilderResult Flat = Build(0.0, true);
+            HaulBuilderResult Tall = Build(1.0, true);
+            Assert.Equal(Flat.FieldLoweredM, Tall.FieldLoweredM, 9);
+            Assert.True(Build(1.0, false).FieldLoweredM < Tall.FieldLoweredM);
+            TestFields.AssertDrivable(Tall);
+        }
+
+        private static List<(Double X, Double Y)> Block(Double West, Double South, Double East, Double North)
+        {
+            return new List<(Double X, Double Y)>
+            {
+                (TestFields.EAST + West, TestFields.NORTH + South),
+                (TestFields.EAST + East, TestFields.NORTH + South),
+                (TestFields.EAST + East, TestFields.NORTH + North),
+                (TestFields.EAST + West, TestFields.NORTH + North),
+            };
+        }
+
+        [Fact]
         public void The_same_field_always_gives_the_same_plan()
         {
             HaulBuilderResult First = new HaulBuilderEngine().Run(new HaulBuilderOptions(), TestFields.Slope());

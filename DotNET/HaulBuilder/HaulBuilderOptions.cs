@@ -29,7 +29,10 @@ namespace HaulBuilder
         /// </summary>
         public Double LeaveFieldFt { get; set; }
 
-        /// <summary>Gets areas the machine must never enter. Each is a ring in project metres.</summary>
+        /// <summary>
+        /// Gets areas the machine must never enter. Each is a ring in project metres. The ground inside is left as it is
+        /// and is no part of the job. The machine stays half its width outside the ring.
+        /// </summary>
         public List<List<(Double X, Double Y)>> KeepOut { get; } = new List<List<(Double X, Double Y)>>();
 
         /// <summary>Gets the roads to build.</summary>

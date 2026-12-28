@@ -54,7 +54,7 @@ namespace HaulBuilder
         /// <summary>The nearest lane stays this much further from a well than it has to.</summary>
         private const Double WELL_SLACK_M = 0.35;
 
-        /// <summary>Surface number of ground the machine cannot reach beside a well.</summary>
+        /// <summary>Surface number of ground the machine never works: what it cannot reach beside a well, and keep-out areas.</summary>
         public const Int32 HAND = -1;
 
         public List<RaisedSurface> Surfaces { get; } = new List<RaisedSurface>();
@@ -144,7 +144,7 @@ namespace HaulBuilder
                     // A bend is squared off by half a road so the two runs meet.
                     Double Start = (V > 1) ? -Half : 0.0;
                     Double End = (V < Road.Vertices.Count - 1) ? Length + Half : Length;
-                    if ((Math.Abs(Across) <= Half) && (Along >= Start) && (Along <= End) && (Flat > Raise[I]))
+                    if (!Ground.KeptOut[I] && (Math.Abs(Across) <= Half) && (Along >= Start) && (Along <= End) && (Flat > Raise[I]))
                     {
                         Raise[I] = Flat;
                         Ground.Surface[I] = Surface;
@@ -195,7 +195,7 @@ namespace HaulBuilder
             for (Int32 I = 0; I < Ground.Count; I += 1)
             {
                 Double Distance = Geometry.Distance(X, Y, Ground.X[I], Ground.Y[I]);
-                if ((Distance > Radius) || (Flat < Raise[I]))
+                if (Ground.KeptOut[I] || (Distance > Radius) || (Flat < Raise[I]))
                 {
                     continue;
                 }
@@ -277,6 +277,11 @@ namespace HaulBuilder
                 Double Fill = 0.0;
                 for (Int32 I = 0; I < Ground.Count; I += 1)
                 {
+                    if (Ground.KeptOut[I])
+                    {
+                        continue;
+                    }
+
                     Double Delta = Ground.Delta[I] + Lower - Raise[I];
                     if (Delta > 0.0)
                     {
@@ -312,7 +317,7 @@ namespace HaulBuilder
                 Ground.Delta[I] += FieldLoweredM - Raise[I];
                 if (Ground.Surface[I] == HAND)
                 {
-                    // Placed by hand, so it is no part of the haul plan.
+                    // Placed by hand or kept out of, so it is no part of the haul plan.
                     Ground.Delta[I] = 0.0;
                 }
             }

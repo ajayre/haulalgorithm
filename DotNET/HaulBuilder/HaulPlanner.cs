@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+
 namespace HaulBuilder
 {
     /// <summary>
@@ -16,6 +18,12 @@ namespace HaulBuilder
 
         /// <summary>Cuts looked at in full for each haul.</summary>
         private const Int32 CUTS_TRIED = 24;
+
+        /// <summary>Dumps worked out in order of promise. After these hardly any of the rest can still win.</summary>
+        private const Int32 PROMISING = 6;
+
+        /// <summary>Rounding allowed for, in dollars, when a run is passed over because it cannot win.</summary>
+        private const Double ROUNDING = 1e-9;
 
         /// <summary>Longest the blade stays down over finished ground between two pieces of work.</summary>
         private const Double LONGEST_GAP_M = 12.0;
@@ -110,6 +118,23 @@ namespace HaulBuilder
         private Pose? _LastCut;
         private Boolean _RaisedOnly;
 
+        /// <summary>The last matching of cuts to fills. The next one starts from it.</summary>
+        private DirtGuide? _Guide;
+
+        /// <summary>The runs of each lane. A lane is only looked at again when something in it has changed.</summary>
+        private readonly List<Choice>[] _CutsOf;
+        private readonly List<Choice>[] _FillsOf;
+
+        /// <summary>Every run the next haul can choose from.</summary>
+        private readonly List<Choice> _Cuts = new List<Choice>();
+        private readonly List<Choice> _Fills = new List<Choice>();
+
+        /// <summary>Dumps found, with the ones the machine cannot turn round after.</summary>
+        private Int32 _Dumps;
+
+        /// <summary>Room for each thread to note the least every dump can cost.</summary>
+        private readonly ThreadLocal<Double[]> _Bounds = new ThreadLocal<Double[]>(() => Array.Empty<Double>());
+
         public HaulPlanner(Ground Ground, Machine Machine, Clearance Room, FieldLanes Lanes, Double StopYards, Double LeastLoad, PivotArm? Arm = null, DebugTrace? Trace = null)
         {
             _Trace = Trace;
@@ -121,6 +146,8 @@ namespace HaulBuilder
             _Steps = new StepLimit(Ground, Machine, Lanes);
             _StopYards = StopYards;
             _LeastLoad = LeastLoad;
+            _CutsOf = new List<Choice>[Lanes.LaneCount];
+            _FillsOf = new List<Choice>[Lanes.LaneCount];
             _Turnround = new Drive[]?[2 * Lanes.First(Lanes.LaneCount)];
 
             // Carrying a yard one metre further: loaded out, and empty back.
@@ -302,6 +329,7 @@ namespace HaulBuilder
                     _ShareFrom = From + (N * Each);
                     _ShareTo = _ShareFrom + Each;
                     Array.Copy(Before, _Ground.Delta, Before.Length);
+                    _Ground.AllTouched = true;
                     _At = At;
                     _LastCut = LastCut;
                     _Trace?.Say($"Trial: arm at {Place:F0} deg. The hauls that follow are only kept if this place is chosen");
@@ -318,6 +346,7 @@ namespace HaulBuilder
 
                 _Purpose = Purpose;
                 Array.Copy(Most?.After ?? Before, _Ground.Delta, Before.Length);
+                _Ground.AllTouched = true;
                 _At = At;
                 if (Most == null)
                 {
@@ -357,7 +386,7 @@ namespace HaulBuilder
         private DirtGuide MatchDirt(Int32 HaulsMade)
         {
             Int32 Told = -1;
-            return new DirtGuide(_Ground, Done =>
+            return _Guide = new DirtGuide(_Ground, Done =>
             {
                 _Cancel.ThrowIfCancellationRequested();
                 Int32 Percent = (Int32)(Done * 100.0);
@@ -366,7 +395,7 @@ namespace HaulBuilder
                     Told = Percent;
                     Tell(0.0, (HaulsMade == 0) ? $"Matching cuts to the nearest fills: {Percent}%" : $"{HaulName(HaulsMade)}: matching what is left to the nearest fills, {Percent}%");
                 }
-            });
+            }, _Guide);
         }
 
         /// <summary>The next haul, in words for the user.</summary>
@@ -485,6 +514,7 @@ namespace HaulBuilder
             _RaisedOnly = true;
             _YardWorth *= RAISED_WORTH;
             _LeastLoad *= RAISED_LOAD;
+            Array.Fill(_Lanes.Stale, true);
             _Trace?.Say($"Field done. Finishing roads and pads: a yard is worth ${_YardWorth:F3}, smallest load {_LeastLoad:F2} yd");
         }
 
@@ -498,29 +528,84 @@ namespace HaulBuilder
             return Dig + Dump + Turns + (CarryM * _CarryRate);
         }
 
+        /// <summary>A run that could be made, with what the search asks about it over and over.</summary>
+        /// <param name="Run">The run.</param>
+        /// <param name="Entry">Where the machine must be before it.</param>
+        /// <param name="Rate">The most carrying worth any yard of it has.</param>
+        /// <param name="Score">What a cut costs, less what it is worth. Zero for a dump.</param>
+        /// <param name="Turns">True when the machine can turn round after it. Always true for a cut.</param>
+        private readonly record struct Choice(Run Run, Pose Entry, Double Rate, Double Score, Boolean Turns);
+
+        /// <summary>
+        /// Lists every run the next haul can choose from. Only the lanes that have changed are looked at again.
+        /// While the step limit is eased every lane is, and that list is not kept.
+        /// </summary>
+        private void ListRuns()
+        {
+            List<Choice>[] CutsOf = _Steps.Eased ? new List<Choice>[_Lanes.LaneCount] : _CutsOf;
+            List<Choice>[] FillsOf = _Steps.Eased ? new List<Choice>[_Lanes.LaneCount] : _FillsOf;
+            Int32[] Do = Enumerable.Range(0, _Lanes.LaneCount).Where(L => _Steps.Eased || _Lanes.Stale[L]).ToArray();
+            Parallel.For(0, Do.Length, N =>
+            {
+                Int32 Lane = Do[N];
+                CutsOf[Lane] = Starts(Lane, true).Select(R => new Choice(R, Entry(R), Rate(R, true), CutScore(R), true)).ToList();
+                FillsOf[Lane] = Starts(Lane, false).Select(R => new Choice(R, Entry(R), Rate(R, false), 0.0, CanTurn(R))).ToList();
+            });
+            if (!_Steps.Eased)
+            {
+                Array.Clear(_Lanes.Stale);
+            }
+
+            _Cuts.Clear();
+            _Fills.Clear();
+            _Dumps = 0;
+            for (Int32 Lane = 0; Lane < _Lanes.LaneCount; Lane += 1)
+            {
+                _Cuts.AddRange(CutsOf[Lane]);
+                _Fills.AddRange(FillsOf[Lane].Where(C => C.Turns));
+                _Dumps += FillsOf[Lane].Count;
+            }
+        }
+
+        /// <summary>The most carrying worth any yard of a run has, a hair over so rounding never makes it too little.</summary>
+        private Double Rate(in Run Run, Boolean Cutting)
+        {
+            Double[] Yards = Cutting ? _Lanes.CutYards : _Lanes.FillYards;
+            Double[] Worth = Cutting ? _Lanes.CutWorth : _Lanes.FillWorth;
+            Int32 First = _Lanes.First(Run.Lane);
+            Double Most = 0.0;
+            for (Int32 S = Math.Min(Run.From, Run.To); S <= Math.Max(Run.From, Run.To); S += 1)
+            {
+                if (Yards[First + S] > 0.0)
+                {
+                    Most = Math.Max(Most, Worth[First + S] / Yards[First + S]);
+                }
+            }
+
+            return Most * (1.0 + 1e-9);
+        }
+
         private Haul? Best()
         {
-            List<Run> Cuts = Starts(true);
-            if (Cuts.Count == 0)
+            ListRuns();
+            if (_Cuts.Count == 0)
             {
                 return null;
             }
 
-            List<Run> Dumps = Starts(false);
-            List<Run> Fills = Dumps.Where(R => CanTurn(R)).ToList();
-            if (Fills.Count == 0)
+            if (_Fills.Count == 0)
             {
-                _Trace?.Found(new DebugTrace.Search(Cuts.Count, 0, Dumps.Count, 0, 0, 0.0, 0.0, 0.0, 0.0));
+                _Trace?.Found(new DebugTrace.Search(_Cuts.Count, 0, _Dumps, 0, 0, 0.0, 0.0, 0.0, 0.0));
                 return null;
             }
 
-            Double[] Score = new Double[Cuts.Count];
-            Parallel.For(0, Cuts.Count, I =>
+            Double[] Score = new Double[_Cuts.Count];
+            Parallel.For(0, _Cuts.Count, I =>
             {
-                Double Drive = (_At == null) ? 0.0 : Cheapest(_At.Value, Entry(Cuts[I]), false);
-                Score[I] = Drive + Wander(Cuts[I]) + CutScore(Cuts[I]);
+                Double Drive = (_At == null) ? 0.0 : Cheapest(_At.Value, _Cuts[I].Entry, false);
+                Score[I] = Drive + Wander(_Cuts[I].Run) + _Cuts[I].Score;
             });
-            Int32[] Order = Enumerable.Range(0, Cuts.Count).OrderBy(I => Score[I]).ThenBy(I => I).ToArray();
+            Int32[] Order = Enumerable.Range(0, _Cuts.Count).OrderBy(I => Score[I]).ThenBy(I => I).ToArray();
             Int32 Looked = 0;
             Double BestScore = 0.0;
             Double NextScore = 0.0;
@@ -534,7 +619,7 @@ namespace HaulBuilder
                 List<(Run Cut, Double Drive)> Batch = new List<(Run Cut, Double Drive)>();
                 while ((Batch.Count < CUTS_TRIED) && (Looked < Order.Length))
                 {
-                    Run Cut = Cuts[Order[Looked]];
+                    Run Cut = _Cuts[Order[Looked]].Run;
                     if (Score[Order[Looked]] >= 0.0)
                     {
                         Looked = Order.Length;
@@ -556,7 +641,7 @@ namespace HaulBuilder
                 (Double Score, Haul? Haul)[] Found = new (Double Score, Haul? Haul)[Batch.Count];
                 Parallel.For(0, Batch.Count, new ParallelOptions(), I =>
                 {
-                    Found[I] = Complete(Batch[I].Cut, Batch[I].Drive, Cuts, Fills);
+                    Found[I] = Complete(Batch[I].Cut, Batch[I].Drive);
                 });
                 for (Int32 I = 0; I < Found.Length; I += 1)
                 {
@@ -580,14 +665,14 @@ namespace HaulBuilder
             if (_Trace != null)
             {
                 Double Strayed = (Chosen == null) ? 0.0 : Wander(Chosen.Cuts[0]);
-                _Trace.Found(new DebugTrace.Search(Cuts.Count, Score.Count(S => S < 0.0), Dumps.Count, Fills.Count, Trips, BestScore, NextScore, DriveIn - Strayed, Strayed));
+                _Trace.Found(new DebugTrace.Search(_Cuts.Count, Score.Count(S => S < 0.0), _Dumps, _Fills.Count, Trips, BestScore, NextScore, DriveIn - Strayed, Strayed));
             }
 
             return Chosen;
         }
 
         /// <summary>Builds the best whole trip that starts with one cut. The haul is null when there is none.</summary>
-        private (Double Score, Haul? Haul) Complete(Run First, Double Drive, List<Run> Cuts, List<Run> Fills)
+        private (Double Score, Haul? Haul) Complete(Run First, Double Drive)
         {
             List<Run> Dig = new List<Run> { First };
             Double Score = Drive + CutScore(First);
@@ -601,15 +686,29 @@ namespace HaulBuilder
                 Pose Out = Exit(Dig[^1]);
                 Double Best = -1e-6;
                 Run? Extra = null;
-                foreach (Run Cut in Cuts)
+                foreach (ref readonly Choice C in CollectionsMarshal.AsSpan(_Cuts))
                 {
+                    Run Cut = C.Run;
                     if (Lowering && !Cut.Raised)
                     {
                         continue;
                     }
 
-                    Pose In = Entry(Cut);
-                    if ((Geometry.Distance(Out.X, Out.Y, In.X, In.Y) > SECOND_CUT_REACH_M) || Dig.Any(R => Clash(R, Cut)))
+                    Pose In = C.Entry;
+                    Double Away = Geometry.Distance(Out.X, Out.Y, In.X, In.Y);
+                    if (Away > SECOND_CUT_REACH_M)
+                    {
+                        continue;
+                    }
+
+                    // The best this cut could be. When that is not good enough there is no need to work it out.
+                    Double Bound = (Cut.Yards > _Machine.Bowl - Load) ? -(_Machine.Bowl - Load) * ((_CarryRate * C.Rate) + _YardWorth) : C.Score;
+                    if (((Away + (2.0 * _Machine.Lead)) * _Machine.Haul.CostPerMetre) + Bound > Best + ROUNDING)
+                    {
+                        continue;
+                    }
+
+                    if (ClashAny(Dig, Cut))
                     {
                         continue;
                     }
@@ -646,9 +745,70 @@ namespace HaulBuilder
             {
                 Double Best = Double.MaxValue;
                 Run? Drop = null;
-                foreach (Run Fill in Fills)
+                Int32 BestAt = -1;
+                ReadOnlySpan<Choice> Choices = CollectionsMarshal.AsSpan(_Fills);
+                if (_Bounds.Value!.Length < Choices.Length)
                 {
-                    if ((Raising && !Fill.Raised) || Dump.Any(R => Clash(R, Fill)))
+                    _Bounds.Value = new Double[Choices.Length * 2];
+                }
+
+                // The least each dump could cost: straight there, and every yard dropped where it is worth the most.
+                Span<Double> Bounds = _Bounds.Value.AsSpan(0, Choices.Length);
+                for (Int32 N = 0; N < Choices.Length; N += 1)
+                {
+                    ref readonly Choice C = ref Choices[N];
+                    if (Raising && !C.Run.Raised)
+                    {
+                        Bounds[N] = Double.MaxValue;
+                        continue;
+                    }
+
+                    Double Air = (Geometry.Distance(From.X, From.Y, C.Entry.X, C.Entry.Y) + (2.0 * _Machine.Lead)) * _Machine.Haul.CostPerMetre;
+                    Bounds[N] = Air + ((C.Run.Yards > Aboard)
+                        ? -_CarryRate * Aboard * C.Rate
+                        : (C.Run.Length * (_Machine.Fill.CostPerMetre + _Machine.Grade.CostPerMetre)) - (_CarryRate * C.Run.Worth) + ((Aboard - C.Run.Yards) * _YardWorth * 0.25));
+                }
+
+                // The most promising few first, and then the rest in order, passing over all that cannot win.
+                for (Int32 Turn = 0, Next = -1; ; Turn += 1)
+                {
+                    Int32 N;
+                    if (Turn < PROMISING)
+                    {
+                        N = -1;
+                        Double Lowest = Double.MaxValue;
+                        for (Int32 K = 0; K < Bounds.Length; K += 1)
+                        {
+                            if (Bounds[K] < Lowest)
+                            {
+                                Lowest = Bounds[K];
+                                N = K;
+                            }
+                        }
+
+                        if ((N < 0) || (Lowest > Best + ROUNDING))
+                        {
+                            break;
+                        }
+                    }
+                    else
+                    {
+                        do
+                        {
+                            Next += 1;
+                        }
+                        while ((Next < Bounds.Length) && ((Bounds[Next] == Double.MaxValue) || (Bounds[Next] > Best + ROUNDING)));
+                        if (Next >= Bounds.Length)
+                        {
+                            break;
+                        }
+
+                        N = Next;
+                    }
+
+                    Bounds[N] = Double.MaxValue;
+                    Run Fill = Choices[N].Run;
+                    if (ClashAny(Dump, Fill))
                     {
                         continue;
                     }
@@ -663,16 +823,13 @@ namespace HaulBuilder
                     Double Rest = (Part.Length * (_Machine.Fill.CostPerMetre + _Machine.Grade.CostPerMetre))
                         - (_CarryRate * Part.Worth)
                         + ((Aboard - Part.Yards) * _YardWorth * 0.25);
-                    if (Rest >= Best)
-                    {
-                        continue;
-                    }
-
-                    Double Cost = Path(From, Entry(Part), true, Best - Rest).Cost;
-                    if ((Cost < Double.MaxValue) && (Cost + Rest < Best) && CanTurn(Part))
+                    // Of two that cost the same, the first in the list is taken.
+                    Double Cost = Path(From, Choices[N].Entry, true, (Best == Double.MaxValue) ? Best : Best - Rest + ROUNDING).Cost;
+                    if ((Cost < Double.MaxValue) && ((Cost + Rest < Best) || ((Cost + Rest == Best) && (N < BestAt))) && CanTurn(Part))
                     {
                         Best = Cost + Rest;
                         Drop = Part;
+                        BestAt = N;
                     }
                 }
 
@@ -896,44 +1053,40 @@ namespace HaulBuilder
             return Found;
         }
 
-        /// <summary>Every place a run could usefully start, with the best run from there.</summary>
-        private List<Run> Starts(Boolean Cutting)
+        /// <summary>Every place in a lane where a run could usefully start, with the best run from there.</summary>
+        private List<Run> Starts(Int32 Lane, Boolean Cutting)
         {
             Double[] Work = Cutting ? _Lanes.CutWork : _Lanes.FillWork;
             Int32 Every = (Int32)(START_EVERY_M / FieldLanes.STATION);
-            List<Run>[] Found = new List<Run>[_Lanes.LaneCount];
-            Parallel.For(0, _Lanes.LaneCount, Lane =>
+            List<Run> Runs = new List<Run>();
+            Int32 First = _Lanes.First(Lane);
+            Int32 Count = _Lanes.Stations(Lane);
+            for (Int32 Direction = -1; Direction <= 1; Direction += 2)
             {
-                List<Run> Runs = new List<Run>();
-                Found[Lane] = Runs;
-                Int32 First = _Lanes.First(Lane);
-                Int32 Count = _Lanes.Stations(Lane);
-                for (Int32 Direction = -1; Direction <= 1; Direction += 2)
+                Int32 Unbroken = 0;
+                for (Int32 N = 0; N < Count; N += 1)
                 {
-                    Int32 Unbroken = 0;
-                    for (Int32 N = 0; N < Count; N += 1)
+                    Int32 S = (Direction > 0) ? N : Count - 1 - N;
+                    if (!(Work[First + S] > 0.0) || !_Lanes.Lead(First + S, -Direction) || _Steps.TooFar(First + S, Cutting))
                     {
-                        Int32 S = (Direction > 0) ? N : Count - 1 - N;
-                        if (!(Work[First + S] > 0.0) || !_Lanes.Lead(First + S, -Direction) || _Steps.TooFar(First + S, Cutting))
-                        {
-                            Unbroken = 0;
-                            continue;
-                        }
-
-                        if ((Unbroken % Every) == 0)
-                        {
-                            Run Run = Longest(Lane, S, Direction, Cutting, _Machine.Bowl);
-                            if ((Run.Yards >= LeastRun) && (Run.Work > 0.0))
-                            {
-                                Runs.Add(Run);
-                            }
-                        }
-
-                        Unbroken += 1;
+                        Unbroken = 0;
+                        continue;
                     }
+
+                    if ((Unbroken % Every) == 0)
+                    {
+                        Run Run = Longest(Lane, S, Direction, Cutting, _Machine.Bowl);
+                        if ((Run.Yards >= LeastRun) && (Run.Work > 0.0))
+                        {
+                            Runs.Add(Run);
+                        }
+                    }
+
+                    Unbroken += 1;
                 }
-            });
-            return Found.SelectMany(R => R).ToList();
+            }
+
+            return Runs;
         }
 
         /// <summary>The run from one station that is worth most after its own diesel, moving no more than a limit.</summary>
@@ -992,6 +1145,19 @@ namespace HaulBuilder
             }
 
             return Best;
+        }
+
+        private Boolean ClashAny(List<Run> Taken, in Run Run)
+        {
+            foreach (Run R in Taken)
+            {
+                if (Clash(R, Run))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         /// <summary>True when two runs would cover some of the same ground.</summary>

@@ -51,6 +51,81 @@ namespace HaulBuilder.Tests
         }
 
         [Fact]
+        public void Matching_from_a_guess_comes_to_the_same_worths()
+        {
+            Random Random = new Random(11);
+            for (Int32 Trial = 0; Trial < 20; Trial += 1)
+            {
+                List<(Double X, Double Y, Double Mass)> Places(Int32 Count)
+                {
+                    return Enumerable.Range(0, Count).Select(_ => (Random.NextDouble() * 300.0, Random.NextDouble() * 300.0, 0.1 + Random.NextDouble())).ToList();
+                }
+
+                List<(Double X, Double Y, Double Mass)> From = Places(37);
+                List<(Double X, Double Y, Double Mass)> To = Places(43);
+                (Double[] U, Double[] V, Double Mean) = DirtGuide.Match(From, To);
+
+                // Worths of the right shape at the wrong level, and worths that are no use at all.
+                foreach (Double[] Hint in new[] { V.Select(W => W - 500.0).ToArray(), V.Select(_ => Random.NextDouble() * 400.0).ToArray() })
+                {
+                    (Double[] GuessU, Double[] GuessV, Double GuessMean) = DirtGuide.Match(From, To, null, null, Hint);
+                    Assert.Equal(Mean, GuessMean, 6);
+                    Assert.All(Enumerable.Range(0, U.Length), I => Assert.Equal(U[I], GuessU[I], 6));
+                    Assert.All(Enumerable.Range(0, V.Length), J => Assert.Equal(V[J], GuessV[J], 6));
+                }
+            }
+        }
+
+        [Fact]
+        public void The_step_limit_keeps_up_with_the_ground()
+        {
+            HaulBuilderOptions Options = new HaulBuilderOptions { MaxStepMm = 150.0 };
+            Machine Machine = new Machine(Options);
+            Ground Ground = Ground.FromField(TestFields.Slope(100.0, 100.0, 0.5));
+            Clearance Room = new Clearance(Ground, Machine, 0.0, Options.KeepOut, Array.Empty<(Double X, Double Y, Double Radius)>());
+            FieldLanes Lanes = new FieldLanes(Ground, Machine, Room, Array.Empty<LaneGuide>());
+            Lanes.Measure(new DirtGuide(Ground));
+            StepLimit Steps = new StepLimit(Ground, Machine, Lanes);
+            Steps.Look();
+            Int32 Stations = Lanes.First(Lanes.LaneCount);
+            Boolean[] Stopped()
+            {
+                return Enumerable.Range(0, 2 * Stations).Select(K => Steps.TooFar(K / 2, (K % 2) == 0)).ToArray();
+            }
+
+            Boolean[] Before = Stopped();
+            Int32 Differences = 0;
+            Random Random = new Random(5);
+            for (Int32 Trial = 0; Trial < 60; Trial += 1)
+            {
+                Array.Clear(Lanes.Stale);
+                Int32 Lane = Random.Next(Lanes.LaneCount);
+                Int32 From = Random.Next(Lanes.Stations(Lane) / 2);
+                Lanes.Drive(Lane, From, From + 60, (Trial % 2) == 0, 1000.0);
+                Steps.Look();
+                Boolean[] After = Stopped();
+
+                // Every lane where the limit now says something else has to be looked at again.
+                for (Int32 L = 0; L < Lanes.LaneCount; L += 1)
+                {
+                    for (Int32 K = 2 * Lanes.First(L); K < 2 * Lanes.First(L + 1); K += 1)
+                    {
+                        Differences += (Before[K] != After[K]) ? 1 : 0;
+                        Assert.True((Before[K] == After[K]) || Lanes.Stale[L]);
+                    }
+                }
+
+                // Measuring the whole field again has to say the same.
+                Ground.AllTouched = true;
+                Steps.Look();
+                Assert.Equal(Stopped(), After);
+                Before = After;
+            }
+
+            Assert.True(Differences > 0);
+        }
+
+        [Fact]
         public void The_checker_catches_a_broken_route()
         {
             HaulBuilderOptions Options = new HaulBuilderOptions();

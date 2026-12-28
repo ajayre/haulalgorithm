@@ -1,3 +1,5 @@
+using System.Numerics;
+
 namespace HaulBuilder
 {
     /// <summary>
@@ -20,8 +22,9 @@ namespace HaulBuilder
         /// Matches the cuts of a field to its fills.
         /// </summary>
         /// <param name="Ground">The field as it is now.</param>
-        /// <param name="Matched">Told the share of the cuts matched so far, from 0 to 1. On a big field the matching takes seconds.</param>
-        public DirtGuide(Ground Ground, Action<Double>? Matched = null)
+        /// <param name="Matched">Told the share of the cuts matched so far, from 0 to 1. On a big field the matching takes a while.</param>
+        /// <param name="Last">The matching before this one. Starting from it is much quicker, and comes to the same answer.</param>
+        public DirtGuide(Ground Ground, Action<Double>? Matched = null, DirtGuide? Last = null)
         {
             Int32 Across = (Int32)(Ground.X.Max() / BLOCK) + 1;
             Int32 Up = (Int32)(Ground.Y.Max() / BLOCK) + 1;
@@ -56,8 +59,10 @@ namespace HaulBuilder
                 }
             }
 
-            _Width = (Int32)(Ground.X.Max() / NODE) + 2;
-            _Height = (Int32)(Ground.Y.Max() / NODE) + 2;
+            Double EndX = Ground.X.Max();
+            Double EndY = Ground.Y.Max();
+            _Width = (Int32)(EndX / NODE) + 2;
+            _Height = (Int32)(EndY / NODE) + 2;
             _Cut = new Single[_Width * _Height];
             _Fill = new Single[_Width * _Height];
             if ((From.Count == 0) || (To.Count == 0))
@@ -65,7 +70,9 @@ namespace HaulBuilder
                 return;
             }
 
-            (Double[] U, Double[] V, Double Mean) = Match(From, To, (I, J, Mass) => _Trips.Add((From[I].X, From[I].Y, To[J].X, To[J].Y, Mass * Cut * Ground.YardsPerMetre)), Matched);
+            // The middle of a block at the edge can lie past the end of the field, where there are no worths.
+            Double[]? Hint = (Last == null) ? null : To.Select(P => Last.Fill(Math.Min(P.X, EndX), Math.Min(P.Y, EndY))).ToArray();
+            (Double[] U, Double[] V, Double Mean) = Match(From, To, (I, J, Mass) => _Trips.Add((From[I].X, From[I].Y, To[J].X, To[J].Y, Mass * Cut * Ground.YardsPerMetre)), Matched, Hint);
             AverageCarryM = Mean;
             Parallel.For(0, _Cut.Length, K =>
             {
@@ -109,19 +116,96 @@ namespace HaulBuilder
             return _Fill[((Int32)((Y / NODE) + 0.5) * _Width) + (Int32)((X / NODE) + 0.5)];
         }
 
+        /// <summary>Reaches every fill from one cut, several at a time. Returns the nearest fill still open.</summary>
+        private static Double Relax(Span<Double> Cost, Double[] V, Double[] Reach, Double[] Open, Double[] Via, Double U, Double Nearest, Int32 At)
+        {
+            Int32 Wide = Vector<Double>.Count;
+            Vector<Double> Us = new(U);
+            Vector<Double> Base = new(Nearest);
+            Vector<Double> From = new((Double)At);
+            Vector<Double> Low = new(Double.MaxValue);
+            Int32 J = 0;
+            for (; J <= V.Length - Wide; J += Wide)
+            {
+                Vector<Double> Next = Base + Vector.Max(Vector<Double>.Zero, new Vector<Double>(Cost.Slice(J)) - Us - new Vector<Double>(V, J));
+                Vector<Double> Was = new(Reach, J);
+                Vector<Double> Still = new(Open, J);
+                Vector<Int64> Better = Vector.LessThan(Next, Was);
+                if (Vector.LessThanAny(Next, Was))
+                {
+                    Vector.ConditionalSelect(Better, Next, Was).CopyTo(Reach, J);
+                    Still = Vector.ConditionalSelect(Better, Next, Still);
+                    Still.CopyTo(Open, J);
+                    Vector.ConditionalSelect(Better, From, new Vector<Double>(Via, J)).CopyTo(Via, J);
+                }
+
+                Low = Vector.Min(Low, Still);
+            }
+
+            Double Least = Double.MaxValue;
+            for (Int32 K = 0; K < Wide; K += 1)
+            {
+                Least = Math.Min(Least, Low[K]);
+            }
+
+            for (; J < V.Length; J += 1)
+            {
+                Double Next = Nearest + Math.Max(0.0, Cost[J] - U - V[J]);
+                if (Next < Reach[J])
+                {
+                    Reach[J] = Next;
+                    Open[J] = Next;
+                    Via[J] = At;
+                }
+
+                Least = Math.Min(Least, Open[J]);
+            }
+
+            return Least;
+        }
+
+        /// <summary>The smallest of many numbers, several at a time.</summary>
+        private static Double Least(Double[] Values)
+        {
+            Int32 Wide = Vector<Double>.Count;
+            Vector<Double> Low = new(Double.MaxValue);
+            Int32 J = 0;
+            for (; J <= Values.Length - Wide; J += Wide)
+            {
+                Low = Vector.Min(Low, new Vector<Double>(Values, J));
+            }
+
+            Double Best = Double.MaxValue;
+            for (Int32 K = 0; K < Wide; K += 1)
+            {
+                Best = Math.Min(Best, Low[K]);
+            }
+
+            for (; J < Values.Length; J += 1)
+            {
+                Best = Math.Min(Best, Values[J]);
+            }
+
+            return Best;
+        }
+
         /// <summary>
         /// Exact least-carry matching by shortest augmenting paths.
         /// Returns worths U and V with U[i] + V[j] never above the distance from i to j.
+        /// <paramref name="Hint"/> is a guess at V. A good one saves most of the work. A bad one does no harm.
         /// </summary>
         internal static (Double[] U, Double[] V, Double Mean) Match(
             List<(Double X, Double Y, Double Mass)> From,
             List<(Double X, Double Y, Double Mass)> To,
             Action<Int32, Int32, Double>? Each = null,
-            Action<Double>? Matched = null)
+            Action<Double>? Matched = null,
+            Double[]? Hint = null)
         {
             Int32 N = From.Count;
             Int32 M = To.Count;
-            Double[,] Flow = new Double[N, M];
+            Double[] Flow = new Double[M * N];
+            Boolean[] Listed = new Boolean[M * N];
+            List<Int32>[] Users = Enumerable.Range(0, M).Select(_ => new List<Int32>()).ToArray();
             Double[] Supply = From.Select(P => P.Mass).ToArray();
             Double[] Demand = To.Select(P => P.Mass).ToArray();
 
@@ -133,12 +217,12 @@ namespace HaulBuilder
                 Demand[J] *= Scale;
             }
 
-            Double[,] Cost = new Double[N, M];
+            Double[] Cost = new Double[N * M];
             for (Int32 I = 0; I < N; I += 1)
             {
                 for (Int32 J = 0; J < M; J += 1)
                 {
-                    Cost[I, J] = Geometry.Distance(From[I].X, From[I].Y, To[J].X, To[J].Y);
+                    Cost[(I * M) + J] = Geometry.Distance(From[I].X, From[I].Y, To[J].X, To[J].Y);
                 }
             }
 
@@ -150,76 +234,103 @@ namespace HaulBuilder
                 V[J] = Double.MaxValue;
                 for (Int32 I = 0; I < N; I += 1)
                 {
-                    V[J] = Math.Min(V[J], Cost[I, J]);
+                    V[J] = Math.Min(V[J], Cost[(I * M) + J]);
                 }
             }
 
-            Double[] Reach = new Double[N + M];
-            Int32[] Via = new Int32[N + M];
-            Boolean[] Done = new Boolean[N + M];
+            if (Hint != null)
+            {
+                // Any V will do to start from, as long as every U is brought down to suit it.
+                V = (Double[])Hint.Clone();
+                for (Int32 I = 0; I < N; I += 1)
+                {
+                    U[I] = Double.MaxValue;
+                    for (Int32 J = 0; J < M; J += 1)
+                    {
+                        U[I] = Math.Min(U[I], Cost[(I * M) + J] - V[J]);
+                    }
+                }
+            }
+
+            Double[] ReachI = new Double[N];
+            Int32[] ViaI = new Int32[N];
+            Double[] ReachJ = new Double[M];
+            Double[] OpenJ = new Double[M];
+            Double[] ViaJ = new Double[M];
+            List<Int32> OpenI = new List<Int32>();
+            List<Int32> DoneI = new List<Int32>();
+            List<Int32> DoneJ = new List<Int32>();
             for (Int32 Source = 0; Source < N; Source += 1)
             {
                 Matched?.Invoke(Source / (Double)N);
                 while (Supply[Source] > Small)
                 {
-                    Array.Fill(Reach, Double.MaxValue);
-                    Array.Fill(Via, -1);
-                    Array.Clear(Done);
-                    Reach[Source] = 0.0;
+                    Array.Fill(ReachI, Double.MaxValue);
+                    Array.Fill(ReachJ, Double.MaxValue);
+                    Array.Fill(OpenJ, Double.MaxValue);
+                    OpenI.Clear();
+                    DoneI.Clear();
+                    DoneJ.Clear();
+                    ReachI[Source] = 0.0;
+                    OpenI.Add(Source);
+                    Double NearJ = Double.MaxValue;
                     Int32 End = -1;
                     while (true)
                     {
-                        Int32 At = -1;
+                        // Only a few cuts are ever open at once, so those are kept in a list.
+                        Int32 Slot = -1;
                         Double Nearest = Double.MaxValue;
-                        for (Int32 K = 0; K < N + M; K += 1)
+                        for (Int32 K = 0; K < OpenI.Count; K += 1)
                         {
-                            if (!Done[K] && (Reach[K] < Nearest))
+                            Double R = ReachI[OpenI[K]];
+                            if ((R < Nearest) || ((R == Nearest) && (Slot >= 0) && (OpenI[K] < OpenI[Slot])))
                             {
-                                Nearest = Reach[K];
-                                At = K;
+                                Nearest = R;
+                                Slot = K;
                             }
                         }
 
-                        if (At < 0)
+                        if ((Slot < 0) && (NearJ == Double.MaxValue))
                         {
                             break;
                         }
 
-                        Done[At] = true;
-                        if (At >= N)
+                        if ((Slot >= 0) && (Nearest <= NearJ))
                         {
-                            Int32 J = At - N;
-                            if (Demand[J] > Small)
-                            {
-                                End = At;
-                                break;
-                            }
-
-                            for (Int32 I = 0; I < N; I += 1)
-                            {
-                                if (!Done[I] && (Flow[I, J] > Small))
-                                {
-                                    Double Next = Nearest + Math.Max(0.0, U[I] + V[J] - Cost[I, J]);
-                                    if (Next < Reach[I])
-                                    {
-                                        Reach[I] = Next;
-                                        Via[I] = At;
-                                    }
-                                }
-                            }
+                            Int32 At = OpenI[Slot];
+                            OpenI[Slot] = OpenI[^1];
+                            OpenI.RemoveAt(OpenI.Count - 1);
+                            DoneI.Add(At);
+                            NearJ = Relax(Cost.AsSpan(At * M, M), V, ReachJ, OpenJ, ViaJ, U[At], Nearest, At);
+                            continue;
                         }
-                        else
+
+                        Nearest = NearJ;
+                        Int32 J = Array.IndexOf(OpenJ, NearJ);
+                        OpenJ[J] = Double.MaxValue;
+                        DoneJ.Add(J);
+                        if (Demand[J] > Small)
                         {
-                            for (Int32 J = 0; J < M; J += 1)
+                            End = J;
+                            break;
+                        }
+
+                        NearJ = Least(OpenJ);
+                        foreach (Int32 I in Users[J])
+                        {
+                            if (Flow[(J * N) + I] > Small)
                             {
-                                if (!Done[N + J])
+                                // A cut that is done was reached for no more than this, so it is never opened again.
+                                Double Next = Nearest + Math.Max(0.0, U[I] + V[J] - Cost[(I * M) + J]);
+                                if (Next < ReachI[I])
                                 {
-                                    Double Next = Nearest + Math.Max(0.0, Cost[At, J] - U[At] - V[J]);
-                                    if (Next < Reach[N + J])
+                                    if (ReachI[I] == Double.MaxValue)
                                     {
-                                        Reach[N + J] = Next;
-                                        Via[N + J] = At;
+                                        OpenI.Add(I);
                                     }
+
+                                    ReachI[I] = Next;
+                                    ViaI[I] = J;
                                 }
                             }
                         }
@@ -230,45 +341,79 @@ namespace HaulBuilder
                         break;
                     }
 
-                    Double Total = Reach[End];
-                    for (Int32 K = 0; K < N + M; K += 1)
+                    Double Total = ReachJ[End];
+                    foreach (Int32 I in DoneI)
                     {
-                        if (Done[K] && (Reach[K] < Total))
+                        if (ReachI[I] < Total)
                         {
-                            if (K < N)
-                            {
-                                U[K] += Total - Reach[K];
-                            }
-                            else
-                            {
-                                V[K - N] -= Total - Reach[K];
-                            }
+                            U[I] += Total - ReachI[I];
                         }
                     }
 
-                    Double Move = Math.Min(Supply[Source], Demand[End - N]);
-                    for (Int32 K = End; K != Source; K = Via[K])
+                    foreach (Int32 J in DoneJ)
                     {
-                        if (K < N)
+                        if (ReachJ[J] < Total)
                         {
-                            Move = Math.Min(Move, Flow[K, Via[K] - N]);
+                            V[J] -= Total - ReachJ[J];
                         }
                     }
 
-                    for (Int32 K = End; K != Source; K = Via[K])
+                    Double Move = Math.Min(Supply[Source], Demand[End]);
+                    for (Int32 J = End, I = (Int32)ViaJ[End]; I != Source; J = ViaI[I], I = (Int32)ViaJ[J])
                     {
-                        if (K < N)
+                        Move = Math.Min(Move, Flow[(ViaI[I] * N) + I]);
+                    }
+
+                    for (Int32 J = End; ;)
+                    {
+                        Int32 I = (Int32)ViaJ[J];
+                        Int32 Into = (J * N) + I;
+                        Flow[Into] += Move;
+                        if (!Listed[Into])
                         {
-                            Flow[K, Via[K] - N] -= Move;
+                            Listed[Into] = true;
+                            Users[J].Add(I);
                         }
-                        else
+
+                        if (I == Source)
                         {
-                            Flow[Via[K], K - N] += Move;
+                            break;
                         }
+
+                        J = ViaI[I];
+                        Flow[(J * N) + I] -= Move;
                     }
 
                     Supply[Source] -= Move;
-                    Demand[End - N] -= Move;
+                    Demand[End] -= Move;
+                }
+            }
+
+            if (Hint != null)
+            {
+                // All of U can go up and all of V down by the same amount and still fit, but the planner compares single
+                // cuts by their worth, so the level matters. Starting from nothing, some fill always keeps the distance to
+                // its nearest cut as its worth. Bring the worths back to that level.
+                Double Shift = Double.MaxValue;
+                for (Int32 J = 0; J < M; J += 1)
+                {
+                    Double Near = Double.MaxValue;
+                    for (Int32 I = 0; I < N; I += 1)
+                    {
+                        Near = Math.Min(Near, Cost[(I * M) + J]);
+                    }
+
+                    Shift = Math.Min(Shift, Near - V[J]);
+                }
+
+                for (Int32 J = 0; J < M; J += 1)
+                {
+                    V[J] += Shift;
+                }
+
+                for (Int32 I = 0; I < N; I += 1)
+                {
+                    U[I] -= Shift;
                 }
             }
 
@@ -277,10 +422,11 @@ namespace HaulBuilder
             {
                 for (Int32 J = 0; J < M; J += 1)
                 {
-                    Sum += Flow[I, J] * Cost[I, J];
-                    if (Flow[I, J] > Small)
+                    Double Here = Flow[(J * N) + I];
+                    Sum += Here * Cost[(I * M) + J];
+                    if (Here > Small)
                     {
-                        Each?.Invoke(I, J, Flow[I, J]);
+                        Each?.Invoke(I, J, Here);
                     }
                 }
             }

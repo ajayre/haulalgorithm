@@ -10,6 +10,7 @@ and returns the exact line to drive: every cut, haul, dump, grading run and retu
 2. **Roads and pads raise the design** along their own lines, at any angle. The field is lowered just enough to supply
    the dirt. (`RoadPads`)
 3. **One map says where the machine may be.** The field edge, wells and keep-out areas are all in it. (`Clearance`)
+   The ground inside a keep-out area is left as it is, and its dirt is not counted.
 4. **The field is ruled into straight lanes** one blade wide, side by side, square with its longest edges, both ways.
    Each road and pad has lanes of its own. (`FieldLanes`)
 5. **The least total carrying** from cut to fill is worked out exactly over the whole field. It guides which cut should

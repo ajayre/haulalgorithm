@@ -8,7 +8,7 @@ namespace HaulBuilder
     /// <param name="Y">Northing in project metres.</param>
     /// <param name="StartM">Ground minus design before the job, in metres. Positive is cut.</param>
     /// <param name="EndM">Ground minus design after the job, in metres.</param>
-    /// <param name="Surface">Zero for open field, a road or pad number, or -1 for ground placed by hand at a well.</param>
+    /// <param name="Surface">Zero for open field, a road or pad number, or -1 for ground the machine never works: placed by hand at a well, or in a keep-out area. A keep-out area has no cut or fill.</param>
     public readonly record struct SurfacePoint(Double X, Double Y, Double StartM, Double EndM, Int32 Surface);
 
     /// <summary>The finished plan.</summary>
@@ -46,6 +46,9 @@ namespace HaulBuilder
 
         /// <summary>Gets the field area.</summary>
         public Double Acres { get; internal init; }
+
+        /// <summary>Gets the field area without the keep-out areas. The stop point counts these acres.</summary>
+        public Double WorkAcres { get; internal init; }
 
         /// <summary>Gets the bank yards outside the tolerance before the job.</summary>
         public Double CutBcy { get; internal init; }
@@ -101,7 +104,7 @@ namespace HaulBuilder
         /// <summary>Gets the yards per acre still to cut where the machine can reach.</summary>
         public Double LeftPerAcre
         {
-            get { return (CutLeftBcy - CutOutOfReachBcy) / Acres; }
+            get { return (CutLeftBcy - CutOutOfReachBcy) / Math.Max(1e-6, WorkAcres); }
         }
 
         /// <summary>Writes the plan summary.</summary>
@@ -116,6 +119,11 @@ namespace HaulBuilder
 
             Double Moved = Loads.Sum();
             Line("Field            {0:F1} acres, {1:F0} yd to cut", Acres, CutBcy);
+            if (Acres - WorkAcres > 1e-6)
+            {
+                Line("Kept out of      {0:F2} acres", Acres - WorkAcres);
+            }
+
             if (Math.Abs(SurplusBcy) > 0.02 * CutBcy)
             {
                 Line("Balance          the design has {0:F0} yd {1}", Math.Abs(SurplusBcy), (SurplusBcy > 0.0) ? "more cut than its fills need" : "less cut than its fills need");

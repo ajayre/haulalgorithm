@@ -65,6 +65,9 @@ namespace HaulBuilder
                 .Select(Ring => Ring.Select(P => (P.X - Ground.OriginX, P.Y - Ground.OriginY)).ToList())
                 .ToList();
             List<(Double X, Double Y, Double Radius)> Casings = Wells.ToList();
+
+            // Neither the wheels nor the blade may reach into a keep-out area.
+            Double Half = Math.Max(Machine.HalfWidth, Machine.Blade * Constants.HALF_SCALE);
             Double Edge = LeaveM - ((Machine.Blade * Constants.HALF_SCALE) - EDGE_SLACK_M);
             Parallel.For(0, _Height, Row =>
             {
@@ -77,7 +80,7 @@ namespace HaulBuilder
                     Room = Math.Min(Room, ToHole[K] - Machine.HalfWidth);
                     foreach (List<(Double X, Double Y)> Ring in Rings)
                     {
-                        Room = Math.Min(Room, Geometry.DistanceOutside(X, Y, Ring) - Machine.HalfWidth);
+                        Room = Math.Min(Room, Geometry.DistanceOutside(X, Y, Ring) - Half);
                     }
 
                     foreach ((Double X, Double Y, Double Radius) Well in Casings)

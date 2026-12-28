@@ -21,6 +21,7 @@ namespace HaulBuilder
             this.OriginX = OriginX;
             this.OriginY = OriginY;
             Surface = new Int32[X.Length];
+            KeptOut = new Boolean[X.Length];
         }
 
         public Int32 Count
@@ -39,6 +40,15 @@ namespace HaulBuilder
 
         /// <summary>Which surface each point belongs to.</summary>
         public Int32[] Surface { get; }
+
+        /// <summary>Points inside a keep-out area. They are left as they are, so they are no part of the job.</summary>
+        public Boolean[] KeptOut { get; }
+
+        /// <summary>Points changed since the step limit last looked.</summary>
+        public List<Int32> Touched { get; } = new List<Int32>();
+
+        /// <summary>Gets or sets a value indicating whether any of the ground may have changed. Set it after replacing the heights.</summary>
+        public Boolean AllTouched { get; set; } = true;
 
         /// <summary>Gets or sets how far each surface is built above the field, in metres, by surface number.</summary>
         public Double[] Rise { get; set; } = new Double[1];
@@ -64,6 +74,34 @@ namespace HaulBuilder
         public Double Acres
         {
             get { return Count * Spacing * Spacing / Constants.M2_PER_ACRE; }
+        }
+
+        /// <summary>Area that is part of the job: the field without its keep-out areas.</summary>
+        public Double WorkAcres
+        {
+            get { return KeptOut.Count(K => !K) * Spacing * Spacing / Constants.M2_PER_ACRE; }
+        }
+
+        /// <summary>
+        /// Takes the ground inside the keep-out areas out of the job. Its dirt is neither cut nor filled, so it must not
+        /// be counted on to supply a road, or be matched to a fill somewhere else.
+        /// </summary>
+        /// <param name="Rings">Keep-out areas in project metres.</param>
+        public void KeepOut(IEnumerable<List<(Double X, Double Y)>> Rings)
+        {
+            foreach (List<(Double X, Double Y)> Ring in Rings)
+            {
+                List<(Double X, Double Y)> Here = Ring.Select(P => (P.X - OriginX, P.Y - OriginY)).ToList();
+                for (Int32 I = 0; I < Count; I += 1)
+                {
+                    if (!KeptOut[I] && (Geometry.DistanceOutside(X[I], Y[I], Here) <= 0.0))
+                    {
+                        KeptOut[I] = true;
+                        Surface[I] = RoadPads.HAND;
+                        Delta[I] = 0.0;
+                    }
+                }
+            }
         }
 
         public static Ground FromField(AgdField Field)
