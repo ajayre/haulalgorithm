@@ -355,6 +355,34 @@ namespace HaulBuilder.Tests
         }
 
         [Fact]
+        public void Progress_only_goes_up_says_what_is_done_and_changes_nothing()
+        {
+            HaulBuilderOptions Options = new HaulBuilderOptions { Pivot = new CenterPivot(TestFields.EAST + 60.0, TestFields.NORTH + 95.0) };
+            Options.Roads.Add(new RoadCentreline(new[] { (TestFields.EAST + 5.0, TestFields.NORTH + 20.0), (TestFields.EAST + 150.0, TestFields.NORTH + 20.0) }));
+            Heard Heard = new Heard();
+            HaulBuilderResult Told = new HaulBuilderEngine().Run(Options, TestFields.Slope(), Heard);
+            HaulBuilderResult Quiet = new HaulBuilderEngine().Run(Options, TestFields.Slope());
+            Assert.Equal(Quiet.Route, Told.Route);
+            Assert.Equal(Heard.All.Select(P => P.Share).Order(), Heard.All.Select(P => P.Share));
+            Assert.All(Heard.All, P => Assert.InRange(P.Share, 0.0, 1.0));
+            foreach (String Start in new[] { "Matching cuts", "Haul 2: ", "Trying pivot arm position 1 of ", "Finishing roads and pads, haul ", "Checking the route" })
+            {
+                Assert.Contains(Heard.All, P => P.Doing.StartsWith(Start, StringComparison.Ordinal));
+            }
+        }
+
+        /// <summary>Keeps every report. Unlike <see cref="Progress{T}"/> it keeps them in order.</summary>
+        private sealed class Heard : IProgress<HaulProgress>
+        {
+            public List<HaulProgress> All { get; } = new List<HaulProgress>();
+
+            public void Report(HaulProgress Value)
+            {
+                All.Add(Value);
+            }
+        }
+
+        [Fact]
         public void A_run_that_fails_or_is_stopped_still_leaves_its_trace()
         {
             String File = Path.Combine(Path.GetTempPath(), "haul-trace-" + Guid.NewGuid().ToString("N") + ".txt");

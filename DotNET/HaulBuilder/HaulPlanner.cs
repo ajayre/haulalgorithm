@@ -58,6 +58,15 @@ namespace HaulBuilder
 
         private const Double AROUND = 360.0;
         private const Double PLACES_APART_DEG = 30.0;
+
+        /// <summary>Share of the planning that goes to the field when there are roads and pads to finish after it.</summary>
+        private const Double FIELD_SHARE = 0.95;
+
+        /// <summary>Share of the field's planning that goes to the first place of the pivot arm.</summary>
+        private const Double FIRST_STOP_SHARE = 0.7;
+
+        /// <summary>Share of what is left of the bar that trying places for the pivot arm gets. Another move may follow.</summary>
+        private const Double TRIALS_SHARE = 0.75;
         private const Double BEARING_EVERY_DEG = 5.0;
         private const Double BEARING_STEP_M = 5.0;
 
@@ -85,10 +94,16 @@ namespace HaulBuilder
         private Double _Bearing;
         private Double _StopBearing;
         private Double _Turned;
-        private IProgress<Double>? _Progress;
+        private IProgress<HaulProgress>? _Progress;
         private CancellationToken _Cancel;
-        private Double _Start;
         private Double _Shown;
+
+        /// <summary>The part of the progress bar that the work in hand covers.</summary>
+        private Double _ShareFrom;
+        private Double _ShareTo;
+
+        /// <summary>What the hauls being planned are for, when they are not simply the next ones. Goes before the haul number.</summary>
+        private String _Purpose = String.Empty;
         private Int32 _Refresh;
         private Double _YardWorth;
         private Pose? _At;
@@ -123,14 +138,29 @@ namespace HaulBuilder
             get { return _Stops; }
         }
 
-        public List<Haul> Plan(IProgress<Double>? Progress, CancellationToken Cancel)
+        /// <summary>
+        /// Plans every haul.
+        /// </summary>
+        /// <param name="Progress">Told about every haul.</param>
+        /// <param name="ShareFrom">Share of the whole run that is done already.</param>
+        /// <param name="ShareTo">Share of the whole run that is done when this returns.</param>
+        /// <param name="Cancel">Stops the planning.</param>
+        /// <returns>The hauls in order.</returns>
+        public List<Haul> Plan(IProgress<HaulProgress>? Progress, Double ShareFrom, Double ShareTo, CancellationToken Cancel)
         {
             List<Haul> Hauls = new List<Haul>();
-            _Start = Math.Max(1e-6, _Ground.CutLeft(_Machine.Tolerance));
-            _Refresh = Math.Clamp((Int32)(_Start / _Machine.Bowl / 20.0), 5, 150);
+            Double Start = Math.Max(1e-6, _Ground.CutLeft(_Machine.Tolerance));
+            _Refresh = Math.Clamp((Int32)(Start / _Machine.Bowl / 20.0), 5, 150);
             _Progress = Progress;
             _Cancel = Cancel;
-            DirtGuide Guide = new DirtGuide(_Ground);
+
+            // Nobody knows beforehand how often the arm will move, so each part gets a fair guess of the bar.
+            Boolean AnyRaised = _Ground.Surface.Any(S => S > Ground.FIELD);
+            Double FieldTo = AnyRaised ? ShareFrom + (FIELD_SHARE * (ShareTo - ShareFrom)) : ShareTo;
+            _Shown = ShareFrom;
+            _ShareFrom = ShareFrom;
+            _ShareTo = (_Arm != null) ? ShareFrom + (FIRST_STOP_SHARE * (FieldTo - ShareFrom)) : FieldTo;
+            DirtGuide Guide = MatchDirt(0);
             AverageBestCarryM = Guide.AverageCarryM;
             _YardWorth = DEAREST_YARD * OrdinaryYard(Guide.AverageCarryM);
             _Trace?.Say($"Best possible average carry {Guide.AverageCarryM:F1} m. A yard is worth ${_YardWorth:F3}, carrying it a metre costs ${_CarryRate:F5}. Stop at {_StopYards:F0} yd left, smallest load {_LeastLoad:F2} yd");
@@ -142,21 +172,26 @@ namespace HaulBuilder
             }
 
             Work(Hauls, _Arm != null);
-            MoveArm(Hauls);
+            MoveArm(Hauls, FieldTo);
             if ((_Arm != null) && (_Stops.Count == 0))
             {
                 // Nowhere better to put the arm, so there is no use holding dirt back for the ground under it.
                 _Trace?.Say($"Nowhere better for the arm. Dirt is no longer held back for the ground under it");
+                _ShareFrom = _Shown;
+                _ShareTo = FieldTo;
                 Work(Hauls);
-                MoveArm(Hauls);
+                MoveArm(Hauls, FieldTo);
             }
 
-            if (_Ground.Surface.Any(S => S > Ground.FIELD))
+            if (AnyRaised)
             {
                 // The field is done as far as it can be. Whatever dirt is left can still finish the roads and pads.
                 FinishRaised();
+                _Purpose = "Finishing roads and pads, ";
+                _ShareFrom = FieldTo;
+                _ShareTo = ShareTo;
                 Work(Hauls);
-                MoveArm(Hauls);
+                MoveArm(Hauls, ShareTo);
             }
 
             Double Over = _Ground.CutLeft(_Machine.Tolerance, _Lanes.Reachable) - _StopYards;
@@ -181,19 +216,20 @@ namespace HaulBuilder
         /// </summary>
         private void Work(List<Haul> Hauls, Boolean HoldBack = false)
         {
+            Double First = _Ground.CutLeft(_Machine.Tolerance, _Lanes.Reachable);
+            Double ToMove = Math.Max(1e-6, First - (_RaisedOnly ? 0.0 : _StopYards + (HoldBack ? UnderArm() : 0.0)));
             while (true)
             {
                 _Cancel.ThrowIfCancellationRequested();
                 if ((Hauls.Count % _Refresh) == 0)
                 {
-                    DirtGuide Guide = new DirtGuide(_Ground);
+                    DirtGuide Guide = MatchDirt(Hauls.Count);
                     _Lanes.Measure(Guide);
                     _Trace?.Say($"Dirt matched again after haul {Hauls.Count}: best possible average carry {Guide.AverageCarryM:F1} m");
                 }
 
                 Double Left = _Ground.CutLeft(_Machine.Tolerance, _Lanes.Reachable);
-                _Shown = Math.Max(_Shown, 1.0 - (Left / _Start));
-                _Progress?.Report(_Shown);
+                Tell((First - Left) / ToMove, $"{HaulName(Hauls.Count)}: {Math.Max(0.0, Left - (_RaisedOnly ? 0.0 : _StopYards)):N0} CY left to move");
                 if (!_RaisedOnly && (Left <= _StopYards + (HoldBack ? UnderArm() : 0.0)))
                 {
                     _Trace?.Say($"Enough cut. {Left:F1} yd left, stop point {_StopYards:F1} yd, held back for under the arm {(HoldBack ? UnderArm() : 0.0):F1} yd");
@@ -244,8 +280,9 @@ namespace HaulBuilder
         /// places, and the place where the most dirt gets moved is kept. For the roads and pads alone it is moved once at
         /// most, and only when it has not been moved yet. After one move every place has been clear of the arm for a while.
         /// </summary>
-        private void MoveArm(List<Haul> Hauls)
+        private void MoveArm(List<Haul> Hauls, Double ShareTo)
         {
+            String Purpose = _Purpose;
             Double Worthwhile = (_RaisedOnly ? 1.0 : LEAST_LOADS_PER_STOP) * _Machine.Bowl;
             while ((_Arm != null) && (_RaisedOnly ? (_Stops.Count == 0) : (_Ground.CutLeft(_Machine.Tolerance, _Lanes.Reachable) - _StopYards > Worthwhile)))
             {
@@ -253,10 +290,17 @@ namespace HaulBuilder
                 Double Bearing = _Bearing;
                 Pose? At = _At;
                 Pose? LastCut = _LastCut;
-                DirtGuide Guide = new DirtGuide(_Ground);
+                DirtGuide Guide = MatchDirt(Hauls.Count);
                 (Double Bearing, List<Haul> Hauls, Double Yards, Double[] After, Pose? At, Pose? LastCut)? Most = null;
-                foreach (Double Place in PlacesToTry(Guide))
+                List<Double> Places = PlacesToTry(Guide);
+                Double From = _Shown;
+                Double Each = (ShareTo - From) * TRIALS_SHARE / Math.Max(1, Places.Count);
+                for (Int32 N = 0; N < Places.Count; N += 1)
                 {
+                    Double Place = Places[N];
+                    _Purpose = $"Trying pivot arm position {N + 1} of {Places.Count}, ";
+                    _ShareFrom = From + (N * Each);
+                    _ShareTo = _ShareFrom + Each;
                     Array.Copy(Before, _Ground.Delta, Before.Length);
                     _At = At;
                     _LastCut = LastCut;
@@ -272,13 +316,14 @@ namespace HaulBuilder
                     }
                 }
 
+                _Purpose = Purpose;
                 Array.Copy(Most?.After ?? Before, _Ground.Delta, Before.Length);
                 _At = At;
                 if (Most == null)
                 {
                     _LastCut = LastCut;
                     _Trace?.Say($"No trial kept. The arm stays at {Bearing:F0} deg");
-                    Park(Bearing, new DirtGuide(_Ground));
+                    Park(Bearing, MatchDirt(Hauls.Count));
                     return;
                 }
 
@@ -289,7 +334,7 @@ namespace HaulBuilder
                 Hauls.AddRange(Most.Value.Hauls.Skip(Hauls.Count).ToList());
                 _At = Most.Value.At;
                 _LastCut = Most.Value.LastCut;
-                Park(Most.Value.Bearing, new DirtGuide(_Ground));
+                Park(Most.Value.Bearing, MatchDirt(Hauls.Count));
             }
         }
 
@@ -306,6 +351,35 @@ namespace HaulBuilder
             _Lanes.Measure(Guide);
             Array.Clear(_Turnround);
             _Trace?.Say($"Arm parked at {Bearing:F0} deg, keeping the machine off {_Covered.Length} points");
+        }
+
+        /// <summary>Matches the cuts that are left to the fills that are left, and tells the user how that is going.</summary>
+        private DirtGuide MatchDirt(Int32 HaulsMade)
+        {
+            Int32 Told = -1;
+            return new DirtGuide(_Ground, Done =>
+            {
+                _Cancel.ThrowIfCancellationRequested();
+                Int32 Percent = (Int32)(Done * 100.0);
+                if (Percent != Told)
+                {
+                    Told = Percent;
+                    Tell(0.0, (HaulsMade == 0) ? $"Matching cuts to the nearest fills: {Percent}%" : $"{HaulName(HaulsMade)}: matching what is left to the nearest fills, {Percent}%");
+                }
+            });
+        }
+
+        /// <summary>The next haul, in words for the user.</summary>
+        private String HaulName(Int32 HaulsMade)
+        {
+            return $"{_Purpose}{((_Purpose.Length == 0) ? "Haul" : "haul")} {HaulsMade + 1:N0}";
+        }
+
+        /// <summary>Tells the user what is being done, and how much of the work in hand is done, from 0 to 1.</summary>
+        private void Tell(Double Done, String Doing)
+        {
+            _Shown = Math.Max(_Shown, _ShareFrom + ((_ShareTo - _ShareFrom) * Math.Clamp(Done, 0.0, 1.0)));
+            _Progress?.Report(new HaulProgress(_Shown, Doing));
         }
 
         /// <summary>Yards still needed on the ground the parked arm keeps the machine off.</summary>

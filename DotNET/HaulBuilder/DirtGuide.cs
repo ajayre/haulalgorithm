@@ -16,7 +16,12 @@ namespace HaulBuilder
         private readonly Single[] _Fill;
         private readonly List<(Double FromX, Double FromY, Double ToX, Double ToY, Double Yards)> _Trips = new List<(Double FromX, Double FromY, Double ToX, Double ToY, Double Yards)>();
 
-        public DirtGuide(Ground Ground)
+        /// <summary>
+        /// Matches the cuts of a field to its fills.
+        /// </summary>
+        /// <param name="Ground">The field as it is now.</param>
+        /// <param name="Matched">Told the share of the cuts matched so far, from 0 to 1. On a big field the matching takes seconds.</param>
+        public DirtGuide(Ground Ground, Action<Double>? Matched = null)
         {
             Int32 Across = (Int32)(Ground.X.Max() / BLOCK) + 1;
             Int32 Up = (Int32)(Ground.Y.Max() / BLOCK) + 1;
@@ -60,7 +65,7 @@ namespace HaulBuilder
                 return;
             }
 
-            (Double[] U, Double[] V, Double Mean) = Match(From, To, (I, J, Mass) => _Trips.Add((From[I].X, From[I].Y, To[J].X, To[J].Y, Mass * Cut * Ground.YardsPerMetre)));
+            (Double[] U, Double[] V, Double Mean) = Match(From, To, (I, J, Mass) => _Trips.Add((From[I].X, From[I].Y, To[J].X, To[J].Y, Mass * Cut * Ground.YardsPerMetre)), Matched);
             AverageCarryM = Mean;
             Parallel.For(0, _Cut.Length, K =>
             {
@@ -111,7 +116,8 @@ namespace HaulBuilder
         internal static (Double[] U, Double[] V, Double Mean) Match(
             List<(Double X, Double Y, Double Mass)> From,
             List<(Double X, Double Y, Double Mass)> To,
-            Action<Int32, Int32, Double>? Each = null)
+            Action<Int32, Int32, Double>? Each = null,
+            Action<Double>? Matched = null)
         {
             Int32 N = From.Count;
             Int32 M = To.Count;
@@ -153,6 +159,7 @@ namespace HaulBuilder
             Boolean[] Done = new Boolean[N + M];
             for (Int32 Source = 0; Source < N; Source += 1)
             {
+                Matched?.Invoke(Source / (Double)N);
                 while (Supply[Source] > Small)
                 {
                     Array.Fill(Reach, Double.MaxValue);

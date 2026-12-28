@@ -3,19 +3,24 @@ namespace HaulBuilder
     /// <summary>Plans the hauls that turn a surveyed field into its design.</summary>
     public sealed class HaulBuilderEngine
     {
+        /// <summary>Share of the run done when the planning of hauls starts, and when it ends.</summary>
+        private const Double PLANNING_FROM = 0.05;
+        private const Double PLANNING_TO = 0.96;
+
         /// <summary>
         /// Makes a plan.
         /// </summary>
         /// <param name="Options">The job, the machine and the fuel.</param>
-        /// <param name="Progress">Told the share of the cut that has been planned, from 0 to 1.</param>
+        /// <param name="Progress">Told how far the run has got and what it is doing.</param>
         /// <param name="Cancel">Stops the run.</param>
         /// <returns>The plan. It has been driven over the original survey and measured.</returns>
-        public HaulBuilderResult Run(HaulBuilderOptions Options, IProgress<Double>? Progress = null, CancellationToken Cancel = default)
+        public HaulBuilderResult Run(HaulBuilderOptions Options, IProgress<HaulProgress>? Progress = null, CancellationToken Cancel = default)
         {
             return Traced(
                 Options,
                 Trace =>
                 {
+                    Progress?.Report(new HaulProgress(0.0, "Reading the survey and design"));
                     Trace?.Input(Options.AgdPath);
                     return Agd.Parse(Options.AgdPath);
                 },
@@ -28,16 +33,16 @@ namespace HaulBuilder
         /// </summary>
         /// <param name="Options">The job, the machine and the fuel.</param>
         /// <param name="Field">The survey and design.</param>
-        /// <param name="Progress">Told the share of the cut that has been planned, from 0 to 1.</param>
+        /// <param name="Progress">Told how far the run has got and what it is doing.</param>
         /// <param name="Cancel">Stops the run.</param>
         /// <returns>The plan. It has been driven over the original survey and measured.</returns>
-        public HaulBuilderResult Run(HaulBuilderOptions Options, AgdField Field, IProgress<Double>? Progress = null, CancellationToken Cancel = default)
+        public HaulBuilderResult Run(HaulBuilderOptions Options, AgdField Field, IProgress<HaulProgress>? Progress = null, CancellationToken Cancel = default)
         {
             return Traced(Options, _ => Field, Progress, Cancel);
         }
 
         /// <summary>Makes the plan, with a debug trace when one is asked for. A run that fails is traced as well.</summary>
-        private static HaulBuilderResult Traced(HaulBuilderOptions Options, Func<DebugTrace?, AgdField> Read, IProgress<Double>? Progress, CancellationToken Cancel)
+        private static HaulBuilderResult Traced(HaulBuilderOptions Options, Func<DebugTrace?, AgdField> Read, IProgress<HaulProgress>? Progress, CancellationToken Cancel)
         {
             if (String.IsNullOrWhiteSpace(Options.DebugTracePath))
             {
@@ -58,13 +63,24 @@ namespace HaulBuilder
             }
         }
 
-        private static HaulBuilderResult Plan(HaulBuilderOptions Options, AgdField Field, DebugTrace? Trace, IProgress<Double>? Progress, CancellationToken Cancel)
+        private static HaulBuilderResult Plan(HaulBuilderOptions Options, AgdField Field, DebugTrace? Trace, IProgress<HaulProgress>? Progress, CancellationToken Cancel)
         {
+            void Tell(Double Share, String Doing)
+            {
+                Progress?.Report(new HaulProgress(Share, Doing));
+            }
+
             Options.Validate();
+            Tell(0.01, "Laying out the ground");
             Machine Machine = new Machine(Options);
             Trace?.Say($"Survey read: {Field.Points.Count} points, {Field.Boundary.Count} on the boundary, {Field.Skipped} skipped");
             Ground Ground = Ground.FromField(Field);
             Trace?.Say($"Ground: {Ground.Count} points {Ground.Spacing:F3} m apart, {Ground.Acres:F2} acres, origin {Ground.OriginX:F2}, {Ground.OriginY:F2}");
+            if ((Options.Roads.Count > 0) || (Options.WellPads.Count > 0))
+            {
+                Tell(0.01, "Laying out the roads and well pads");
+            }
+
             RoadPads Raised = RoadPads.Apply(Ground, Options, Machine);
             foreach (RaisedSurface Built in Raised.Surfaces)
             {
@@ -77,6 +93,7 @@ namespace HaulBuilder
             Double Surplus = Ground.CutLeft(0.0) - Ground.FillLeft(0.0, Machine.Shrink);
 
             Trace?.Say($"To cut {Cut:F0} yd, to fill {Ground.FillLeft(Machine.Tolerance, Machine.Shrink):F0} yd, surplus {Surplus:F0} yd");
+            Tell(0.02, "Mapping where the machine has room to drive");
             Clearance Room = new Clearance(Ground, Machine, Options.LeaveFieldFt * Constants.FEET_TO_METERS, Options.KeepOut, Raised.Wells);
             PivotArm? Arm = null;
             if (Options.Pivot != null)
@@ -94,6 +111,7 @@ namespace HaulBuilder
                 Trace?.Say($"Pivot arm {Arm.Length:F1} m long, machine keeps {Arm.KeepAway:F1} m from it and {Arm.KeepFromPoint:F1} m from the pivot point");
             }
 
+            Tell(0.03, "Ruling lanes across the field");
             FieldLanes Lanes = new FieldLanes(Ground, Machine, Room, Raised.Guides);
             if (Trace != null)
             {
@@ -104,10 +122,13 @@ namespace HaulBuilder
             }
 
             HaulPlanner Planner = new HaulPlanner(Ground, Machine, Room, Lanes, Options.StopBcyPerAcre * Ground.Acres, Options.SmallestLoadPct / 100.0 * Machine.Bowl, Arm, Trace);
-            List<Haul> Hauls = Planner.Plan(Progress, Cancel);
+            List<Haul> Hauls = Planner.Plan(Progress, PLANNING_FROM, PLANNING_TO, Cancel);
+            Tell(PLANNING_TO, $"Writing the route for {Hauls.Count:N0} hauls");
             (List<RoutePoint> Route, List<RouteRun> Runs) = new RouteWriter(Lanes, Machine, Ground).Write(Hauls);
             Trace?.Heading("Route check");
             Trace?.Say($"Route written: {Hauls.Count} hauls, {Runs.Count} runs, {Route.Count} points");
+
+            Tell(0.97, $"Checking the route: driving all {Hauls.Count:N0} hauls over the survey");
 
             // Start again from the survey and drive the route for real. Everything reported comes from this.
             Array.Copy(Start, Ground.Delta, Start.Length);
