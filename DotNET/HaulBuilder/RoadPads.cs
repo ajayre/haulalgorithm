@@ -85,7 +85,7 @@ namespace HaulBuilder
                 Built.AddPad(Ground, Options, Machine, Options.WellPads[P], P + 1, Raise);
             }
 
-            Built.Balance(Ground, Machine, Raise);
+            Built.Balance(Ground, Machine, Raise, null);
             Ground.Rise = Built.Surfaces.Select(S => S.BuildHeightM).Prepend(0.0).ToArray();
             return Built;
         }
@@ -269,7 +269,20 @@ namespace HaulBuilder
             return (Best < Double.MaxValue) ? Heading : FieldLanes.DominantHeading(Ground);
         }
 
-        private void Balance(Ground Ground, Machine Machine, Double[] Raise)
+        /// <summary>
+        /// Balances the field again over the ground the machine can work. Dirt it cannot reach supplies no road.
+        /// Where it can work depends on the roads, so this comes after the lanes are ruled.
+        /// </summary>
+        public void BalanceReachable(Ground Ground, Machine Machine, Boolean[] Reachable)
+        {
+            if (Surfaces.Count > 0)
+            {
+                Balance(Ground, Machine, new Double[Ground.Count], Reachable);
+            }
+        }
+
+        /// <summary>Raises the roads and pads, and moves the whole field up or down until its cut makes its fill.</summary>
+        private void Balance(Ground Ground, Machine Machine, Double[] Raise, Boolean[]? Only)
         {
             Double Surplus(Double Lower)
             {
@@ -277,7 +290,7 @@ namespace HaulBuilder
                 Double Fill = 0.0;
                 for (Int32 I = 0; I < Ground.Count; I += 1)
                 {
-                    if (Ground.KeptOut[I])
+                    if (Ground.KeptOut[I] || ((Only != null) && !Only[I]))
                     {
                         continue;
                     }
@@ -311,10 +324,11 @@ namespace HaulBuilder
                 }
             }
 
-            FieldLoweredM = (Low + High) * Constants.HALF_SCALE;
+            Double Lowered = (Low + High) * Constants.HALF_SCALE;
+            FieldLoweredM += Lowered;
             for (Int32 I = 0; I < Ground.Count; I += 1)
             {
-                Ground.Delta[I] += FieldLoweredM - Raise[I];
+                Ground.Delta[I] += Lowered - Raise[I];
                 if (Ground.Surface[I] == HAND)
                 {
                     // Placed by hand or kept out of, so it is no part of the haul plan.

@@ -8,7 +8,7 @@ and returns the exact line to drive: every cut, haul, dump, grading run and retu
 1. **The ground is the survey points.** Each point knows how far it is above or below the design. Nothing is averaged
    into cells, so a pass changes exactly the ground the blade covers. (`Ground`)
 2. **Roads and pads raise the design** along their own lines, at any angle. The field is lowered just enough to supply
-   the dirt. (`RoadPads`)
+   the dirt. Dirt the machine cannot reach is not counted on. (`RoadPads`)
 3. **One map says where the machine may be.** The field edge, wells and keep-out areas are all in it. (`Clearance`)
    The ground inside a keep-out area is left as it is, and its dirt is not counted.
 4. **The field is ruled into straight lanes** one blade wide, side by side, square with its longest edges, both ways.
@@ -32,6 +32,11 @@ and returns the exact line to drive: every cut, haul, dump, grading run and retu
 Hauling ends when the cut left where the machine can reach falls to `StopBcyPerAcre` (20). It also ends when only loads
 smaller than `SmallestLoadPct` (25% of a bowl) are left. Ground within `ToleranceMm` (10) of the design is finished.
 Corners the machine cannot drive over are reported separately. Roads and pads are finished after the field.
+
+When the cut within reach cannot make the fills, all the fills stop the same depth below the design, so the low ground
+ends up even instead of part finished and part in holes. Roads and pads still get their full height. `LeftLowM` is that
+depth, and `SurplusBcy` is the shortage. A shortage that would leave the fills no more than `ToleranceMm` low is ignored.
+`FindReach` tells which places the machine can work, so that a design can be balanced without the rest.
 
 `LeaveFieldFt` is how far the machine may drive past the field edge. Zero keeps it inside.
 

@@ -9,7 +9,8 @@ namespace HaulBuilder
     /// <param name="StartM">Ground minus design before the job, in metres. Positive is cut.</param>
     /// <param name="EndM">Ground minus design after the job, in metres.</param>
     /// <param name="Surface">Zero for open field, a road or pad number, or -1 for ground the machine never works: placed by hand at a well, or in a keep-out area. A keep-out area has no cut or fill.</param>
-    public readonly record struct SurfacePoint(Double X, Double Y, Double StartM, Double EndM, Int32 Surface);
+    /// <param name="LeftLowM">How far below the design the plan means to leave the point, in metres, because the field is short of dirt.</param>
+    public readonly record struct SurfacePoint(Double X, Double Y, Double StartM, Double EndM, Int32 Surface, Double LeftLowM = 0.0);
 
     /// <summary>The finished plan.</summary>
     public sealed class HaulBuilderResult
@@ -65,8 +66,14 @@ namespace HaulBuilder
         /// <summary>Gets the bank yards needed to fill what is still low.</summary>
         public Double FillLeftBcy { get; internal init; }
 
-        /// <summary>Gets the bank yards the design cuts beyond what its fills need. Negative is a shortage.</summary>
+        /// <summary>Gets the bank yards the design cuts beyond what its fills need, where the machine can work. Negative is a shortage.</summary>
         public Double SurplusBcy { get; internal init; }
+
+        /// <summary>
+        /// Gets how far below the design the fills are left, in metres, because the field is short of dirt.
+        /// Fills shallower than this are not made at all. Zero when there is enough dirt.
+        /// </summary>
+        public Double LeftLowM { get; internal init; }
 
         /// <summary>Gets how far the field design was lowered to supply the roads and pads.</summary>
         public Double FieldLoweredM { get; internal init; }
@@ -126,7 +133,12 @@ namespace HaulBuilder
 
             if (Math.Abs(SurplusBcy) > 0.02 * CutBcy)
             {
-                Line("Balance          the design has {0:F0} yd {1}", Math.Abs(SurplusBcy), (SurplusBcy > 0.0) ? "more cut than its fills need" : "less cut than its fills need");
+                Line("Balance          the design has {0:F0} yd {1}", Math.Abs(SurplusBcy), (SurplusBcy > 0.0) ? "more cut in reach than its fills need" : "less cut in reach than its fills need");
+            }
+
+            if (LeftLowM > 0.0)
+            {
+                Line("Left low         the fills stop {0:F0} mm below the design, so the dirt goes round evenly", 1000.0 * LeftLowM);
             }
 
             Line("Hauls            {0}, average {1:F1} yd of a {2:F1} yd bowl ({3:F0}%)", HaulCount, Moved / Math.Max(1, HaulCount), BowlBcy, 100.0 * Moved / Math.Max(1, HaulCount) / BowlBcy);

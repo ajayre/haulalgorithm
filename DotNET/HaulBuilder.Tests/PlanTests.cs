@@ -347,6 +347,47 @@ namespace HaulBuilder.Tests
             TestFields.AssertDrivable(Tall);
         }
 
+        /// <summary>A third of the dirt is missing. What is left of the fill is one even layer, not finished ground beside holes.</summary>
+        [Fact]
+        public void A_field_short_of_dirt_is_left_evenly_low()
+        {
+            AgdField Field = TestFields.Make(160.0, 160.0, 0.61, 0.0, (X, Y) => (Math.Cos(Math.PI * X / 160.0) * 0.30) - ((X > 80.0) ? 0.10 : 0.0));
+            HaulBuilderResult Plan = new HaulBuilderEngine().Run(new HaulBuilderOptions(), Field);
+            TestFields.AssertDrivable(Plan);
+            Assert.True(Plan.SurplusBcy < 0.0, Plan.Summary());
+            Assert.InRange(Plan.LeftLowM, 0.03, 0.30);
+            SurfacePoint[] Deep = Plan.Surface.Where(P => (P.StartM < -Plan.LeftLowM - 0.05) && (P.Y > TestFields.NORTH + 20.0) && (P.Y < TestFields.NORTH + 140.0) && (P.X < TestFields.EAST + 140.0)).ToArray();
+            Assert.True(Deep.Length > 1000);
+            Assert.True(Deep.Count(P => Math.Abs(P.EndM + Plan.LeftLowM) < 0.03) > 0.9 * Deep.Length, Plan.Summary());
+            Assert.All(Plan.Surface, P => Assert.True((P.StartM >= 0.0) || (P.EndM < 0.02 - P.LeftLowM)));
+        }
+
+        [Fact]
+        public void A_balanced_field_is_not_left_low()
+        {
+            HaulBuilderResult Plan = new HaulBuilderEngine().Run(new HaulBuilderOptions(), TestFields.Slope());
+            Assert.Equal(0.0, Plan.LeftLowM);
+            Assert.All(Plan.Surface, P => Assert.Equal(0.0, P.LeftLowM));
+        }
+
+        /// <summary>The reach found beforehand is what the plan itself reports, with a road, a pad and a keep-out area in the way.</summary>
+        [Fact]
+        public void Reach_can_be_found_before_there_is_a_design()
+        {
+            HaulBuilderOptions Options = new HaulBuilderOptions();
+            Options.Roads.Add(new RoadCentreline(new[] { (TestFields.EAST + 5.0, TestFields.NORTH + 20.0), (TestFields.EAST + 150.0, TestFields.NORTH + 20.0) }));
+            Options.KeepOut.Add(Block(60.0, 80.0, 100.0, 120.0));
+            AgdField Field = TestFields.Slope();
+            Boolean[] Reach = new HaulBuilderEngine().FindReach(Options, Field.Points.Select(P => (P.Easting, P.Northing)).ToList());
+            HaulBuilderResult Plan = new HaulBuilderEngine().Run(Options, Field);
+            Assert.Contains(true, Reach);
+            Double Out = Enumerable.Range(0, Reach.Length)
+                .Where(I => !Reach[I] && (Plan.Surface[I].StartM > 0.010))
+                .Sum(I => Plan.Surface[I].StartM) * 0.61 * 0.61 * 1.30795062;
+            Assert.True(Out > 1.0);
+            Assert.Equal(Plan.CutOutOfReachBcy, Out, 1);
+        }
+
         private static List<(Double X, Double Y)> Block(Double West, Double South, Double East, Double North)
         {
             return new List<(Double X, Double Y)>

@@ -22,6 +22,7 @@ namespace HaulBuilder
             this.OriginY = OriginY;
             Surface = new Int32[X.Length];
             KeptOut = new Boolean[X.Length];
+            LeftLow = new Double[X.Length];
         }
 
         public Int32 Count
@@ -43,6 +44,12 @@ namespace HaulBuilder
 
         /// <summary>Points inside a keep-out area. They are left as they are, so they are no part of the job.</summary>
         public Boolean[] KeptOut { get; }
+
+        /// <summary>
+        /// How far below the design each point is meant to end up, in metres, because the field is short of dirt.
+        /// While it is set, <see cref="Delta"/> is measured from that lower height.
+        /// </summary>
+        public Double[] LeftLow { get; }
 
         /// <summary>Points changed since the step limit last looked.</summary>
         public List<Int32> Touched { get; } = new List<Int32>();
@@ -104,6 +111,77 @@ namespace HaulBuilder
             }
         }
 
+        /// <summary>
+        /// Leaves the fills of the open field low by one even depth, so that they need no more dirt than there is.
+        /// Without this the hauls would finish some of the low ground and leave the rest in holes and mounds.
+        /// Roads and pads are still built to their full height.
+        /// </summary>
+        /// <param name="SupplyBcy">Bank yards there are to fill with.</param>
+        /// <param name="Shrink">Bank yards of cut for a yard of fill.</param>
+        /// <param name="Only">Points the machine can work.</param>
+        /// <returns>The depth in metres.</returns>
+        public Double LeaveLow(Double SupplyBcy, Double Shrink, Boolean[] Only)
+        {
+            Double Need(Double Low)
+            {
+                Double Sum = 0.0;
+                for (Int32 I = 0; I < Count; I += 1)
+                {
+                    if (Only[I])
+                    {
+                        Sum += Math.Max(0.0, -Delta[I] - ((Surface[I] == FIELD) ? Low : 0.0));
+                    }
+                }
+
+                return Sum * YardsPerMetre * Shrink;
+            }
+
+            Double Least = 0.0;
+            Double Most = Math.Max(0.0, -Delta.Min());
+            for (Int32 Step = 0; Step < 50; Step += 1)
+            {
+                Double Middle = (Least + Most) * Constants.HALF_SCALE;
+                if (Need(Middle) > SupplyBcy)
+                {
+                    Least = Middle;
+                }
+                else
+                {
+                    Most = Middle;
+                }
+            }
+
+            for (Int32 I = 0; I < Count; I += 1)
+            {
+                if ((Surface[I] == FIELD) && (Delta[I] < 0.0))
+                {
+                    LeftLow[I] = Math.Min(Most, -Delta[I]);
+                    Delta[I] += LeftLow[I];
+                }
+            }
+
+            return Most;
+        }
+
+        /// <summary>Measures <see cref="Delta"/> from the design again.</summary>
+        public void MeasureFromDesign()
+        {
+            for (Int32 I = 0; I < Count; I += 1)
+            {
+                Delta[I] -= LeftLow[I];
+                LeftLow[I] = 0.0;
+            }
+        }
+
+        /// <summary>Lays out places without heights, to find where the machine can work.</summary>
+        /// <param name="Places">Places in project metres.</param>
+        /// <returns>The ground, at its design everywhere.</returns>
+        public static Ground FromPlaces(IReadOnlyList<(Double X, Double Y)> Places)
+        {
+            return FromField(new AgdField(
+                Places.Select(P => new AgdPoint(0.0, 0.0, 0.0, 0.0, false, P.X, P.Y)).ToList(), new List<AgdPoint>(), 0, true, 0.0, 0.0, 0));
+        }
+
         public static Ground FromField(AgdField Field)
         {
             List<AgdPoint> Points = Field.Points.Where(P => !P.IsBoundary).ToList();
@@ -142,12 +220,12 @@ namespace HaulBuilder
         }
 
         /// <summary>Bank yards needed to raise everything below the design by more than the tolerance.</summary>
-        public Double FillLeft(Double Tolerance, Double Shrink)
+        public Double FillLeft(Double Tolerance, Double Shrink, Boolean[]? Only = null)
         {
             Double Sum = 0.0;
             for (Int32 I = 0; I < Count; I += 1)
             {
-                if (Delta[I] < -Tolerance)
+                if ((Delta[I] < -Tolerance) && ((Only == null) || Only[I]))
                 {
                     Sum -= Delta[I];
                 }
