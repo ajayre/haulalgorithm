@@ -55,6 +55,10 @@ namespace HaulBuilder
         /// <summary>The pivot arm is only moved when at least this many full loads are waiting on it.</summary>
         private const Double LEAST_LOADS_PER_STOP = 5.0;
 
+        /// <summary>Looks for hollows that would hold rain over the whole job, and the fewest hauls between two of them.</summary>
+        private const Double HOLLOW_LOOKS = 600.0;
+        private const Int32 LEAST_BETWEEN_LOOKS = 5;
+
         /// <summary>Places tried for the pivot arm each time it has to move.</summary>
         private const Int32 PLACES_TRIED = 4;
 
@@ -86,6 +90,7 @@ namespace HaulBuilder
         private readonly Clearance _Room;
         private readonly FieldLanes _Lanes;
         private readonly StepLimit _Steps;
+        private readonly Hollows _Hollows;
         private readonly Double _StopYards;
         private Double _LeastLoad;
         private readonly Double _CarryRate;
@@ -113,6 +118,7 @@ namespace HaulBuilder
         /// <summary>What the hauls being planned are for, when they are not simply the next ones. Goes before the haul number.</summary>
         private String _Purpose = String.Empty;
         private Int32 _Refresh;
+        private Int32 _HollowsEvery;
         private Double _YardWorth;
         private Pose? _At;
         private Pose? _LastCut;
@@ -144,6 +150,7 @@ namespace HaulBuilder
             _Room = Room;
             _Lanes = Lanes;
             _Steps = new StepLimit(Ground, Machine, Lanes);
+            _Hollows = new Hollows(Ground);
             _StopYards = StopYards;
             _LeastLoad = LeastLoad;
             _CutsOf = new List<Choice>[Lanes.LaneCount];
@@ -178,6 +185,7 @@ namespace HaulBuilder
             List<Haul> Hauls = new List<Haul>();
             Double Start = Math.Max(1e-6, _Ground.CutLeft(_Machine.Tolerance));
             _Refresh = Math.Clamp((Int32)(Start / _Machine.Bowl / 20.0), 5, 150);
+            _HollowsEvery = Math.Max(LEAST_BETWEEN_LOOKS, (Int32)(Start / _Machine.Bowl / HOLLOW_LOOKS));
             _Progress = Progress;
             _Cancel = Cancel;
 
@@ -245,6 +253,7 @@ namespace HaulBuilder
         {
             Double First = _Ground.CutLeft(_Machine.Tolerance, _Lanes.Reachable);
             Double ToMove = Math.Max(1e-6, First - (_RaisedOnly ? 0.0 : _StopYards + (HoldBack ? UnderArm() : 0.0)));
+            Boolean Looked = false;
             while (true)
             {
                 _Cancel.ThrowIfCancellationRequested();
@@ -253,6 +262,13 @@ namespace HaulBuilder
                     DirtGuide Guide = MatchDirt(Hauls.Count);
                     _Lanes.Measure(Guide);
                     _Trace?.Say($"Dirt matched again after haul {Hauls.Count}: best possible average carry {Guide.AverageCarryM:F1} m");
+                }
+
+                if (!Looked || ((Hauls.Count % _HollowsEvery) == 0))
+                {
+                    Looked = true;
+                    _Hollows.Look();
+                    _Lanes.Measure(_Hollows);
                 }
 
                 Double Left = _Ground.CutLeft(_Machine.Tolerance, _Lanes.Reachable);

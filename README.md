@@ -50,6 +50,13 @@ Roads and pads may be built up past it, since they are meant to stand above the 
 
 `RouteCheck` measures the deepest trench as the route is driven, and the summary reports it.
 
+## Keeping rain from being trapped
+
+A half-leveled field holds rain: in the holes that are being dug, and even more in low ground that is not filled yet,
+where strips of fresh fill dam it up. Every few hauls the planner finds the hollows that water cannot run out of. Filling
+them is then worth more than its dirt, digging them deeper is worth less, and so is cutting through what holds the water in
+worth more. It only changes the order of the work, so the field still ends up the same. (`Hollows`)
+
 ## Working around a center pivot
 
 `Options.Pivot` puts a pivot in the field. The machine stays 25 ft from the arm and 10 ft from the pivot point.
@@ -81,4 +88,4 @@ Console.WriteLine(Plan.Summary());
 
 - How the scraper trails inside the tractor's line on a turn.
 - Building the crown and side slopes. The scraper builds a flat with the same volume, and the blade shapes it.
-- Ponding, which the old engine had.
+- How much water a storm leaves behind. The planner only looks for hollows. Designer has a storm model.

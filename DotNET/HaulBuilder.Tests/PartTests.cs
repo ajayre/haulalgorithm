@@ -173,6 +173,38 @@ namespace HaulBuilder.Tests
         }
 
         [Fact]
+        public void A_hollow_is_worth_filling_until_water_can_run_out_of_it()
+        {
+            Ground Ground = Ground.FromField(TestFields.Make(100.0, 100.0, 0.61, 0.0, (X, Y) => (Geometry.Distance(X, Y, 50.0, 50.0) < 20.0) ? -0.3 : 0.0));
+            Hollows Hollows = new Hollows(Ground);
+            Int32 At(Double X, Double Y)
+            {
+                return Enumerable.Range(0, Ground.Count).MinBy(I => Geometry.Distance(Ground.X[I], Ground.Y[I], X, Y));
+            }
+
+            Hollows.Look();
+            (Double Cut, Double Fill) = Hollows.Worth(At(50.0, 50.0));
+            Assert.True((Fill > 0.0) && (Cut < 0.0));
+            Assert.Equal((0.0, 0.0), Hollows.Worth(At(5.0, 5.0)));
+
+            // There is a way out over the high ground, and it leads to the field edge.
+            Int32[] WayOut = Enumerable.Range(0, Ground.Count).Where(I => Hollows.Worth(I).Cut > 0.0).ToArray();
+            Assert.Contains(WayOut, I => Math.Min(Math.Min(Ground.X[I], Ground.Y[I]), Math.Min(100.0 - Ground.X[I], 100.0 - Ground.Y[I])) < 2.0);
+
+            // A ditch to the edge lets the water out.
+            for (Int32 I = 0; I < Ground.Count; I += 1)
+            {
+                if ((Ground.X[I] > 50.0) && (Math.Abs(Ground.Y[I] - 50.0) < 3.0))
+                {
+                    Ground.Delta[I] = -0.35;
+                }
+            }
+
+            Hollows.Look();
+            Assert.All(Enumerable.Range(0, Ground.Count), I => Assert.Equal((0.0, 0.0), Hollows.Worth(I)));
+        }
+
+        [Fact]
         public void The_checker_catches_a_broken_route()
         {
             HaulBuilderOptions Options = new HaulBuilderOptions();

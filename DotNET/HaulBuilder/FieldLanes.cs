@@ -26,6 +26,9 @@ namespace HaulBuilder
         /// <summary>An edge this close to the line between two lanes, all the way along, needs no lanes of its own.</summary>
         private const Double SAME_LINE_M = 0.6;
 
+        /// <summary>A smaller change than this in what rain adds to the worth of a point is not worth measuring again for.</summary>
+        private const Double LEAST_CHANGE_M = 5.0;
+
         private readonly Ground _Ground;
         private readonly Machine _Machine;
         private readonly Clearance _Room;
@@ -45,6 +48,10 @@ namespace HaulBuilder
         private readonly Boolean[] _Pass;
         private readonly Boolean[] _LeadAhead;
         private readonly Boolean[] _LeadBehind;
+
+        /// <summary>What rain adds to the worth of cutting and filling each point.</summary>
+        private readonly Double[] _CutForRain;
+        private readonly Double[] _FillForRain;
 
         public FieldLanes(Ground Ground, Machine Machine, Clearance Room, IReadOnlyList<LaneGuide> Edges, IReadOnlyList<LaneGuide> Guides)
         {
@@ -98,6 +105,8 @@ namespace HaulBuilder
             _Pass = new Boolean[Total];
             _LeadAhead = new Boolean[Total];
             _LeadBehind = new Boolean[Total];
+            _CutForRain = new Double[Ground.Count];
+            _FillForRain = new Double[Ground.Count];
             (_StationOfPoint, _PointStart, _Point) = Assign(Total);
             _CanOpen = (Boolean[])_Open.Clone();
             _CanFill = (Boolean[])_FillOpen.Clone();
@@ -263,6 +272,42 @@ namespace HaulBuilder
         private Double[] _CutWorthAt = Array.Empty<Double>();
         private Double[] _FillWorthAt = Array.Empty<Double>();
 
+        /// <summary>Takes over what the hollows add to the worth of each point, and measures the stations where that has changed.</summary>
+        public void Measure(Hollows Hollows)
+        {
+            Boolean[] Changed = new Boolean[_LaneOf.Length];
+            for (Int32 I = 0; I < _Ground.Count; I += 1)
+            {
+                (Double Cut, Double Fill) = Hollows.Worth(I);
+                if ((Math.Abs(Cut - _CutForRain[I]) < LEAST_CHANGE_M) && (Math.Abs(Fill - _FillForRain[I]) < LEAST_CHANGE_M))
+                {
+                    continue;
+                }
+
+                _CutForRain[I] = Cut;
+                _FillForRain[I] = Fill;
+                foreach (Int32[] Station in _StationOfPoint)
+                {
+                    if (Station[I] >= 0)
+                    {
+                        Changed[Station[I]] = true;
+                    }
+                }
+            }
+
+            Parallel.For(0, LaneCount, Lane =>
+            {
+                for (Int32 K = _FirstStation[Lane]; K < _FirstStation[Lane + 1]; K += 1)
+                {
+                    if (Changed[K])
+                    {
+                        Stale[Lane] = true;
+                        Measure(K);
+                    }
+                }
+            });
+        }
+
         /// <summary>
         /// Drives the blade over a lane, cutting or filling until the given yards have moved.
         /// Every lane that crosses it is measured again. Returns each stretch with the blade down, which is one
@@ -396,7 +441,7 @@ namespace HaulBuilder
                     if (Delta > _Machine.Tolerance)
                     {
                         CutReal += Depth;
-                        CutFar += Depth * _CutWorthAt[I];
+                        CutFar += Depth * (_CutWorthAt[I] + _CutForRain[I]);
                     }
                 }
                 else if (Delta < 0.0)
@@ -406,7 +451,7 @@ namespace HaulBuilder
                     if (Delta < -_Machine.Tolerance)
                     {
                         FillReal += Depth;
-                        FillFar += Depth * _FillWorthAt[I];
+                        FillFar += Depth * (_FillWorthAt[I] + _FillForRain[I]);
                     }
                 }
             }

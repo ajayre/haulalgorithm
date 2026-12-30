@@ -12,11 +12,12 @@ namespace HaulBuilder
         /// <summary>A survey coarser than this is filled in, so several points always lie across the blade.</summary>
         private const Double COARSEST_SPACING_M = 0.9;
 
-        private Ground(Double[] X, Double[] Y, Double[] Delta, Double Spacing, Double OriginX, Double OriginY)
+        private Ground(Double[] X, Double[] Y, Double[] Delta, Double[] Surveyed, Double Spacing, Double OriginX, Double OriginY)
         {
             this.X = X;
             this.Y = Y;
             this.Delta = Delta;
+            this.Surveyed = Surveyed;
             this.Spacing = Spacing;
             this.OriginX = OriginX;
             this.OriginY = OriginY;
@@ -50,6 +51,9 @@ namespace HaulBuilder
         /// While it is set, <see cref="Delta"/> is measured from that lower height.
         /// </summary>
         public Double[] LeftLow { get; }
+
+        /// <summary>Surveyed height of each point, in metres. It never changes.</summary>
+        public Double[] Surveyed { get; }
 
         /// <summary>Points changed since the step limit last looked.</summary>
         public List<Int32> Touched { get; } = new List<Int32>();
@@ -195,13 +199,14 @@ namespace HaulBuilder
             Double[] X = Points.Select(P => P.Easting - MinX).ToArray();
             Double[] Y = Points.Select(P => P.Northing - MinY).ToArray();
             Double[] Delta = Points.Select(P => P.Existing - P.Proposed).ToArray();
+            Double[] Surveyed = Points.Select(P => P.Existing).ToArray();
             Double Spacing = MedianSpacing(X, Y);
             if (Spacing > COARSEST_SPACING_M)
             {
-                (X, Y, Delta, Spacing) = FillIn(X, Y, Delta, Spacing);
+                (X, Y, Delta, Surveyed, Spacing) = FillIn(X, Y, Delta, Surveyed, Spacing);
             }
 
-            return new Ground(X, Y, Delta, Spacing, MinX, MinY);
+            return new Ground(X, Y, Delta, Surveyed, Spacing, MinX, MinY);
         }
 
         /// <summary>Bank yards above the design by more than the tolerance, over every point or only the ones marked.</summary>
@@ -251,18 +256,20 @@ namespace HaulBuilder
         }
 
         /// <summary>Puts a fine even grid over a coarse survey, weighting the nearest points by distance.</summary>
-        private static (Double[] X, Double[] Y, Double[] Delta, Double Spacing) FillIn(Double[] X, Double[] Y, Double[] Delta, Double Spacing)
+        private static (Double[] X, Double[] Y, Double[] Delta, Double[] Surveyed, Double Spacing) FillIn(Double[] X, Double[] Y, Double[] Delta, Double[] Surveyed, Double Spacing)
         {
             Double Fine = Spacing / Math.Ceiling(Spacing / 0.65);
             PointIndex Index = new PointIndex(X, Y, Spacing * 1.5);
             List<Double> Nx = new List<Double>();
             List<Double> Ny = new List<Double>();
             List<Double> Nd = new List<Double>();
+            List<Double> Nh = new List<Double>();
             for (Double Py = 0.0; Py <= Y.Max(); Py += Fine)
             {
                 for (Double Px = 0.0; Px <= X.Max(); Px += Fine)
                 {
                     Double Sum = 0.0;
+                    Double Height = 0.0;
                     Double Weight = 0.0;
                     Double Closest = Double.MaxValue;
                     foreach (Int32 I in Index.Around(Px, Py, Spacing * 1.5))
@@ -271,6 +278,7 @@ namespace HaulBuilder
                         Closest = Math.Min(Closest, Square);
                         Double W = 1.0 / (Square + 1e-3);
                         Sum += W * Delta[I];
+                        Height += W * Surveyed[I];
                         Weight += W;
                     }
 
@@ -279,11 +287,12 @@ namespace HaulBuilder
                         Nx.Add(Px);
                         Ny.Add(Py);
                         Nd.Add(Sum / Weight);
+                        Nh.Add(Height / Weight);
                     }
                 }
             }
 
-            return (Nx.ToArray(), Ny.ToArray(), Nd.ToArray(), Fine);
+            return (Nx.ToArray(), Ny.ToArray(), Nd.ToArray(), Nh.ToArray(), Fine);
         }
     }
 
