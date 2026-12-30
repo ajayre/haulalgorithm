@@ -21,6 +21,18 @@ namespace HaulBuilder.Tests
             }
         }
 
+        [Theory]
+        [InlineData(0.0)]
+        [InlineData(20.0)]
+        public void The_ground_beside_a_slanting_edge_is_reached(Double TurnDeg)
+        {
+            HaulBuilderResult Plan = new HaulBuilderEngine().Run(new HaulBuilderOptions(), TestFields.Leaning(180.0, 150.0, 1.0, 0.25, TurnDeg));
+            TestFields.AssertDrivable(Plan);
+
+            // Without lanes along the edge it is 18%. What is left is in the sharp corners.
+            Assert.True(Plan.CutOutOfReachBcy < 0.14 * Plan.CutBcy, Plan.Summary());
+        }
+
         [Fact]
         public void The_machine_goes_no_further_out_than_allowed()
         {

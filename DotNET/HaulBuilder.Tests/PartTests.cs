@@ -77,13 +77,60 @@ namespace HaulBuilder.Tests
         }
 
         [Fact]
+        public void Only_an_edge_that_slants_across_the_lanes_gets_lanes_of_its_own()
+        {
+            Machine Machine = new Machine(new HaulBuilderOptions());
+            (List<LaneGuide> Edges, Int32 Added) Rule(AgdField Field)
+            {
+                Ground Ground = Ground.FromField(Field);
+                Clearance Room = new Clearance(Ground, Machine, 0.0, new List<List<(Double X, Double Y)>>(), Array.Empty<(Double X, Double Y, Double Radius)>());
+                List<LaneGuide> Edges = FieldEdges.Find(Room, Ground, Machine);
+                FieldLanes Lanes = new FieldLanes(Ground, Machine, Room, Edges, Array.Empty<LaneGuide>());
+                Int32 Sets = Enumerable.Range(0, Lanes.LaneCount).Count(L => (L == 0) || !Lanes.SameSet(L, L - 1));
+                return (Edges, Sets - 2);
+            }
+
+            (List<LaneGuide> Square, Int32 ToSquare) = Rule(TestFields.Slope());
+            Assert.Equal(4, Square.Count);
+            Assert.Equal(0, ToSquare);
+
+            (List<LaneGuide> Leaning, Int32 ToLeaning) = Rule(TestFields.Leaning(180.0, 150.0, 0.6));
+            Assert.Equal(4, Leaning.Count);
+            Assert.Equal(1, ToLeaning);
+            LaneGuide Slant = Leaning.Single(E => Math.Abs(Math.Sin(2.0 * E.Heading)) > 0.1);
+            Assert.Equal(0.0, Math.Sin(Slant.Heading - Math.Atan2(150.0, -90.0)), 0.01);
+
+            // The outside lane runs right beside the edge.
+            Double Outside = Slant.Lanes * Machine.Blade * 0.5;
+            Double Edge = (180.0 - Slant.X - (0.6 * Slant.Y)) / Math.Sqrt(1.36);
+            Assert.InRange(Edge - Outside, -0.6, 0.6);
+        }
+
+        /// <summary>
+        /// Every trip looked best with two dumps that the machine could not grade back over one after the other, so every
+        /// trip was dropped and hauling stopped with full loads still to be had. Lanes along the slanting edge would hide it.
+        /// </summary>
+        [Fact]
+        public void A_pair_of_dumps_that_cannot_be_graded_does_not_stop_the_hauling()
+        {
+            Machine Machine = new Machine(new HaulBuilderOptions());
+            Ground Ground = Ground.FromField(TestFields.Leaning(160.0, 150.0, 0.6));
+            Clearance Room = new Clearance(Ground, Machine, 0.0, new List<List<(Double X, Double Y)>>(), Array.Empty<(Double X, Double Y, Double Radius)>());
+            FieldLanes Lanes = new FieldLanes(Ground, Machine, Room, Array.Empty<LaneGuide>(), Array.Empty<LaneGuide>());
+            HaulPlanner Planner = new HaulPlanner(Ground, Machine, Room, Lanes, 0.0, 0.25 * Machine.Bowl);
+            List<Haul> Hauls = Planner.Plan(null, 0.0, 1.0, CancellationToken.None);
+            Double Last = Hauls[^1].Cuts.Sum(C => C.Yards);
+            Assert.True(Last < 0.5 * Machine.Bowl, $"Stopped after {Hauls.Count} hauls, the last of {Last:F1} yd.");
+        }
+
+        [Fact]
         public void The_step_limit_keeps_up_with_the_ground()
         {
             HaulBuilderOptions Options = new HaulBuilderOptions { MaxStepMm = 150.0 };
             Machine Machine = new Machine(Options);
             Ground Ground = Ground.FromField(TestFields.Slope(100.0, 100.0, 0.5));
             Clearance Room = new Clearance(Ground, Machine, 0.0, Options.KeepOut, Array.Empty<(Double X, Double Y, Double Radius)>());
-            FieldLanes Lanes = new FieldLanes(Ground, Machine, Room, Array.Empty<LaneGuide>());
+            FieldLanes Lanes = new FieldLanes(Ground, Machine, Room, Array.Empty<LaneGuide>(), Array.Empty<LaneGuide>());
             Lanes.Measure(new DirtGuide(Ground));
             StepLimit Steps = new StepLimit(Ground, Machine, Lanes);
             Steps.Look();

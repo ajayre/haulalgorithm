@@ -825,7 +825,7 @@ namespace HaulBuilder
                         + ((Aboard - Part.Yards) * _YardWorth * 0.25);
                     // Of two that cost the same, the first in the list is taken.
                     Double Cost = Path(From, Choices[N].Entry, true, (Best == Double.MaxValue) ? Best : Best - Rest + ROUNDING).Cost;
-                    if ((Cost < Double.MaxValue) && ((Cost + Rest < Best) || ((Cost + Rest == Best) && (N < BestAt))) && CanTurn(Part))
+                    if ((Cost < Double.MaxValue) && ((Cost + Rest < Best) || ((Cost + Rest == Best) && (N < BestAt))) && CanTurn(Part) && CanGradeBack(Part, Dump))
                     {
                         Best = Cost + Rest;
                         Drop = Part;
@@ -994,6 +994,14 @@ namespace HaulBuilder
         private Pose Exit(in Run Run)
         {
             return _Lanes.At(Run.Lane, Run.To, Run.Direction, _Machine.Lead);
+        }
+
+        /// <summary>
+        /// True when the machine, having graded back over a dump, can go on to grade back over the one before it.
+        /// </summary>
+        private Boolean CanGradeBack(in Run Run, List<Run> Before)
+        {
+            return (Before.Count == 0) || (Path(Entry(Run).Reversed, Exit(Before[^1]).Reversed, false).Cost < Double.MaxValue);
         }
 
         /// <summary>True when the machine can turn round past the end of a run and come back over it.</summary>

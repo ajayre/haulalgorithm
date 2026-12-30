@@ -2,8 +2,8 @@ namespace HaulBuilder
 {
     /// <summary>
     /// The field ruled into straight lanes one blade wide, lying side by side.
-    /// Open field is ruled square with its longest edges, in both directions. Each road and pad has its own
-    /// lanes, at its own angle. Every lane is cut into short stations that know which survey points they cover.
+    /// Open field is ruled square with its longest edges, in both directions. Edges that run at another
+    /// angle have a few lanes of their own beside them, and so has each road and pad. Every lane is cut into short stations that know which survey points they cover.
     /// </summary>
     internal sealed class FieldLanes
     {
@@ -22,6 +22,9 @@ namespace HaulBuilder
 
         /// <summary>Keeps survey points from landing exactly on the line between two lanes.</summary>
         private const Double OFF_LINE_M = 0.0013;
+
+        /// <summary>An edge this close to the line between two lanes, all the way along, needs no lanes of its own.</summary>
+        private const Double SAME_LINE_M = 0.6;
 
         private readonly Ground _Ground;
         private readonly Machine _Machine;
@@ -43,7 +46,7 @@ namespace HaulBuilder
         private readonly Boolean[] _LeadAhead;
         private readonly Boolean[] _LeadBehind;
 
-        public FieldLanes(Ground Ground, Machine Machine, Clearance Room, IReadOnlyList<LaneGuide> Guides)
+        public FieldLanes(Ground Ground, Machine Machine, Clearance Room, IReadOnlyList<LaneGuide> Edges, IReadOnlyList<LaneGuide> Guides)
         {
             _Ground = Ground;
             _Machine = Machine;
@@ -51,6 +54,15 @@ namespace HaulBuilder
             Double Square = DominantHeading(Ground);
             _Sets.Add(LaneSet.OverField(Ground, Machine, Square));
             _Sets.Add(LaneSet.OverField(Ground, Machine, Square + (Math.PI * Constants.HALF_SCALE)));
+            List<LaneSet> Whole = _Sets.ToList();
+            foreach (LaneGuide Edge in Edges)
+            {
+                if (!Whole.Any(S => S.RunsAlong(Edge, Machine)))
+                {
+                    _Sets.Add(LaneSet.Along(Edge, Machine));
+                }
+            }
+
             foreach (LaneGuide Guide in Guides)
             {
                 _Sets.Add(LaneSet.Along(Guide, Machine));
@@ -744,6 +756,24 @@ namespace HaulBuilder
                     Stations = (Int32)Math.Ceiling((UMax - UMin + (2.0 * Half)) / STATION),
                     Surface = Ground.FIELD,
                 };
+            }
+
+            /// <summary>True when the outside of an edge's lanes lies on the line between two of these lanes already.</summary>
+            public Boolean RunsAlong(LaneGuide Edge, Machine Machine)
+            {
+                (Double Sin, Double Cos) = Math.SinCos(Edge.Heading);
+                Double Out = Edge.Lanes * Machine.Blade * Constants.HALF_SCALE;
+                Double Line(Double Along)
+                {
+                    Double X = Edge.X + (Out * Sin) + (Along * Cos);
+                    Double Y = Edge.Y - (Out * Cos) + (Along * Sin);
+                    return ((Y * Ux) - (X * Uy) - WMin) / Pitch;
+                }
+
+                Double From = Line(-Edge.HalfLength);
+                Double To = Line(Edge.HalfLength);
+                Double Nearest = Math.Round((From + To) * Constants.HALF_SCALE);
+                return Math.Max(Math.Abs(From - Nearest), Math.Abs(To - Nearest)) * Pitch <= SAME_LINE_M;
             }
 
             public static LaneSet Along(LaneGuide Guide, Machine Machine)

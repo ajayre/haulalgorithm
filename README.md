@@ -12,7 +12,8 @@ and returns the exact line to drive: every cut, haul, dump, grading run and retu
 3. **One map says where the machine may be.** The field edge, wells and keep-out areas are all in it. (`Clearance`)
    The ground inside a keep-out area is left as it is, and its dirt is not counted.
 4. **The field is ruled into straight lanes** one blade wide, side by side, square with its longest edges, both ways.
-   Each road and pad has lanes of its own. (`FieldLanes`)
+   Each road and pad has lanes of its own. (`FieldLanes`) So has each straight stretch of the field edge that
+   runs at another angle, because lanes that meet an edge at a slant stop short of it. (`FieldEdges`)
 5. **The least total carrying** from cut to fill is worked out exactly over the whole field. It guides which cut should
    go to which fill. It does not set the direction of the blade. (`DirtGuide`)
 6. **Hauls are chosen one at a time.** Each one considered is a whole trip: drive in, dig, carry, dump, turn, grade back.

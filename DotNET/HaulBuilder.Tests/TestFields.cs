@@ -16,7 +16,23 @@ namespace HaulBuilder.Tests
             });
         }
 
-        public static AgdField Make(Double Width, Double Height, Double Spacing, Double TurnDeg, Func<Double, Double, Double> Delta)
+        /// <summary>A field cut on the south side and filled on the north, with its east side leaning in by so many metres a metre.</summary>
+        public static AgdField Leaning(Double Width, Double Height, Double Lean, Double Depth = 0.10, Double TurnDeg = 0.0)
+        {
+            return Make(
+                Width,
+                Height,
+                0.61,
+                TurnDeg,
+                (X, Y) =>
+                {
+                    Double T = Math.Cos(Math.PI * Y / Height) * Depth;
+                    return (T > 0.0) ? T * 1.2 : T;
+                },
+                (X, Y) => X <= Width - (Lean * Y));
+        }
+
+        public static AgdField Make(Double Width, Double Height, Double Spacing, Double TurnDeg, Func<Double, Double, Double> Delta, Func<Double, Double, Boolean>? Inside = null)
         {
             (Double Sin, Double Cos) = Math.SinCos(TurnDeg * Math.PI / 180.0);
             List<AgdPoint> Points = new List<AgdPoint>();
@@ -24,6 +40,11 @@ namespace HaulBuilder.Tests
             {
                 for (Double X = 0.0; X <= Width; X += Spacing)
                 {
+                    if ((Inside != null) && !Inside(X, Y))
+                    {
+                        continue;
+                    }
+
                     Points.Add(new AgdPoint(
                         36.0,
                         -90.0,

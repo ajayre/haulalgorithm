@@ -67,7 +67,7 @@ namespace HaulBuilder
                 }
             }
 
-            Boolean[] Reachable = new FieldLanes(Ground, Machine, Room, Raised.Guides).Reachable;
+            Boolean[] Reachable = new FieldLanes(Ground, Machine, Room, FieldEdges.Find(Room, Ground, Machine), Raised.Guides).Reachable;
             if (Ground.Count == Places.Count)
             {
                 return Reachable;
@@ -149,7 +149,7 @@ namespace HaulBuilder
             }
 
             Tell(0.03, "Ruling lanes across the field");
-            FieldLanes Lanes = new FieldLanes(Ground, Machine, Room, Raised.Guides);
+            FieldLanes Lanes = new FieldLanes(Ground, Machine, Room, FieldEdges.Find(Room, Ground, Machine), Raised.Guides);
             Raised.BalanceReachable(Ground, Machine, Lanes.Reachable);
             Double Cut = Ground.CutLeft(Machine.Tolerance);
             Double Supply = Ground.CutLeft(0.0, Lanes.Reachable);

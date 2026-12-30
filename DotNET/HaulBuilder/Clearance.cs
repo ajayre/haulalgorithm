@@ -8,6 +8,9 @@ namespace HaulBuilder
     {
         private const Double CELL = 0.5;
 
+        /// <summary>The field is taken to reach this many survey spacings past the last survey points.</summary>
+        internal const Double BEYOND_SPACINGS = 1.3;
+
         /// <summary>A gap in the survey smaller than this is missing data. A bigger one is something to stay out of.</summary>
         private const Double SMALLEST_HOLE_M2 = 30.0;
 
@@ -47,7 +50,7 @@ namespace HaulBuilder
             Boolean[] Outside = new Boolean[Size];
             for (Int32 K = 0; K < Size; K += 1)
             {
-                Outside[K] = ToSurvey[K] > (Ground.Spacing * 1.3);
+                Outside[K] = ToSurvey[K] > (Ground.Spacing * BEYOND_SPACINGS);
             }
 
             Boolean[] Hole = Holes(Outside);
@@ -101,6 +104,92 @@ namespace HaulBuilder
             Int32 Column = (Int32)((X + _Margin) / CELL);
             Int32 Row = (Int32)((Y + _Margin) / CELL);
             return ((X < -_Margin) || (Y < -_Margin) || (Column >= _Width) || (Row >= _Height)) ? 0.0 : _Edge[(Row * _Width) + Column];
+        }
+
+        /// <summary>The outer edge of each part of the field, going round with the field on the left.</summary>
+        public List<List<(Double X, Double Y)>> Outlines()
+        {
+            Boolean In(Int32 Column, Int32 Row)
+            {
+                return (Column >= 0) && (Row >= 0) && (Column < _Width) && (Row < _Height) && (_Edge[(Row * _Width) + Column] > 0.0f);
+            }
+
+            // Every side of a cell that has the field on one side only, by the corner it starts from.
+            Int32 Across = _Width + 1;
+            SortedDictionary<Int32, List<Int32>> Sides = new SortedDictionary<Int32, List<Int32>>();
+            void Side(Int32 FromColumn, Int32 FromRow, Int32 ToColumn, Int32 ToRow)
+            {
+                Int32 From = (FromRow * Across) + FromColumn;
+                if (!Sides.TryGetValue(From, out List<Int32>? Ends))
+                {
+                    Ends = new List<Int32>();
+                    Sides[From] = Ends;
+                }
+
+                Ends.Add((ToRow * Across) + ToColumn);
+            }
+
+            for (Int32 Row = 0; Row < _Height; Row += 1)
+            {
+                for (Int32 Column = 0; Column < _Width; Column += 1)
+                {
+                    if (!In(Column, Row))
+                    {
+                        continue;
+                    }
+
+                    if (!In(Column, Row - 1))
+                    {
+                        Side(Column, Row, Column + 1, Row);
+                    }
+
+                    if (!In(Column + 1, Row))
+                    {
+                        Side(Column + 1, Row, Column + 1, Row + 1);
+                    }
+
+                    if (!In(Column, Row + 1))
+                    {
+                        Side(Column + 1, Row + 1, Column, Row + 1);
+                    }
+
+                    if (!In(Column - 1, Row))
+                    {
+                        Side(Column, Row + 1, Column, Row);
+                    }
+                }
+            }
+
+            List<List<(Double X, Double Y)>> Rings = new List<List<(Double X, Double Y)>>();
+            foreach (Int32 Start in Sides.Keys)
+            {
+                while (Sides[Start].Count > 0)
+                {
+                    List<(Double X, Double Y)> Ring = new List<(Double X, Double Y)>();
+                    Double Twice = 0.0;
+                    Int32 At = Start;
+                    do
+                    {
+                        List<Int32> Ends = Sides[At];
+                        Int32 Next = Ends[^1];
+                        Ends.RemoveAt(Ends.Count - 1);
+                        (Double X, Double Y) Here = (((At % Across) * CELL) - _Margin, ((At / Across) * CELL) - _Margin);
+                        (Double X, Double Y) There = (((Next % Across) * CELL) - _Margin, ((Next / Across) * CELL) - _Margin);
+                        Twice += (Here.X * There.Y) - (There.X * Here.Y);
+                        Ring.Add(Here);
+                        At = Next;
+                    }
+                    while (At != Start);
+
+                    // Going round the other way it is a hole in the field.
+                    if (Twice > 0.0)
+                    {
+                        Rings.Add(Ring);
+                    }
+                }
+            }
+
+            return Rings;
         }
 
         /// <summary>Takes the room beside the pivot arm out of the map, with the arm at one bearing.</summary>
