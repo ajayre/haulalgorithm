@@ -44,6 +44,13 @@ namespace HaulRun
                         }
 
                         break;
+                    case "fieldExits":
+                        foreach (JsonElement Exit in Item.Value.EnumerateArray())
+                        {
+                            Options.FieldExits.Add(Exit.EnumerateArray().Select(ReadPlace).ToList());
+                        }
+
+                        break;
                     default:
                         Set(Options, Item);
                         break;

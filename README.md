@@ -57,6 +57,9 @@ where strips of fresh fill dam it up. Every few hauls the planner finds the holl
 them is then worth more than its dirt, digging them deeper is worth less, and so is cutting through what holds the water in
 worth more. It only changes the order of the work, so the field still ends up the same. (`Hollows`)
 
+`Options.FieldExits` says where water can leave the field: a line along the edge for a ditch, or one point for a pipe or a gap
+in a bank. Everywhere else the edge then holds water. Without exits water runs off every edge.
+
 ## Working around a center pivot
 
 `Options.Pivot` puts a pivot in the field. The machine stays 25 ft from the arm and 10 ft from the pivot point.

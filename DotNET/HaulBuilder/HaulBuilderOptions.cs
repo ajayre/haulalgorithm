@@ -35,6 +35,12 @@ namespace HaulBuilder
         /// </summary>
         public List<List<(Double X, Double Y)>> KeepOut { get; } = new List<List<(Double X, Double Y)>>();
 
+        /// <summary>
+        /// Gets where water can leave the field, in project metres. Each is a line along the field edge, or one point for
+        /// a pipe or a gap in a bank. Anywhere else the edge holds water. When there are none, water runs off every edge.
+        /// </summary>
+        public List<List<(Double X, Double Y)>> FieldExits { get; } = new List<List<(Double X, Double Y)>>();
+
         /// <summary>Gets the roads to build.</summary>
         public List<RoadCentreline> Roads { get; } = new List<RoadCentreline>();
 

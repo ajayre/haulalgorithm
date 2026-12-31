@@ -119,6 +119,7 @@ namespace HaulBuilder
                 Trace?.Say($"Keep-out areas: {Options.KeepOut.Count}, covering {Ground.Acres - Ground.WorkAcres:F2} acres of the field");
             }
 
+            Trace?.Say($"Field exits for water: {Options.FieldExits.Count}. Without any, every edge drains");
             if ((Options.Roads.Count > 0) || (Options.WellPads.Count > 0))
             {
                 Tell(0.01, "Laying out the roads and well pads");
@@ -183,7 +184,7 @@ namespace HaulBuilder
                 Trace.Heading("Planning");
             }
 
-            HaulPlanner Planner = new HaulPlanner(Ground, Machine, Room, Lanes, StopYards, Options.SmallestLoadPct / 100.0 * Machine.Bowl, Arm, Trace);
+            HaulPlanner Planner = new HaulPlanner(Ground, Machine, Room, Lanes, StopYards, Options.SmallestLoadPct / 100.0 * Machine.Bowl, Options.FieldExits, Arm, Trace);
             List<Haul> Hauls = Planner.Plan(Progress, PLANNING_FROM, PLANNING_TO, Cancel);
             Tell(PLANNING_TO, $"Writing the route for {Hauls.Count:N0} hauls");
             (List<RoutePoint> Route, List<RouteRun> Runs) = new RouteWriter(Lanes, Machine, Ground).Write(Hauls);

@@ -4,7 +4,7 @@ namespace HaulBuilder
     /// Finds the hollows that rain cannot run out of while the field is half done, and says what they are worth.
     /// Filling one is worth more than its dirt, digging it deeper is worth less, and cutting through the ground that
     /// holds the water in is worth more. Worth is in metres of carrying, like everything the planner weighs.
-    /// Ground past the field edge is taken to drain.
+    /// Water leaves the field at its exits, or at every edge when no exits are given.
     /// </summary>
     internal sealed class Hollows
     {
@@ -41,13 +41,13 @@ namespace HaulBuilder
         private readonly Int32[] _Points;
         private readonly Int32[] _Around;
 
-        /// <summary>Blocks at the edge, where water runs off.</summary>
+        /// <summary>Blocks where water runs off the field.</summary>
         private readonly Int32[] _Edge;
         private readonly Double _BlockArea;
         private readonly Double[] _Cut;
         private readonly Double[] _Fill;
 
-        public Hollows(Ground Ground)
+        public Hollows(Ground Ground, IReadOnlyList<List<(Double X, Double Y)>> Exits)
         {
             Double Size = BLOCK_POINTS * Ground.Spacing;
             _Ground = Ground;
@@ -69,8 +69,36 @@ namespace HaulBuilder
 
             Boolean[] Outside = FindOutside();
             _Edge = Enumerable.Range(0, Count).Where(K => (_Points[K] > 0) && _Around.Any(A => Outside[K + A])).ToArray();
+            if (Exits.Any(Exit => Exit.Count > 0))
+            {
+                _Edge = FindExits(Exits, Size);
+            }
+
             _Cut = new Double[Count];
             _Fill = new Double[Count];
+        }
+
+        /// <summary>The surveyed block nearest to each place along the exits.</summary>
+        private Int32[] FindExits(IReadOnlyList<List<(Double X, Double Y)>> Exits, Double Size)
+        {
+            Int32[] Blocks = Enumerable.Range(0, _Points.Length).Where(K => _Points[K] > 0).ToArray();
+            SortedSet<Int32> Found = new SortedSet<Int32>();
+            foreach (List<(Double X, Double Y)> Exit in Exits.Where(Exit => Exit.Count > 0))
+            {
+                for (Int32 V = 0; V < Exit.Count; V += 1)
+                {
+                    (Double X, Double Y) From = Exit[Math.Max(0, V - 1)];
+                    Int32 Steps = Math.Max(1, (Int32)Math.Ceiling(Geometry.Distance(From.X, From.Y, Exit[V].X, Exit[V].Y) / Size));
+                    for (Int32 Step = 1; Step <= Steps; Step += 1)
+                    {
+                        Double X = From.X + ((Exit[V].X - From.X) * Step / Steps) - _Ground.OriginX;
+                        Double Y = From.Y + ((Exit[V].Y - From.Y) * Step / Steps) - _Ground.OriginY;
+                        Found.Add(Blocks.MinBy(K => Geometry.Distance(((K % _Width) - 0.5) * Size, ((K / _Width) - 0.5) * Size, X, Y)));
+                    }
+                }
+            }
+
+            return Found.ToArray();
         }
 
         /// <summary>What rain adds to the worth of cutting and of filling a point, in metres of carrying.</summary>

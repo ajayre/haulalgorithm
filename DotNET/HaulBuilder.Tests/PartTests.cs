@@ -117,7 +117,7 @@ namespace HaulBuilder.Tests
             Ground Ground = Ground.FromField(TestFields.Leaning(160.0, 150.0, 0.6));
             Clearance Room = new Clearance(Ground, Machine, 0.0, new List<List<(Double X, Double Y)>>(), Array.Empty<(Double X, Double Y, Double Radius)>());
             FieldLanes Lanes = new FieldLanes(Ground, Machine, Room, Array.Empty<LaneGuide>(), Array.Empty<LaneGuide>());
-            HaulPlanner Planner = new HaulPlanner(Ground, Machine, Room, Lanes, 0.0, 0.25 * Machine.Bowl);
+            HaulPlanner Planner = new HaulPlanner(Ground, Machine, Room, Lanes, 0.0, 0.25 * Machine.Bowl, Array.Empty<List<(Double X, Double Y)>>());
             List<Haul> Hauls = Planner.Plan(null, 0.0, 1.0, CancellationToken.None);
             Double Last = Hauls[^1].Cuts.Sum(C => C.Yards);
             Assert.True(Last < 0.5 * Machine.Bowl, $"Stopped after {Hauls.Count} hauls, the last of {Last:F1} yd.");
@@ -176,7 +176,7 @@ namespace HaulBuilder.Tests
         public void A_hollow_is_worth_filling_until_water_can_run_out_of_it()
         {
             Ground Ground = Ground.FromField(TestFields.Make(100.0, 100.0, 0.61, 0.0, (X, Y) => (Geometry.Distance(X, Y, 50.0, 50.0) < 20.0) ? -0.3 : 0.0));
-            Hollows Hollows = new Hollows(Ground);
+            Hollows Hollows = new Hollows(Ground, Array.Empty<List<(Double X, Double Y)>>());
             Int32 At(Double X, Double Y)
             {
                 return Enumerable.Range(0, Ground.Count).MinBy(I => Geometry.Distance(Ground.X[I], Ground.Y[I], X, Y));
@@ -202,6 +202,34 @@ namespace HaulBuilder.Tests
 
             Hollows.Look();
             Assert.All(Enumerable.Range(0, Ground.Count), I => Assert.Equal((0.0, 0.0), Hollows.Worth(I)));
+        }
+
+        [Fact]
+        public void Water_only_leaves_the_field_at_its_exits()
+        {
+            // The field falls to the west.
+            Ground Ground = Ground.FromField(TestFields.Make(100.0, 100.0, 0.61, 0.0, (X, Y) => X * 0.005));
+            Int32 At(Double X, Double Y)
+            {
+                return Enumerable.Range(0, Ground.Count).MinBy(I => Geometry.Distance(Ground.X[I], Ground.Y[I], X, Y));
+            }
+
+            Double WorthInTheWest(params List<(Double X, Double Y)>[] Exits)
+            {
+                Hollows Hollows = new Hollows(Ground, Exits);
+                Hollows.Look();
+                return Hollows.Worth(At(3.0, 50.0)).Fill;
+            }
+
+            (Double X, Double Y) Place(Double X, Double Y)
+            {
+                return (X + Ground.OriginX, Y + Ground.OriginY);
+            }
+
+            Assert.Equal(0.0, WorthInTheWest());
+            Assert.Equal(0.0, WorthInTheWest(new List<(Double X, Double Y)> { Place(-2.0, 0.0), Place(-2.0, 100.0) }));
+            Assert.Equal(0.0, WorthInTheWest(new List<(Double X, Double Y)> { Place(-2.0, 50.0) }));
+            Assert.True(WorthInTheWest(new List<(Double X, Double Y)> { Place(102.0, 50.0) }) > 0.0);
         }
 
         [Fact]

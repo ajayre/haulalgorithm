@@ -141,7 +141,7 @@ namespace HaulBuilder
         /// <summary>Room for each thread to note the least every dump can cost.</summary>
         private readonly ThreadLocal<Double[]> _Bounds = new ThreadLocal<Double[]>(() => Array.Empty<Double>());
 
-        public HaulPlanner(Ground Ground, Machine Machine, Clearance Room, FieldLanes Lanes, Double StopYards, Double LeastLoad, PivotArm? Arm = null, DebugTrace? Trace = null)
+        public HaulPlanner(Ground Ground, Machine Machine, Clearance Room, FieldLanes Lanes, Double StopYards, Double LeastLoad, IReadOnlyList<List<(Double X, Double Y)>> Exits, PivotArm? Arm = null, DebugTrace? Trace = null)
         {
             _Trace = Trace;
             _Arm = Arm;
@@ -150,7 +150,7 @@ namespace HaulBuilder
             _Room = Room;
             _Lanes = Lanes;
             _Steps = new StepLimit(Ground, Machine, Lanes);
-            _Hollows = new Hollows(Ground);
+            _Hollows = new Hollows(Ground, Exits);
             _StopYards = StopYards;
             _LeastLoad = LeastLoad;
             _CutsOf = new List<Choice>[Lanes.LaneCount];
