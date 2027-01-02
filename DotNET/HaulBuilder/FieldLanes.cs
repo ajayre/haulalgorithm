@@ -3,7 +3,7 @@ namespace HaulBuilder
     /// <summary>
     /// The field ruled into straight lanes one blade wide, lying side by side.
     /// Open field is ruled square with its longest edges, in both directions. Edges that run at another
-    /// angle have a few lanes of their own beside them, and so has each road and pad. Every lane is cut into short stations that know which survey points they cover.
+    /// angle have a few lanes of their own beside them, and so have the sides of keep-out areas, and each road and pad. Every lane is cut into short stations that know which survey points they cover.
     /// </summary>
     internal sealed class FieldLanes
     {

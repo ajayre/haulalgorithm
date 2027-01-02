@@ -67,6 +67,7 @@ namespace HaulBuilder
             List<List<(Double X, Double Y)>> Rings = KeepOut
                 .Select(Ring => Ring.Select(P => (P.X - Ground.OriginX, P.Y - Ground.OriginY)).ToList())
                 .ToList();
+            KeepOuts = Rings;
             List<(Double X, Double Y, Double Radius)> Casings = Wells.ToList();
 
             // Neither the wheels nor the blade may reach into a keep-out area.
@@ -97,6 +98,9 @@ namespace HaulBuilder
             _Bare = _Room;
             _Edge = In;
         }
+
+        /// <summary>The corners of each keep-out area, on the same origin as the ground.</summary>
+        public IReadOnlyList<List<(Double X, Double Y)>> KeepOuts { get; }
 
         /// <summary>Metres from a place in the field to its edge.</summary>
         public Double ToEdge(Double X, Double Y)

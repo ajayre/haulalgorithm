@@ -336,6 +336,55 @@ namespace HaulBuilder.Tests
             Assert.All(Plan.Route, P => Assert.True(Geometry.DistanceOutside(P.X, P.Y, Options.KeepOut[0]) > 1.7));
         }
 
+        /// <summary>Areas of all shapes, standing where there is cut on one side of them and fill on the other.</summary>
+        [Theory]
+        [InlineData("slanted")]
+        [InlineData("diamond")]
+        [InlineData("notched")]
+        [InlineData("round")]
+        [InlineData("diamond, clockwise")]
+        [InlineData("diamond, not surveyed")]
+        public void The_ground_beside_a_keep_out_area_of_any_shape_is_reached(String Shape)
+        {
+            (Double X, Double Y)[] Corners = Shape.Split(',')[0] switch
+            {
+                "slanted" => new[] { (95.0, 125.0), (80.0, 110.0), (90.0, 98.0), (112.0, 97.0), (145.0, 122.0), (138.0, 141.0) },
+                "notched" => new[] { (100.0, 80.0), (150.0, 130.0), (130.0, 150.0), (115.0, 135.0), (105.0, 145.0), (70.0, 110.0) },
+                "round" => Enumerable.Range(0, 24).Select(I => (120.0 + (25.0 * Math.Cos(I * Math.PI / 12.0)), 120.0 + (25.0 * Math.Sin(I * Math.PI / 12.0)))).ToArray(),
+                _ => new[] { (120.0, 90.0), (150.0, 120.0), (120.0, 150.0), (90.0, 120.0) },
+            };
+            List<(Double X, Double Y)> Area = Corners.Select(C => (TestFields.EAST + C.X, TestFields.NORTH + C.Y)).ToList();
+            if (Shape.EndsWith("clockwise", StringComparison.Ordinal))
+            {
+                Area.Reverse();
+            }
+
+            AgdField Field = Shape.EndsWith("surveyed", StringComparison.Ordinal)
+                ? TestFields.Make(240.0, 240.0, 0.61, 0.0, Dig, (X, Y) => Geometry.DistanceOutside(X, Y, Corners.ToList()) > 0.0)
+                : TestFields.Make(240.0, 240.0, 0.61, 0.0, Dig);
+            HaulBuilderOptions Options = new HaulBuilderOptions();
+            Options.KeepOut.Add(Area);
+            HaulBuilderResult Plan = new HaulBuilderEngine().Run(Options, Field);
+            TestFields.AssertDrivable(Plan);
+            Assert.All(Plan.Route, P => Assert.True(Geometry.DistanceOutside(P.X, P.Y, Area) > (7.0 * 0.3048) - 0.5));
+
+            // The blade cannot get right up to the area, because half the machine is wider than half the blade.
+            Boolean[] Reach = new HaulBuilderEngine().FindReach(Options, Plan.Surface.Select(P => (P.X, P.Y)).ToList());
+            Int32[] Beside = Enumerable.Range(0, Reach.Length)
+                .Where(I => Geometry.DistanceOutside(Plan.Surface[I].X, Plan.Surface[I].Y, Area) is > 2.0 and < 15.0)
+                .ToArray();
+            Double Missed = Beside.Count(I => !Reach[I]) / (Double)Beside.Length;
+
+            // Without lanes along its sides it is 20% to 55%. What is left is mostly inside the notch, where there is no way out.
+            Assert.True(Missed < 0.06, $"{Missed:P1} of the ground beside it is out of reach.");
+
+            static Double Dig(Double X, Double Y)
+            {
+                Double T = Math.Cos(Math.PI * X / 240.0) * 0.10;
+                return (T > 0.0) ? T * 1.2 : T;
+            }
+        }
+
         [Fact]
         public void Dirt_in_a_keep_out_area_is_not_counted_on_to_build_a_road()
         {
